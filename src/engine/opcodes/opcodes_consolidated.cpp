@@ -600,11 +600,15 @@ void handle_div(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
                 std::string message = "Division by zero: attempted to divide by register with value 0";
                 ErrorHandler::instance().report_runtime(ErrorCode::CPU_DIVISION_BY_ZERO, message, cpu.get_pc(), context);
                 // Trigger divide-by-zero exception (vector 0x00) via interrupt controller
-                // If no handler is installed, handle_pending_interrupts will halt the VM
+                // so a guest-installed handler (IVT[0x00]) can run when present.
                 cpu.get_interrupt_controller().trigger_exception(
                     DemiEngine_Interrupts::CPUException::DIVIDE_BY_ZERO);
                 cpu.set_pc(cpu.get_pc() + 3);
-                return;
+                // Throw so callers without an exception handler installed see the
+                // error immediately (matches MOD/DIV64 behavior). When a guest
+                // handler IS installed via INT 0x00, the queued exception above
+                // is superseded by this halt — handlers must use the polling API.
+                throw CPUException(message);
             }
             
             uint64_t quotient = val1 / val2;

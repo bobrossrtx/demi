@@ -287,7 +287,9 @@ void dispatch_opcode_predictive(CPU& cpu, const std::vector<uint8_t>& program, b
             cpu.set_flags(flags);
             cpu.get_registers_64()[reg] = result;
             if (reg < 8) {
-                cpu.set_register_mode_aware(static_cast<Register>(reg), static_cast<uint32_t>(result));
+                // Keep legacy 32-bit view in sync WITHOUT clobbering the upper
+                // 32 bits of the 64-bit register (INC64/DEC64 are 64-bit ops).
+                cpu.sync_legacy_registers();
             }
             cpu.set_pc(pc + 2);
             break;
@@ -330,7 +332,9 @@ void dispatch_opcode_predictive(CPU& cpu, const std::vector<uint8_t>& program, b
             cpu.set_flags(flags);
             cpu.get_registers_64()[reg] = result;
             if (reg < 8) {
-                cpu.set_register_mode_aware(static_cast<Register>(reg), static_cast<uint32_t>(result));
+                // Keep legacy 32-bit view in sync WITHOUT clobbering the upper
+                // 32 bits of the 64-bit register (INC64/DEC64 are 64-bit ops).
+                cpu.sync_legacy_registers();
             }
             cpu.set_pc(pc + 2);
             break;

@@ -137,3 +137,6 @@ ai_subtasks*.md
 .platform
 sonar-project.properties
 examples/bin/
+
+# Code-graph tooling output (graphify)
+graphify-out/
