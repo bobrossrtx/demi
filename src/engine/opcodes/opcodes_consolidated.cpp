@@ -1139,7 +1139,9 @@ void handle_loadr(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
         }
         
         // Get the address from the address register
-        uint32_t addr = cpu.get_registers()[addr_reg];
+        // Use the canonical 64-bit register array — the legacy 32-bit mirror only
+        // holds R0-R7, and reading past it is heap garbage for R8+ addresses.
+        uint32_t addr = static_cast<uint32_t>(cpu.get_registers_64()[addr_reg]);
         
         // Check memory bounds
         if (addr >= cpu.get_memory().size()) {
@@ -1195,7 +1197,9 @@ void handle_storer(CPU& cpu, const std::vector<uint8_t>& program, bool& running)
         }
         
         // Get the address from the address register
-        uint32_t addr = cpu.get_registers()[addr_reg];
+        // Use the canonical 64-bit register array — the legacy 32-bit mirror only
+        // holds R0-R7, and reading past it is heap garbage for R8+ addresses.
+        uint32_t addr = static_cast<uint32_t>(cpu.get_registers_64()[addr_reg]);
         
         // Check memory bounds
         if (addr >= cpu.get_memory().size()) {
@@ -3341,6 +3345,7 @@ void dispatch_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& runnin
             handle_xor64(cpu, program, running);
             break;
         case Opcode::NOT64:
+            handle_not64(cpu, program, running);
             break;
         case Opcode::SHL64:
             handle_shl64(cpu, program, running);

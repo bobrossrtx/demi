@@ -310,7 +310,11 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
     // Collect function entry instruction indices
     std::unordered_map<uint64_t, std::string> function_entries; // instruction_index -> name
     for (const auto& symbol : program.symbols) {
-        if (symbol.is_function && symbol.defined && symbol.section == IRSectionKind::Text) {
+        if (symbol.abi_function && symbol.defined && symbol.section == IRSectionKind::Text) {
+            // The entry point (e.g. _start) is invoked by the kernel, not via CALL,
+            // so it must not receive a frame-pointer prologue or LEAVE epilogue —
+            // there is no return address to unwind to.
+            if (symbol.name == program.entry_symbol) continue;
             // Find the instruction index at this symbol's logical offset
             for (size_t idx = 0; idx < program.instructions.size(); ++idx) {
                 if (program.instructions[idx].section == IRSectionKind::Text) {
@@ -372,7 +376,7 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
 
     // Fix function symbol offsets using original IR indices
     for (auto& symbol : adjusted_program.symbols) {
-        if (symbol.is_function && symbol.defined && symbol.section == IRSectionKind::Text) {
+        if (symbol.abi_function && symbol.defined && symbol.section == IRSectionKind::Text) {
             auto orig = orig_symbol_offsets.find(symbol.name);
             if (orig != orig_symbol_offsets.end()) {
                 auto it = text_offset_map.find(orig->second);  // use original IR index
@@ -470,7 +474,7 @@ BackendArtifact X86Backend::emit_executable(const IRProgram& program) {
     // Create corrected program with actual byte offsets from emit()
     IRProgram corrected = program;
     for (auto& sym : corrected.symbols) {
-        if (sym.is_function && sym.defined && sym.section == IRSectionKind::Text) {
+        if (sym.abi_function && sym.defined && sym.section == IRSectionKind::Text) {
             auto it = reloc.symbol_offsets.find(sym.name);
             if (it != reloc.symbol_offsets.end())
                 sym.offset = it->second;

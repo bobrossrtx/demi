@@ -113,7 +113,8 @@ struct IRSymbol {
     uint64_t offset = 0;
     IRSymbolBinding binding = IRSymbolBinding::Local;
     bool defined = false;
-    bool is_function = false;
+    bool is_function = false;      // ELF STT_FUNC (symbol type only)
+    bool abi_function = false;     // CALL target / .function — gets prologue+epilogue frame
     uint64_t size = 0;
     std::optional<int64_t> equ_value;  // .equ constant value
 };

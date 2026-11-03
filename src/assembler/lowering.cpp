@@ -39,6 +39,7 @@ IRProgram LoweringContext::lower_program(const Program& program) {
             for (auto& sym : ir_program.symbols) {
                 if (sym.name == target && sym.defined && sym.section == IRSectionKind::Text) {
                     sym.is_function = true;
+                    sym.abi_function = true;
                     break;
                 }
             }
@@ -157,8 +158,10 @@ void LoweringContext::lower_directive(const Directive& directive, IRProgram& ir_
             if (name_ident && type_ident) {
                 for (auto& sym : ir_program.symbols) {
                     if (sym.name == name_ident->name) {
-                        if (type_ident->name == "@function" || type_ident->name == "function")
+                        if (type_ident->name == "@function" || type_ident->name == "function") {
                             sym.is_function = true;
+                            sym.abi_function = true;
+                        }
                         // @object is the default (already STT_OBJECT via section check)
                         break;
                     }
@@ -193,7 +196,10 @@ void LoweringContext::lower_directive(const Directive& directive, IRProgram& ir_
                 symbol.section = current_section_;
                 symbol.offset = current_offset();
                 symbol.binding = IRSymbolBinding::Global;
+                // .global in .text → STT_FUNC symbol type only (no ABI frame).
+                // .function additionally requests the auto prologue/epilogue frame.
                 symbol.is_function = (directive.name == ".function") || (current_section_ == IRSectionKind::Text);
+                symbol.abi_function = (directive.name == ".function");
                 ir_program.symbols.push_back(std::move(symbol));
             }
         }

@@ -625,7 +625,10 @@ void run_builtin_tests() {
 
                 const auto text = read_section_bytes(artifact.bytes, ".text");
                 if (text.size() != 34) {
-                    fail_test("Expected .text section of 34 bytes for hello-world");
+                    std::ostringstream dump;
+                    dump << "Expected .text section of 34 bytes for hello-world, got " << text.size() << ":";
+                    for (size_t i = 0; i < text.size(); ++i) dump << " " << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(text[i]);
+                    fail_test(dump.str());
                 }
                 if (text[0] != 0xB8 || text[5] != 0xBB || text[10] != 0xB9 || text[15] != 0xBA) {
                     fail_test("Expected MOV reg,imm opcodes for hello-world syscall setup");
@@ -936,6 +939,123 @@ void run_builtin_tests() {
                 // SHL EAX,ECX = D3 E0 (2 bytes)
                 if (text[10] != 0xD3 || text[11] != 0xE0)
                     fail_test("Expected SHL EAX,ECX (D3 E0)");
+            }
+        },
+        {
+            "x86_backend_entry_point_gets_no_prologue_or_epilogue",
+            []() {
+                // Regression: `global _start` in .text marks the symbol STT_FUNC,
+                // which used to also trigger the ABI prologue (PUSH EBP; MOV EBP,ESP)
+                // and LEAVE before RET. _start is invoked by the kernel, not CALLed,
+                // so it must have neither.
+                auto program = parse_program_or_fail(
+                    ".text\n"
+                    "global _start\n"
+                    "_start:\n"
+                    "MOV EAX, 1\n"
+                    "RET\n");
+                auto lowered = Assembler::lower_program(*program);
+                lowered.target = Assembler::IRTarget::X86Elf32;
+
+                Assembler::X86Backend backend(Assembler::X86BackendMode::X86_32);
+                auto artifact = backend.emit(lowered);
+                if (!artifact.ok()) {
+                    std::ostringstream oss;
+                    oss << "x86 backend errors:";
+                    for (const auto& error : artifact.errors) {
+                        oss << "\n  " << error;
+                    }
+                    fail_test(oss.str());
+                }
+
+                const auto text = read_section_bytes(artifact.bytes, ".text");
+                // MOV EAX,1 = B8 01 00 00 00 (5 bytes), RET = C3 — nothing else
+                if (text.size() != 6) {
+                    fail_test("Expected .text of 6 bytes for entry-point-only program (no prologue/epilogue), got "
+                              + std::to_string(text.size()));
+                }
+                if (text[0] != 0xB8) fail_test("Expected MOV EAX,1 opcode (B8) at entry");
+                if (text[5] != 0xC3) fail_test("Expected bare RET (C3) — LEAVE must not precede entry-point RET");
+            }
+        },
+        {
+            "x86_64_backend_global_in_text_does_not_get_frame",
+            []() {
+                // Regression: `.global fn` in .text sets is_function (STT_FUNC)
+                // but must not set abi_function — no prologue/epilogue unless
+                // .function, .type @function, or a CALL target.
+                auto program = parse_program_or_fail(
+                    ".text\n"
+                    "global my_fn\n"
+                    "my_fn:\n"
+                    "MOV EAX, 7\n"
+                    "RET\n");
+                auto lowered = Assembler::lower_program(*program);
+                lowered.target = Assembler::IRTarget::X86Elf64;
+
+                Assembler::X86Backend backend(Assembler::X86BackendMode::X86_64);
+                auto artifact = backend.emit(lowered);
+                if (!artifact.ok()) {
+                    std::ostringstream oss;
+                    oss << "x86 backend errors:";
+                    for (const auto& error : artifact.errors) {
+                        oss << "\n  " << error;
+                    }
+                    fail_test(oss.str());
+                }
+
+                const auto text = read_section_bytes64(artifact.bytes, ".text");
+                // MOV EAX,7 = 48 C7 C0 07 00 00 00 (7 bytes), RET = C3 — no PUSH RBP/MOV RBP,RSP
+                if (text.size() != 8) {
+                    fail_test("Expected .text of 8 bytes for .global-in-.text function (no ABI frame), got "
+                              + std::to_string(text.size()));
+                }
+                if (text[0] != 0x48 || text[1] != 0xC7 || text[2] != 0xC0)
+                    fail_test("Expected MOV EAX,7 (48 C7 C0) — prologue would push 55 48 89 E5 first");
+                if (text[7] != 0xC3) fail_test("Expected bare RET (C3) — LEAVE (48 C9) must not precede RET");
+            }
+        },
+        {
+            "x86_32_backend_call_target_still_gets_frame",
+            []() {
+                // Companion to the two regressions above: a real CALL target
+                // must keep its prologue/epilogue so the stack stays balanced.
+                auto program = parse_program_or_fail(
+                    ".text\n"
+                    "global _start\n"
+                    "_start:\n"
+                    "CALL helper\n"
+                    "MOV EAX, 1\n"
+                    "RET\n"
+                    "helper:\n"
+                    "MOV EBX, 2\n"
+                    "RET\n");
+                auto lowered = Assembler::lower_program(*program);
+                lowered.target = Assembler::IRTarget::X86Elf32;
+
+                Assembler::X86Backend backend(Assembler::X86BackendMode::X86_32);
+                auto artifact = backend.emit(lowered);
+                if (!artifact.ok()) {
+                    std::ostringstream oss;
+                    oss << "x86 backend errors:";
+                    for (const auto& error : artifact.errors) {
+                        oss << "\n  " << error;
+                    }
+                    fail_test(oss.str());
+                }
+
+                const auto text = read_section_bytes(artifact.bytes, ".text");
+                // _start: no prologue → CALL rel32 (E8 xx xx xx xx) at offset 0
+                if (text[0] != 0xE8)
+                    fail_test("Expected CALL helper (E8) at entry without prologue");
+                // helper follows _start (5+5+1=11 bytes in); entry: CALL(5) MOV(5) RET(1) = 11
+                if (text.size() < 20) fail_test("Expected .text with _start and helper bodies");
+                // helper entry: PUSH EBP (55) + MOV EBP,ESP (89 E5)
+                if (text[11] != 0x55 || text[12] != 0x89 || text[13] != 0xE5)
+                    fail_test("Expected CALL target helper to receive prologue (55 89 E5)");
+                // helper RET: LEAVE (C9) then RET (C3)
+                if (text[text.size()-2] != 0xC9 || text[text.size()-1] != 0xC3)
+                    fail_test("Expected LEAVE+RET (C9 C3) at end of helper");
             }
         }
     };
