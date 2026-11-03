@@ -602,19 +602,18 @@ void DISAToX86Compiler::emit_callee_prologue() {
     }
     encoder.emit_sub_reg_imm32(X86Register::RSP, SPILL_FRAME_SIZE);
 
-    // Import arguments: the caller's spill frame (with VM R0-R7 values) was
-    // backed up into the copy area at [rbp+16, rbp+16+SPILL). The caller's
-    // slot for VM reg v sits at frame offset SPILL+offset_v from its frame
-    // bottom, i.e. at [rbp+16+SPILL+offset_v]. Copy R0-R7 into this frame's
-    // own slots so restore_virtual_value() finds them.
+    // Import arguments: the caller pushed an 8-qword arg block just before
+    // the CALL, so from the callee's frame it sits at [rbp+16, rbp+80)
+    // (above the return address at [rbp+8]). Copy each block entry into
+    // this frame's own R0-R7 slots so restore_virtual_value() finds them.
     // (64-bit only; the 32-bit path doesn't use callee prologues.)
     if (encoder.is_64bit()) {
         for (uint8_t v = 0; v < 8; ++v) {
             int32_t off = spill_slots[v];
-            // mov RAX, [rbp + 16 + SPILL + off]
             encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RBP,
-                                     16 + SPILL_FRAME_SIZE + off);
+                                     16 + static_cast<int32_t>(v) * 8);
             encoder.emit_mov_mem_reg(X86Register::RBP, off, X86Register::RAX);
+            slot_contains_valid[v] = true;
         }
     }
 }
@@ -655,6 +654,18 @@ void DISAToX86Compiler::emit_function_prologue() {
 
 void DISAToX86Compiler::emit_function_epilogue() {
     flush_all_registers();
+
+    // Hybrid-model return: store VM R0 (the return value) into the arg
+    // block the caller pushed below the return address. From this frame
+    // the block sits at [rbp+16, rbp+80) — slot v=0 is the return value.
+    // The caller reads it after the ret (see translate_call).
+    // (64-bit only; the 32-bit path returns via the plain ret below.)
+    if (encoder.is_64bit()) {
+        int32_t r0_off = spill_slots[0];
+        encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RBP, r0_off);
+        encoder.emit_mov_mem_reg(X86Register::RBP, 16, X86Register::RAX);
+        slot_contains_valid[0] = true;
+    }
 
     // Unwind the frame built by emit_function_prologue (entry) or
     // emit_callee_prologue (called functions):
@@ -759,6 +770,24 @@ void DISAToX86Compiler::clear_cached_registers() {
 }
 
 void DISAToX86Compiler::load_register(uint8_t virt_reg, X86Register phys) {
+    // Hybrid model: VM R0-R7 (argument/return registers) are NEVER cached —
+    // their spill slots are the single source of truth, reloaded on every
+    // access and written through on every definition. This keeps INT80
+    // emulations (which read the slots) consistent regardless of how many
+    // calls or cache evictions happened in between.
+    if (virt_reg < 8) {
+        // A pending dirty value (e.g. INC RAX just mutated the phys reg)
+        // must reach the slot BEFORE anything reloads from it — otherwise
+        // the reload observes the pre-operation value.
+        auto it = reg_state_map.find(virt_reg);
+        if (it != reg_state_map.end() && it->second.dirty) {
+            spill_virtual_value(virt_reg, it->second.phys);
+            it->second.dirty = false;
+        }
+        restore_virtual_value(virt_reg, phys);
+        return;
+    }
+
     auto it = reg_state_map.find(virt_reg);
     if (it != reg_state_map.end() && it->second.loaded) return;
 
@@ -814,6 +843,13 @@ X86Register DISAToX86Compiler::get_writable_physical(uint8_t virt_reg) {
     X86Register phys = reg_state_map[virt_reg].phys;
     load_register(virt_reg, phys);
     mark_dirty(virt_reg);
+
+    // Hybrid model: writes to VM R0-R7 store through to the slot
+    // immediately — the slot must always reflect the latest value because
+    // INT80 emulations and cross-call argument passing read the slots.
+    if (virt_reg < 8) {
+        spill_virtual_value(virt_reg, phys);
+    }
     return phys;
 }
 
@@ -1730,59 +1766,38 @@ void DISAToX86Compiler::translate_call(uint32_t target_address) {
         return;
     }
 
-    // --- 64-bit spill frame management below ---
+    // --- 64-bit hybrid calling convention ---
     //
-    // Caller-side save/restore only — the callee's frame is emitted at its
-    // entry label by emit_callee_prologue() (see the translation loop).
+    // VM R0-R7 (arguments/return) are NEVER cached — they live in
+    // frame-relative spill slots, reloaded on every access and written
+    // through on every definition (see get_loaded/get_writable_physical).
     //
-    //   sub rsp, SPILL      ← copy area below the caller's frame
-    //   copy [rbp-SPILL, rbp) → [rsp, rsp+SPILL)   (backup of caller slots)
-    //   call                ← pushes return address just below the copy area
-    //   ... callee runs, its epilogue rets back here with rsp at the copy area
-    //   restore copy area → [rbp-SPILL, rbp)        (undo callee clobbering)
-    //   add rsp, SPILL      ← back to the caller's own rsp
+    // Call sequence:
+    //   1. sub rsp, 64            — 8-qword argument block below the caller
+    //   2. copy caller R0-R7 slots into the block (direct slot-to-block moves)
+    //   3. call                   — return address just below the arg block
+    //   4. callee (emit_callee_prologue) builds its frame BELOW the return
+    //      address, then imports the arg block into its own R0-R7 slots
+    //   5. callee epilogue rets; rsp back at the arg block
+    //   6. caller forwards R0 (return value) from the callee's dead frame
+    //      into its own R0 slot, then add rsp, 64
     //
-    // The callee writes its spill slots rbp-relative in ITS frame, which
-    // overlaps the caller's [rbp-SPILL, rbp) window? No — the callee's rbp
-    // is far below. The copy/restore guards against future designs where the
-    // callee's working frame may reach the caller's spill window; it also
-    // preserves caller slot values across clear_cached_registers(), since
-    // the caller re-reads its slots from memory after the call.
+    // No copy/restore of the full spill frame: the callee's frame is built
+    // entirely below the caller's, so the caller's slots are never touched
+    // by the callee. With R0-R7 memory-based and never cached, there is no
+    // cached state to protect.
 
-    // Define VM R0-R7 slots before the backup so the copy area always
-    // carries well-defined argument values. Flush first so x86 RAX isn't
-    // holding a dirty cached VM value when we use it as a zeroing scratch.
-    flush_all_registers();
+    // 1. Argument block
+    encoder.emit_sub_reg_imm32(X86Register::RSP, 64);
+
+    // 2. Caller R0-R7 slots → arg block: [rsp + v*8] = [rbp + slot_v]
     for (uint8_t v = 0; v < 8; ++v) {
-        if (!slot_contains_valid[v]) {
-            encoder.emit_xor_reg_reg(X86Register::RAX, X86Register::RAX);
-            encoder.emit_mov_mem_reg(X86Register::RBP, spill_slots[v], X86Register::RAX);
-        }
+        int32_t off = spill_slots[v];
+        encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RBP, off);
+        encoder.emit_mov_mem_reg(X86Register::RSP, static_cast<int32_t>(v * 8), X86Register::RAX);
     }
-    // The zeroing scratch clobbered x86 RAX — drop any cached claim on VM R0
-    reg_state_map.erase(0);
 
-    // Backup caller's spill slots into the copy area
-    encoder.emit_sub_reg_imm32(X86Register::RSP, SPILL_FRAME_SIZE);
-    encoder.emit_mov_reg_reg(X86Register::R10, X86Register::RBP);
-    encoder.emit_sub_reg_imm32(X86Register::R10, SPILL_FRAME_SIZE);
-    encoder.emit_mov_reg_reg(X86Register::R11, X86Register::RSP);
-    encoder.emit_mov_reg_imm32(X86Register::RCX, SPILL_FRAME_SIZE / 8);
-    auto copy_loop = encoder.create_label();
-    auto copy_done = encoder.create_label();
-    encoder.bind_label(copy_loop);
-    encoder.emit_cmp_reg_imm32(X86Register::RCX, 0);
-    encoder.emit_jz_label(copy_done);
-    encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::R10, 0);
-    encoder.emit_mov_mem_reg(X86Register::R11, 0, X86Register::RAX);
-    encoder.emit_add_reg_imm32(X86Register::R10, 8);
-    encoder.emit_add_reg_imm32(X86Register::R11, 8);
-    encoder.emit_dec_reg(X86Register::RCX);
-    encoder.emit_jmp_label(copy_loop);
-    encoder.bind_label(copy_done);
-
-    clear_cached_registers();  // callee starts fresh
-
+    // 3. Call
     auto& label = get_or_create_label(target_address);
     if (label.bound) {
         int32_t offset = static_cast<int32_t>(label.position - (encoder.size() + 5));
@@ -1792,40 +1807,31 @@ void DISAToX86Compiler::translate_call(uint32_t target_address) {
         encoder.emit_call_rel32(0);
     }
 
-    // --- Return site: restore caller's spill slots from the copy area ---
-    // After the callee's epilogue rets back, rsp points at the copy area.
-    encoder.emit_mov_reg_reg(X86Register::R10, X86Register::RSP);
-    encoder.emit_mov_reg_reg(X86Register::R11, X86Register::RBP);
-    encoder.emit_sub_reg_imm32(X86Register::R11, SPILL_FRAME_SIZE);
-    encoder.emit_mov_reg_imm32(X86Register::RCX, SPILL_FRAME_SIZE / 8);
-    auto restore_loop = encoder.create_label();
-    auto restore_done = encoder.create_label();
-    encoder.bind_label(restore_loop);
-    encoder.emit_cmp_reg_imm32(X86Register::RCX, 0);
-    encoder.emit_jz_label(restore_done);
-    encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::R10, 0);
-    encoder.emit_mov_mem_reg(X86Register::R11, 0, X86Register::RAX);
-    encoder.emit_add_reg_imm32(X86Register::R10, 8);
-    encoder.emit_add_reg_imm32(X86Register::R11, 8);
-    encoder.emit_dec_reg(X86Register::RCX);
-    encoder.emit_jmp_label(restore_loop);
-    encoder.bind_label(restore_done);
-
-    // Forward the return value: the callee wrote VM R0 into its own frame's
-    // R0 slot. The callee's rbp was (rsp_at_ret - 8) - 8 = rsp - 16 after the
-    // ret popped back here; its R0 slot is at callee_rbp + spill_slots[0].
-    // RAX currently holds the callee's return value from its epilogue's last
-    // pop? No — safest is to read the dead frame slot directly.
+    // 6. Forward the return value. After the callee's epilogue rets, rsp
+    // points at the arg block. The callee's rbp was (arg_block_base - 8)
+    // minus its own pushes — read the callee's R0 slot via the saved frame
+    // chain instead: the callee stored its R0 at callee_rbp + slot0, and
+    // callee_rbp = arg_block_base - 8 - (12 pushes + spill) ... fragile.
+    // Simpler and robust: the callee's epilogue leaves R0's value in the
+    // callee's RAX at 'ret' — but rax is caller-saved and dead here.
+    // The arg block is still intact at [rsp, rsp+64): the callee imported
+    // its args FROM the block and never writes the block. So forward the
+    // return value by having the callee write it into the arg block
+    // itself (see emit_function_epilogue / emit_callee_prologue: the
+    // callee stores R0 to [rbp + 16 + v*8] = the arg block slot for v=0
+    // — wait, the block is BELOW the return address: block = [rsp_after_call
+    // + 8, rsp_after_call + 72) from the callee's view = [rbp + 16, rbp+80).
+    // The callee's epilogue stores R0 to [rbp + 16] (arg block v=0) before
+    // returning; the caller reads it here.
     {
+        encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RSP, 0); // arg block v=0 = return value
         int32_t r0_off = spill_slots[0];
-        // callee_rbp = rsp - 16 (after ret); slot at callee_rbp + r0_off
-        encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RSP, -16 + r0_off);
         encoder.emit_mov_mem_reg(X86Register::RBP, r0_off, X86Register::RAX);
         slot_contains_valid[0] = true;
     }
 
-    // Deallocate the copy area — back to the caller's own rsp
-    encoder.emit_add_reg_imm32(X86Register::RSP, SPILL_FRAME_SIZE);
+    // Deallocate the arg block
+    encoder.emit_add_reg_imm32(X86Register::RSP, 64);
 }
 
 void DISAToX86Compiler::translate_ret() {
@@ -2514,6 +2520,8 @@ void DISAToX86Compiler::translate_int80() {
 
 // SYS_PRINT_INT: value in Demi R3 → decimal string → write(1, buf, len)
     encoder.bind_label(label_print_int);
+    // RSI holds the VM memory base — preserved across the handler.
+    encoder.emit_push_reg(X86Register::RSI);
     restore_virtual_value(3, X86Register::RDI);        // value
     // Reserve a 32-byte buffer on the stack (fits 20 digits + sign + NUL)
     encoder.emit_sub_reg_imm32(X86Register::RSP, 32);
@@ -2577,6 +2585,7 @@ void DISAToX86Compiler::translate_int80() {
     encoder.emit_mov_reg_imm32(X86Register::RAX, 1);   // SYS_write
     encoder.emit_syscall();
     encoder.emit_add_reg_imm32(X86Register::RSP, 32);
+    encoder.emit_pop_reg(X86Register::RSI);            // restore VM memory base
     encoder.emit_xor_reg_reg(X86Register::RAX, X86Register::RAX); // ret 0
     spill_virtual_value(0, X86Register::RAX);
     encoder.emit_jmp_label(label_done);
