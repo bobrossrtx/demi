@@ -263,13 +263,17 @@ std::unique_ptr<DemiStmt> Parser::parse_let() {
 std::unique_ptr<DemiStmt> Parser::parse_if() {
     auto cond = parse_expression();
     auto then_body = parse_block();
-    
+
     auto stmt = std::make_unique<DemiStmt>();
     stmt->kind = StmtKind::If;
     stmt->for_cond = std::move(cond); // reuse for_cond for condition
     stmt->body.push_back(std::move(then_body));
-    
-    // else-if chain
+
+    // else-if chain — nested: each elif becomes the else-child of the
+    // previous branch, so matching a branch skips all later ones.
+    std::vector<std::unique_ptr<DemiStmt>> elifs;
+    bool has_else = false;
+    std::unique_ptr<DemiStmt> else_block;
     while (match(TokenType::KW_ELSE)) {
         if (match(TokenType::KW_IF)) {
             auto elif_cond = parse_expression();
@@ -278,11 +282,34 @@ std::unique_ptr<DemiStmt> Parser::parse_if() {
             elif_stmt->kind = StmtKind::If;
             elif_stmt->for_cond = std::move(elif_cond);
             elif_stmt->body.push_back(std::move(elif_body));
-            stmt->body.push_back(std::move(elif_stmt));
+            elifs.push_back(std::move(elif_stmt));
         } else {
-            stmt->body.push_back(parse_block()); // else body, stored as extra block in body
+            has_else = true;
+            else_block = parse_block(); // else body, stored as extra block in body
             break;
         }
+    }
+    // Nest from the inside out: the else block goes into the last elif,
+    // then each earlier elif wraps the next one, and the outer if wraps them all.
+    std::unique_ptr<DemiStmt> chain;
+    if (has_else) {
+        chain = std::move(else_block);
+        if (!elifs.empty()) {
+            elifs.back()->body.push_back(std::move(chain));
+        } else {
+            stmt->body.push_back(std::move(chain));
+        }
+    }
+    while (!elifs.empty()) {
+        auto elif = std::move(elifs.back());
+        elifs.pop_back();
+        if (chain) {
+            elif->body.push_back(std::move(chain));
+        }
+        chain = std::move(elif);
+    }
+    if (chain) {
+        stmt->body.push_back(std::move(chain));
     }
     return stmt;
 }
@@ -305,7 +332,8 @@ std::unique_ptr<DemiStmt> Parser::parse_for() {
         // C-style for
         auto stmt = std::make_unique<DemiStmt>();
         stmt->kind = StmtKind::For;
-        
+
+        match(TokenType::KW_LET); // optional 'let' — for (let i = 0; ...)
         if (!check(TokenType::OP_SEMI)) stmt->for_init = parse_let();
         else consume(TokenType::OP_SEMI, "Expected ';'");
         
@@ -313,10 +341,20 @@ std::unique_ptr<DemiStmt> Parser::parse_for() {
         consume(TokenType::OP_SEMI, "Expected ';' after for condition");
         
         if (!check(TokenType::DELIM_RPAREN)) {
-            // step is an assignment or expression
-            auto step = parse_expression();
-            auto step_stmt = DemiStmt::make_expr(std::move(step));
-            stmt->for_step = std::move(step_stmt);
+            // step is an assignment (i = i + 1) or an expression (i + 1)
+            // parse_expression stops before '=' (no infix handler), so
+            // detect the assignment form explicitly.
+            auto step_expr = parse_expression();
+            if (match(TokenType::OP_ASSIGN)) {
+                auto value = parse_expression();
+                auto step_stmt = std::make_unique<DemiStmt>();
+                step_stmt->kind = StmtKind::Assign;
+                step_stmt->assign_target = std::move(step_expr);
+                step_stmt->assign_value = std::move(value);
+                stmt->for_step = std::move(step_stmt);
+            } else {
+                stmt->for_step = DemiStmt::make_expr(std::move(step_expr));
+            }
         }
         consume(TokenType::DELIM_RPAREN, "Expected ')'");
         stmt->body.push_back(parse_block());
@@ -326,7 +364,11 @@ std::unique_ptr<DemiStmt> Parser::parse_for() {
         consume(TokenType::KW_LET, "Expected 'let' after 'for'");
         Token var = consume(TokenType::IDENTIFIER, "Expected variable name");
         consume(TokenType::KW_IN, "Expected 'in' in for-in loop");
+        // `for let v in a { ... }` — the '{' opens the loop body, not a
+        // struct literal on the iterable.
+        suppress_struct_literal_ = true;
         auto iterable = parse_expression();
+        suppress_struct_literal_ = false;
         
         auto stmt = std::make_unique<DemiStmt>();
         stmt->kind = StmtKind::ForIn;
@@ -412,6 +454,13 @@ std::unique_ptr<DemiExpr> Parser::parse_precedence(int min_prec) {
     
     while (min_prec <= get_rule(peek().type).precedence) {
         token = advance();
+        // '=' has a precedence but no infix handler — if we advance past it
+        // here it would be silently dropped. Leave it for the caller
+        // (statement-level assignment, for-loop step, etc.).
+        if (token.type == TokenType::OP_ASSIGN) {
+            pos_--;  // put the '=' back
+            break;
+        }
         auto infix_fn = get_rule(token.type).infix;
         if (infix_fn) left = infix_fn(std::move(left));
     }
@@ -431,7 +480,9 @@ std::unique_ptr<DemiExpr> Parser::parse_primary() {
         case TokenType::KW_NULL:     return DemiExpr::make_literal_int(0, "null");
         case TokenType::IDENTIFIER: {
             // Check for struct literal: Name { field: val, ... }
-            if (check(TokenType::DELIM_LBRACE)) {
+            // Suppressed inside for-in iterable context, where `for let v in a {`
+            // has a block brace, not a struct literal.
+            if (check(TokenType::DELIM_LBRACE) && !suppress_struct_literal_) {
                 return parse_struct_literal(token.lexeme);
             }
             return DemiExpr::make_identifier(token.lexeme);

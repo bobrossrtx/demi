@@ -1590,6 +1590,9 @@ void CPU::handle_syscall(bool& running) {
                 // Store element count at offset 0
                 uint32_t* hdr = reinterpret_cast<uint32_t*>(&memory[addr]);
                 hdr[0] = size;
+                // Zero the element region — freshly bumped heap memory is
+                // otherwise uninitialized, and for-in/reads would see garbage
+                std::memset(&memory[addr + 4], 0, size * 4);
                 result = addr + 4; // return address of first element
             } else {
                 result = -1;
@@ -1672,6 +1675,18 @@ void CPU::handle_syscall(bool& running) {
             float r = sqrtf(fval);
             int32_t res; std::memcpy(&res, &r, sizeof(res));
             result = static_cast<long>(res);
+            break;
+        }
+
+        case Syscall::SYS_ARRAY_LEN: {
+            // arr points at data; the length dword lives at [arr-4]
+            uint32_t arr = arg1;
+            if (arr >= 4 && arr <= memory.size()) {
+                uint32_t* hdr = reinterpret_cast<uint32_t*>(&memory[arr - 4]);
+                result = static_cast<long>(hdr[0]);
+            } else {
+                result = -1;
+            }
             break;
         }
 

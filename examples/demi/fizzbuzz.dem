@@ -1,15 +1,41 @@
-// fizzbuzz.dem — FizzBuzz up to 15
+// fizzbuzz.dem — FizzBuzz 1..15
+// Prints FIZZ for multiples of 3, BUZZ for 5, FIZZBUZZ for 15, else the number
 fn fizzbuzz(n: i32) -> i32 {
-    if n % 15 == 0 { return 0; }
-    if n % 3 == 0  { return 1; }
-    if n % 5 == 0  { return 2; }
+    if n % 15 == 0 { return 0; }  // FIZZBUZZ
+    if n % 3 == 0  { return 1; }  // FIZZ
+    if n % 5 == 0  { return 2; }  // BUZZ
     return n;
 }
 
 pub fn main() -> i32 {
-    let mut i = 0;
-    while i < 15 {
+    let mut i = 1;
+    while i <= 15 {
+        let r = fizzbuzz(i);
+        if r == 0 {
+            console.print_i32(70);  // F
+            console.print_i32(73);  // I
+            console.print_i32(90);  // Z
+            console.print_i32(90);  // Z
+            console.print_i32(66);  // B
+            console.print_i32(85);  // U
+            console.print_i32(90);  // Z
+            console.print_i32(90);  // Z
+        } else if r == 1 {
+            console.print_i32(70);  // F
+            console.print_i32(73);  // I
+            console.print_i32(90);  // Z
+            console.print_i32(90);  // Z
+        } else if r == 2 {
+            console.print_i32(66);  // B
+            console.print_i32(85);  // U
+            console.print_i32(90);  // Z
+            console.print_i32(90);  // Z
+        } else {
+            console.print_int(r);
+        }
+        console.print_i32(32);  // space
         i = i + 1;
     }
-    return i;  // 15
+    console.print_i32(10);  // newline
+    return 0;
 }

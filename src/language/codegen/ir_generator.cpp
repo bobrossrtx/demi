@@ -1,4 +1,5 @@
 #include "ir_generator.hpp"
+#include <algorithm>
 #include <sstream>
 #include <iostream>
 
@@ -31,6 +32,7 @@ enum : uint8_t {
     OP_RET = 0x1B,
     OP_MUL = 0x10,
     OP_DIV = 0x11,
+    OP_MOD = 0x29,
     OP_INC = 0x12,
     OP_DEC = 0x13,
     OP_AND = 0x14,
@@ -87,6 +89,7 @@ int IRGenerator::get_var_reg(const std::string& name) {
 CodegenResult IRGenerator::generate(const DemiModule& module) {
     code_.clear();
     symbols_.clear();
+    pending_calls_.clear();
     var_regs_.clear();
     next_local_reg_ = 8;
     
@@ -95,16 +98,32 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
     emit_u32(0); // placeholder — patched later
     emit_opcode(OP_HALT);
     
+    // Pre-register all function names so calls resolve regardless of
+    // definition order (main is usually first but calls later functions).
+    for (auto& func : module.functions) {
+        symbols_[func->name] = 0; // offset filled in by emit_label
+    }
+
     // Generate all functions
     for (auto& func : module.functions) {
         generate_function(*func);
     }
-    
+
     // Patch entry CALL to main
     uint32_t entry_call_offset = 0;  // CALL is at offset 0
     auto main_it = symbols_.find("main");
     if (main_it != symbols_.end()) {
         patch_jump(entry_call_offset, main_it->second);
+    }
+
+    // Patch forward-declared calls
+    for (const auto& [offset, name] : pending_calls_) {
+        auto it = symbols_.find(name);
+        if (it != symbols_.end()) {
+            patch_jump(offset, it->second);
+        } else {
+            errors_.push_back("Call to undefined function: " + name);
+        }
     }
     
     CodegenResult result;
@@ -245,8 +264,131 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
             }
             break;
         }
+        case StmtKind::ForIn: {
+            // for let v in array { body }
+            //
+            // Desugared to a C-style for over array.len/array.get builtins —
+            // this reuses the proven For codegen path instead of hand-rolling
+            // indirect memory access (LOADR is byte-wide and the native DISA
+            // path had register-cache issues with the raw variant).
+            //
+            //   let __arr = <iterable>;
+            //   let __len = array.len(__arr);
+            //   for (let __i = 0; __i < __len; __i = __i + 1) {
+            //       let v = array.get(__arr, __i);
+            //       <body>
+            //   }
+            //
+            // v must be mutable so the per-iteration assignment works, and
+            // the iterable expression is evaluated exactly once.
+            const std::string arr_name = "__forin_arr_" + std::to_string(code_.size());
+            const std::string len_name = "__forin_len_" + std::to_string(code_.size());
+            const std::string idx_name = "__forin_i_" + std::to_string(code_.size());
+
+            auto arr_expr = std::make_unique<DemiExpr>();
+            arr_expr->kind = DemiExpr::Kind::Identifier;
+            arr_expr->literal = arr_name;
+
+            auto mk_ident = [](const std::string& name) {
+                auto e = std::make_unique<DemiExpr>();
+                e->kind = DemiExpr::Kind::Identifier;
+                e->literal = name;
+                return e;
+            };
+
+            // let __arr = iterable
+            // generate_stmt takes a const ref, so for_cond can't be moved
+            // out — but the caller owns this statement and never touches
+            // for_cond after dispatching, so release it via const_cast.
+            {
+                auto& mutable_stmt = const_cast<DemiStmt&>(stmt);
+                generate_stmt(*DemiStmt::make_let(arr_name, nullptr,
+                                                  std::move(mutable_stmt.for_cond), false));
+            }
+
+            // let __len = array.len(__arr)
+            auto len_callee = std::make_unique<DemiExpr>();
+            len_callee->kind = DemiExpr::Kind::Identifier;
+            len_callee->literal = "array";
+            auto len_member = std::make_unique<DemiExpr>();
+            len_member->kind = DemiExpr::Kind::Member;
+            len_member->left = std::move(len_callee);
+            len_member->literal = "len";
+            std::vector<std::unique_ptr<DemiExpr>> len_args;
+            len_args.push_back(mk_ident(arr_name));
+            generate_stmt(*DemiStmt::make_let(len_name, nullptr,
+                                              DemiExpr::make_call(std::move(len_member), std::move(len_args)),
+                                              false));
+
+            // for (let __i = 0; __i < __len; __i = __i + 1) { let v = ...; body }
+            auto for_stmt = std::make_unique<DemiStmt>();
+            for_stmt->kind = StmtKind::For;
+            for_stmt->for_init = DemiStmt::make_let(idx_name, nullptr,
+                                                    DemiExpr::make_literal_int(0, "0"), true);
+
+            auto cond = DemiExpr::make_binary(BinaryOp::Lt, mk_ident(idx_name), mk_ident(len_name));
+
+            // step: __i = __i + 1
+            auto step_stmt = std::make_unique<DemiStmt>();
+            step_stmt->kind = StmtKind::Assign;
+            step_stmt->assign_target = mk_ident(idx_name);
+            step_stmt->assign_value = DemiExpr::make_binary(BinaryOp::Add, mk_ident(idx_name),
+                                                            DemiExpr::make_literal_int(1, "1"));
+            for_stmt->for_cond = std::move(cond);
+            for_stmt->for_step = std::move(step_stmt);
+
+            // body: let v = array.get(__arr, __i); <body statements>
+            auto get_callee = std::make_unique<DemiExpr>();
+            get_callee->kind = DemiExpr::Kind::Identifier;
+            get_callee->literal = "array";
+            auto get_member = std::make_unique<DemiExpr>();
+            get_member->kind = DemiExpr::Kind::Member;
+            get_member->left = std::move(get_callee);
+            get_member->literal = "get";
+            std::vector<std::unique_ptr<DemiExpr>> get_args;
+            get_args.push_back(mk_ident(arr_name));
+            get_args.push_back(mk_ident(idx_name));
+            auto var_let = DemiStmt::make_let(stmt.forin_var, nullptr,
+                                              DemiExpr::make_call(std::move(get_member), std::move(get_args)),
+                                              true);
+
+            std::vector<std::unique_ptr<DemiStmt>> body_stmts;
+            body_stmts.push_back(std::move(var_let));
+            if (!stmt.body.empty() && stmt.body[0]) {
+                for (auto& inner : stmt.body[0]->body) {
+                    body_stmts.push_back(std::move(inner));
+                }
+            }
+            for_stmt->body.push_back(DemiStmt::make_block(std::move(body_stmts)));
+
+            generate_stmt(*for_stmt);
+            break;
+        }
         case StmtKind::For: {
-            // For now, skip complex for-loop codegen (needs scope handling)
+            // C-style for: for (init; cond; step) { body }
+            // Layout: init; loop_start: cond → JZ end; body; step; JMP loop_start; end:
+            if (stmt.for_init) generate_stmt(*stmt.for_init);
+
+            uint32_t loop_start = static_cast<uint32_t>(code_.size());
+            if (stmt.for_cond) {
+                int cond_reg = next_local_reg_++;
+                generate_expr(*stmt.for_cond, cond_reg);
+                int zero_reg = next_local_reg_++;
+                emit_load_imm(zero_reg, 0);
+                emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(cond_reg)); emit_byte(static_cast<uint8_t>(zero_reg));
+                uint32_t jz_offset = static_cast<uint32_t>(code_.size());
+                emit_opcode(OP_JZ);
+                emit_u32(0); // patched below
+                if (!stmt.body.empty()) generate_stmt(*stmt.body[0]);
+                if (stmt.for_step) generate_stmt(*stmt.for_step);
+                emit_opcode(OP_JMP); emit_u32(loop_start);
+                patch_jump(jz_offset, static_cast<uint32_t>(code_.size()));
+            } else {
+                // no condition → infinite loop; body only
+                if (!stmt.body.empty()) generate_stmt(*stmt.body[0]);
+                if (stmt.for_step) generate_stmt(*stmt.for_step);
+                emit_opcode(OP_JMP); emit_u32(loop_start);
+            }
             break;
         }
         default: break;
@@ -374,7 +516,7 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                 case BinaryOp::BitXor: op = OP_XOR; break;
                 case BinaryOp::Shl: op = OP_SHL; break;
                 case BinaryOp::Shr: op = OP_SHR; break;
-                case BinaryOp::Mod: op = OP_DIV; break; // simplified
+                case BinaryOp::Mod: op = OP_MOD; break;
             }
             emit_opcode(op); emit_byte(static_cast<uint8_t>(left_reg)); emit_byte(static_cast<uint8_t>(right_reg));
             // Copy result to destination
@@ -703,6 +845,18 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             }
                             break;
                         }
+                        if (obj == "array" && method == "len") {
+                            // array.len(arr) — SYS_ARRAY_LEN(216)
+                            if (!expr.args.empty()) {
+                                int arr_reg = next_local_reg_++;
+                                generate_expr(*expr.args[0], arr_reg);
+                                emit_load_imm(0, 216);
+                                emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(arr_reg));
+                                emit_opcode(0xCD); emit_byte(0x80);
+                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                            }
+                            break;
+                        }
                         if (obj == "file" && method == "open") {
                             // file.open(path_addr, flags) — SYS_FILE_OPEN(211)
                             if (expr.args.size() >= 2) {
@@ -766,6 +920,18 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
             }
             
             if (!func_name.empty()) {
+                // The VM has a single flat register file — the callee WILL
+                // clobber R8+ (its own locals and temps). Save every register
+                // this function has used so far (locals + live temps) to the
+                // VM stack across the call.
+                std::vector<int> live_regs;
+                for (int reg = 8; reg < next_local_reg_; ++reg) {
+                    live_regs.push_back(reg);
+                }
+                for (int reg : live_regs) {
+                    emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
+                }
+
                 // Evaluate args into temp regs first (to avoid clobbering params)
                 std::vector<int> arg_regs;
                 for (size_t i = 0; i < expr.args.size() && i < 8; i++) {
@@ -782,13 +948,30 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                 // CALL to function label
                 func_name = expr.left->literal;
                 auto it = symbols_.find(func_name);
-                if (it != symbols_.end()) {
+                if (it != symbols_.end() && it->second != 0) {
+                    // Already generated (backward reference) — direct address
                     emit_opcode(OP_CALL);
                     emit_u32(it->second);
-                    // Result is in R0 — move to dest_reg
-                    if (static_cast<int>(dest_reg) != 0) {
-                        emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
-                    }
+                } else {
+                    // Forward reference — emit placeholder, patch after all
+                    // functions are generated (supports mutual recursion).
+                    // Record the OPCODE offset — patch_jump expects it.
+                    uint32_t call_opcode_offset = static_cast<uint32_t>(code_.size());
+                    emit_opcode(OP_CALL);
+                    pending_calls_.emplace_back(call_opcode_offset, func_name);
+                    emit_u32(0);
+                }
+
+                // Restore the caller's live locals (reverse of push order).
+                // Done BEFORE moving the result so a dest that is a local
+                // gets overwritten with the result afterwards.
+                for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
+                    emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                }
+
+                // Result is in R0 — move to dest_reg
+                if (static_cast<int>(dest_reg) != 0) {
+                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
                 }
             }
             break;
@@ -847,8 +1030,10 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                 }
             }
             
-            // Return 0 in dest_reg (pointer is implicit in codegen for now)
-            emit_load_imm(dest_reg, 0);
+            // Return the struct's base address — Member loads use it via
+            // LOADR [base + offset]. The heap starts at 0x80 (matches the
+            // byte-wise stores above).
+            emit_load_imm(dest_reg, 0x80);
             break;
         }
         

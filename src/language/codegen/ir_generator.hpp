@@ -43,6 +43,11 @@ private:
     // Current function context
     std::string current_func_;
     uint32_t func_start_offset_ = 0;
+
+    // Forward-declared calls: (bytecode offset of CALL operand, function name)
+    // Patched after all functions are generated — enables calling functions
+    // defined later in the file (and mutual recursion).
+    std::vector<std::pair<uint32_t, std::string>> pending_calls_;
     
     // Emit helpers
     void emit_byte(uint8_t b);

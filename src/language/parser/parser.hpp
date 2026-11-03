@@ -19,6 +19,7 @@ public:
 private:
     std::vector<Token> tokens_;
     size_t pos_;
+    bool suppress_struct_literal_ = false; // for-in iterable context: `ident {` is a block, not a struct literal
     std::vector<std::string> errors_;
 
     // Token navigation
