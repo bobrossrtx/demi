@@ -24,6 +24,7 @@ private:
         X86Encoder::Label x86_label;
     };
     std::unordered_map<size_t, JumpTarget> jump_targets;
+    std::unordered_map<size_t, bool> call_target_addresses; // bytecode addresses that are CALL targets (function entries)
 
     // Function call management
     std::vector<size_t> function_addresses;
@@ -173,6 +174,7 @@ private:
     // Internal register management
     void emit_function_prologue();
     void emit_function_epilogue();
+    void emit_callee_prologue();
     void emit_runtime_fallback(const char* reason);
 
     X86Register acquire_physical(uint8_t virt_reg);

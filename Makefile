@@ -272,6 +272,10 @@ test-assembler: $(ASSEMBLER_TEST_TARGET)
 test-examples:
 	@bash tests/regression_x64.sh
 
+# Regression tests for Demi language examples (VM + native)
+test-demi:
+	@bash tests/regression_demi.sh
+
 # Simple test alias
 test: unit-test
 
@@ -500,6 +504,8 @@ help:
 		echo "  make unit-test    - Run unit tests only"; \
 		echo "  make integration-test - Run integration tests"; \
 		echo "  make test-assembler   - Run assembler tests"; \
+		echo "  make test-examples    - Run x64 example regression tests"; \
+		echo "  make test-demi        - Run Demi language regression tests"; \
 		echo ""; \
 		echo "📊 Performance:"; \
 		echo "  make benchmark    - Run performance benchmarks"; \

@@ -140,3 +140,6 @@ examples/bin/
 
 # Code-graph tooling output (graphify)
 graphify-out/
+
+# Assembly listing output
+*.lst

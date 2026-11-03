@@ -167,6 +167,7 @@ std::vector<uint8_t> DISAToX86Compiler::compile_program(const std::vector<uint8_
     reg_alloc.reset_for_new_function();
     reg_alloc.set_64bit(is_64bit);
     jump_targets.clear();
+    call_target_addresses.clear();
     function_labels.clear();
     function_addresses.clear();
     reg_state_map.clear();
@@ -175,6 +176,14 @@ std::vector<uint8_t> DISAToX86Compiler::compile_program(const std::vector<uint8_
     function_has_calls = false;
     bytecode_line_map = line_map;
     dwarf_line_entries.clear();
+
+    // Deterministic slots for VM R0-R7 (argument/return registers) — every
+    // function allocates them FIRST so their frame offsets are identical.
+    // emit_callee_prologue copies the caller's values (via the copy area)
+    // into these slots; translate_call forwards the callee's R0 back.
+    for (uint8_t v = 0; v < 8; ++v) {
+        ensure_spill_slot(v);
+    }
 
     if (disa_bytecode.empty()) return {};
 
@@ -196,7 +205,25 @@ std::vector<uint8_t> DISAToX86Compiler::compile_program(const std::vector<uint8_
     while (current_bytecode_pos < disa_bytecode.size()) {
         auto jt_it = jump_targets.find(current_bytecode_pos);
         if (jt_it != jump_targets.end()) {
+            // Bind the label BEFORE the callee prologue so CALLs (which jump
+            // to the label) enter at the prologue, not after it.
+            // A bound label is a control-flow merge point — code can arrive
+            // here from a jump with arbitrary register states, so any cached
+            // register associations from the fallthrough path are invalid.
+            // (For fallthrough-only arrival the values are in the spill
+            // slots, so clearing just forces reloads — always correct.)
+            flush_all_registers();
+            clear_cached_registers();
             encoder.bind_label(jt_it->second.x86_label);
+        }
+        // Function entries (CALL targets) get a callee-side frame: the CALL
+        // pushes the return address first, so the frame builds below it and
+        // emit_function_epilogue's ret finds the return address at [rsp]
+        // after unwinding. The entry point itself already got
+        // emit_function_prologue() above — skip it to avoid a double frame.
+        if (current_bytecode_pos != static_cast<size_t>(entry_point) &&
+            call_target_addresses.count(current_bytecode_pos)) {
+            emit_callee_prologue();
         }
 
         uint8_t opcode_byte = disa_bytecode[current_bytecode_pos];
@@ -551,6 +578,47 @@ void DISAToX86Compiler::translate_instruction(Opcode opcode, const uint8_t* oper
 
 // --- Prologue / Epilogue ---
 
+// Callee-side frame, emitted at each CALL target label:
+//   [return address]          ← pushed by the CALL (at rbp+8 after push rbp)
+//   [old RBP]                 ← push rbp; rbp points here
+//   [12 saved registers]      ← reverse of emit_function_epilogue pops
+//   [working frame]           ← SPILL_FRAME_SIZE
+void DISAToX86Compiler::emit_callee_prologue() {
+    encoder.emit_push_reg(X86Register::RBP);
+    encoder.emit_mov_reg_reg(X86Register::RBP, X86Register::RSP);
+    encoder.emit_push_reg(X86Register::RAX);
+    encoder.emit_push_reg(X86Register::RCX);
+    encoder.emit_push_reg(X86Register::RDX);
+    encoder.emit_push_reg(X86Register::RBX);
+    if (encoder.is_64bit()) {
+        encoder.emit_push_reg(X86Register::R8);
+        encoder.emit_push_reg(X86Register::R9);
+        encoder.emit_push_reg(X86Register::R10);
+        encoder.emit_push_reg(X86Register::R11);
+        encoder.emit_push_reg(X86Register::R12);
+        encoder.emit_push_reg(X86Register::R13);
+        encoder.emit_push_reg(X86Register::R14);
+        encoder.emit_push_reg(X86Register::R15);
+    }
+    encoder.emit_sub_reg_imm32(X86Register::RSP, SPILL_FRAME_SIZE);
+
+    // Import arguments: the caller's spill frame (with VM R0-R7 values) was
+    // backed up into the copy area at [rbp+16, rbp+16+SPILL). The caller's
+    // slot for VM reg v sits at frame offset SPILL+offset_v from its frame
+    // bottom, i.e. at [rbp+16+SPILL+offset_v]. Copy R0-R7 into this frame's
+    // own slots so restore_virtual_value() finds them.
+    // (64-bit only; the 32-bit path doesn't use callee prologues.)
+    if (encoder.is_64bit()) {
+        for (uint8_t v = 0; v < 8; ++v) {
+            int32_t off = spill_slots[v];
+            // mov RAX, [rbp + 16 + SPILL + off]
+            encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RBP,
+                                     16 + SPILL_FRAME_SIZE + off);
+            encoder.emit_mov_mem_reg(X86Register::RBP, off, X86Register::RAX);
+        }
+    }
+}
+
 void DISAToX86Compiler::emit_function_prologue() {
     encoder.emit_push_reg(X86Register::RBP);
     encoder.emit_mov_reg_reg(X86Register::RBP, X86Register::RSP);
@@ -588,8 +656,14 @@ void DISAToX86Compiler::emit_function_prologue() {
 void DISAToX86Compiler::emit_function_epilogue() {
     flush_all_registers();
 
+    // Unwind the frame built by emit_function_prologue (entry) or
+    // emit_callee_prologue (called functions):
+    //   add rsp, SPILL   → skip the working frame
+    //   pop r15..rax     → restore saved registers (when function_has_calls)
+    //   pop rbp          → restore caller's frame pointer
+    //   ret              → [rsp] is the return address pushed by CALL
     encoder.emit_add_reg_imm32(X86Register::RSP, SPILL_FRAME_SIZE);
-    
+
     if (function_has_calls) {
         if (encoder.is_64bit()) {
             encoder.emit_pop_reg(X86Register::R15);
@@ -1325,9 +1399,7 @@ void DISAToX86Compiler::translate_sub(uint8_t dst_reg, uint8_t src_reg) {
 void DISAToX86Compiler::translate_mov(uint8_t dst_reg, uint8_t src_reg) {
     if (dst_reg == src_reg) return;
     X86Register src = get_loaded_physical(src_reg);
-    X86Register dst = reg_state_map[src_reg].phys;
-    // Re-acquire for dst
-    dst = get_writable_physical(dst_reg);
+    X86Register dst = get_writable_physical(dst_reg);
     // If src got evicted, re-load
     if (reg_state_map.find(src_reg) == reg_state_map.end() || !reg_state_map[src_reg].loaded) {
         restore_virtual_value(src_reg, dst);
@@ -1335,6 +1407,11 @@ void DISAToX86Compiler::translate_mov(uint8_t dst_reg, uint8_t src_reg) {
         src = reg_state_map[src_reg].phys;
         encoder.emit_mov_reg_reg(dst, src);
     }
+    // Store through to the slot immediately. Relying on dirty+flush breaks
+    // INT80 arg slots (R0-R7): the emulations read the SLOTS, and any code
+    // path that evicts or resets the cache entry before the flush loses the
+    // value. The slot is the single source of truth — keep it authoritative.
+    spill_virtual_value(dst_reg, dst);
 }
 
 void DISAToX86Compiler::translate_cmp(uint8_t reg1, uint8_t reg2) {
@@ -1394,19 +1471,19 @@ void DISAToX86Compiler::translate_div(uint8_t dst_reg, uint8_t src_reg) {
 }
 
 void DISAToX86Compiler::translate_mod(uint8_t dst_reg, uint8_t src_reg) {
-    X86Register src = get_loaded_physical(src_reg);
-    X86Register dst = get_loaded_physical(dst_reg);
+    // x86 DIV clobbers RDX:RAX — follow translate_div's safe pattern:
+    // flush + clear the cache, use RAX/RCX as scratch, store the remainder.
+    flush_all_registers();
+    clear_cached_registers();
 
-    if (dst != X86Register::RAX) {
-        encoder.emit_mov_reg_reg(X86Register::RAX, dst);
-    }
+    restore_virtual_value(dst_reg, X86Register::RAX);
+    restore_virtual_value(src_reg, X86Register::RCX);
     encoder.emit_xor_reg_reg(X86Register::RDX, X86Register::RDX);
-    encoder.emit_div_reg(src);
+    encoder.emit_div_reg(X86Register::RCX);
 
-    X86Register out = get_writable_physical(dst_reg);
-    if (out != X86Register::RDX) {
-        encoder.emit_mov_reg_reg(out, X86Register::RDX);
-    }
+    // Remainder in RDX — spill to dst's slot (cache is clear, this is the
+    // only copy, so mark the slot valid and leave the cache empty).
+    spill_virtual_value(dst_reg, X86Register::RDX);
 }
 
 void DISAToX86Compiler::translate_and(uint8_t dst_reg, uint8_t src_reg) {
@@ -1546,78 +1623,91 @@ void DISAToX86Compiler::translate_pop_flag() {
 
 void DISAToX86Compiler::translate_jmp(uint32_t target_address) {
     flush_all_registers();
+    clear_cached_registers();  // jump target may be reached with different register states
     auto& label = get_or_create_label(target_address);
     encoder.emit_jmp_label(label);
 }
 
 void DISAToX86Compiler::translate_jz(uint32_t target_address) {
     flush_all_registers();
+    clear_cached_registers();  // jump target may be reached with different register states
     auto& label = get_or_create_label(target_address);
     encoder.emit_jz_label(label);
 }
 
 void DISAToX86Compiler::translate_jnz(uint32_t target_address) {
     flush_all_registers();
+    clear_cached_registers();  // jump target may be reached with different register states
     auto& label = get_or_create_label(target_address);
     encoder.emit_jnz_label(label);
 }
 
 void DISAToX86Compiler::translate_js(uint32_t target_address) {
     flush_all_registers();
+    clear_cached_registers();  // jump target may be reached with different register states
     auto& label = get_or_create_label(target_address);
     encoder.emit_js_label(label);
 }
 
 void DISAToX86Compiler::translate_jns(uint32_t target_address) {
     flush_all_registers();
+    clear_cached_registers();  // jump target may be reached with different register states
     auto& label = get_or_create_label(target_address);
     encoder.emit_jns_label(label);
 }
 
 void DISAToX86Compiler::translate_jc(uint32_t target_address) {
     flush_all_registers();
+    clear_cached_registers();  // jump target may be reached with different register states
     auto& label = get_or_create_label(target_address);
     encoder.emit_jc_label(label);
 }
 
 void DISAToX86Compiler::translate_jnc(uint32_t target_address) {
     flush_all_registers();
+    clear_cached_registers();  // jump target may be reached with different register states
     auto& label = get_or_create_label(target_address);
     encoder.emit_jnc_label(label);
 }
 
 void DISAToX86Compiler::translate_jo(uint32_t target_address) {
     flush_all_registers();
+    clear_cached_registers();  // jump target may be reached with different register states
     auto& label = get_or_create_label(target_address);
     encoder.emit_jo_label(label);
 }
 
 void DISAToX86Compiler::translate_jno(uint32_t target_address) {
     flush_all_registers();
+    clear_cached_registers();  // jump target may be reached with different register states
     auto& label = get_or_create_label(target_address);
     encoder.emit_jno_label(label);
 }
 
 void DISAToX86Compiler::translate_jg(uint32_t target_address) {
     flush_all_registers();
+    clear_cached_registers();  // jump target may be reached with different register states
     auto& label = get_or_create_label(target_address);
     encoder.emit_jg_label(label);
 }
 
 void DISAToX86Compiler::translate_jl(uint32_t target_address) {
     flush_all_registers();
+    clear_cached_registers();  // jump target may be reached with different register states
     auto& label = get_or_create_label(target_address);
     encoder.emit_jl_label(label);
 }
 
 void DISAToX86Compiler::translate_jge(uint32_t target_address) {
     flush_all_registers();
+    clear_cached_registers();  // jump target may be reached with different register states
     auto& label = get_or_create_label(target_address);
     encoder.emit_jge_label(label);
 }
 
 void DISAToX86Compiler::translate_jle(uint32_t target_address) {
     flush_all_registers();
+    clear_cached_registers();  // jump target may be reached with different register states
     auto& label = get_or_create_label(target_address);
     encoder.emit_jle_label(label);
 }
@@ -1641,13 +1731,39 @@ void DISAToX86Compiler::translate_call(uint32_t target_address) {
     }
 
     // --- 64-bit spill frame management below ---
+    //
+    // Caller-side save/restore only — the callee's frame is emitted at its
+    // entry label by emit_callee_prologue() (see the translation loop).
+    //
+    //   sub rsp, SPILL      ← copy area below the caller's frame
+    //   copy [rbp-SPILL, rbp) → [rsp, rsp+SPILL)   (backup of caller slots)
+    //   call                ← pushes return address just below the copy area
+    //   ... callee runs, its epilogue rets back here with rsp at the copy area
+    //   restore copy area → [rbp-SPILL, rbp)        (undo callee clobbering)
+    //   add rsp, SPILL      ← back to the caller's own rsp
+    //
+    // The callee writes its spill slots rbp-relative in ITS frame, which
+    // overlaps the caller's [rbp-SPILL, rbp) window? No — the callee's rbp
+    // is far below. The copy/restore guards against future designs where the
+    // callee's working frame may reach the caller's spill window; it also
+    // preserves caller slot values across clear_cached_registers(), since
+    // the caller re-reads its slots from memory after the call.
 
-    // Save caller's spill frame to stack so callee doesn't clobber it.
-    // Allocate save area: sub rsp, SPILL_FRAME_SIZE
+    // Define VM R0-R7 slots before the backup so the copy area always
+    // carries well-defined argument values. Flush first so x86 RAX isn't
+    // holding a dirty cached VM value when we use it as a zeroing scratch.
+    flush_all_registers();
+    for (uint8_t v = 0; v < 8; ++v) {
+        if (!slot_contains_valid[v]) {
+            encoder.emit_xor_reg_reg(X86Register::RAX, X86Register::RAX);
+            encoder.emit_mov_mem_reg(X86Register::RBP, spill_slots[v], X86Register::RAX);
+        }
+    }
+    // The zeroing scratch clobbered x86 RAX — drop any cached claim on VM R0
+    reg_state_map.erase(0);
+
+    // Backup caller's spill slots into the copy area
     encoder.emit_sub_reg_imm32(X86Register::RSP, SPILL_FRAME_SIZE);
-
-    // Copy SPILL_FRAME_SIZE bytes from [RBP - SPILL_FRAME_SIZE] to [RSP]
-    // using R10 as source, R11 as dest, RCX as counter
     encoder.emit_mov_reg_reg(X86Register::R10, X86Register::RBP);
     encoder.emit_sub_reg_imm32(X86Register::R10, SPILL_FRAME_SIZE);
     encoder.emit_mov_reg_reg(X86Register::R11, X86Register::RSP);
@@ -1665,21 +1781,6 @@ void DISAToX86Compiler::translate_call(uint32_t target_address) {
     encoder.emit_jmp_label(copy_loop);
     encoder.bind_label(copy_done);
 
-    // Restore saved registers for 32-bit mode
-    if (!encoder.is_64bit()) {
-        // RDX/RBX were pushed before sub rsp, so they're at [RSP + SPILL_FRAME_SIZE]
-        encoder.emit_mov_reg_mem(X86Register::RBX, X86Register::RSP, SPILL_FRAME_SIZE);
-        encoder.emit_mov_reg_mem(X86Register::RDX, X86Register::RSP, SPILL_FRAME_SIZE + 4);
-        // Now we can safely push RBP for frame setup
-    }
-
-    // Save old RBP, set new frame pointer to saved spill area
-    encoder.emit_push_reg(X86Register::RBP);
-    encoder.emit_mov_reg_reg(X86Register::RBP, X86Register::RSP);
-
-    // Allocate callee's spill frame
-    encoder.emit_sub_reg_imm32(X86Register::RSP, SPILL_FRAME_SIZE);
-
     clear_cached_registers();  // callee starts fresh
 
     auto& label = get_or_create_label(target_address);
@@ -1690,22 +1791,61 @@ void DISAToX86Compiler::translate_call(uint32_t target_address) {
         label.unresolved_jumps.push_back(encoder.size() + 1);
         encoder.emit_call_rel32(0);
     }
+
+    // --- Return site: restore caller's spill slots from the copy area ---
+    // After the callee's epilogue rets back, rsp points at the copy area.
+    encoder.emit_mov_reg_reg(X86Register::R10, X86Register::RSP);
+    encoder.emit_mov_reg_reg(X86Register::R11, X86Register::RBP);
+    encoder.emit_sub_reg_imm32(X86Register::R11, SPILL_FRAME_SIZE);
+    encoder.emit_mov_reg_imm32(X86Register::RCX, SPILL_FRAME_SIZE / 8);
+    auto restore_loop = encoder.create_label();
+    auto restore_done = encoder.create_label();
+    encoder.bind_label(restore_loop);
+    encoder.emit_cmp_reg_imm32(X86Register::RCX, 0);
+    encoder.emit_jz_label(restore_done);
+    encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::R10, 0);
+    encoder.emit_mov_mem_reg(X86Register::R11, 0, X86Register::RAX);
+    encoder.emit_add_reg_imm32(X86Register::R10, 8);
+    encoder.emit_add_reg_imm32(X86Register::R11, 8);
+    encoder.emit_dec_reg(X86Register::RCX);
+    encoder.emit_jmp_label(restore_loop);
+    encoder.bind_label(restore_done);
+
+    // Forward the return value: the callee wrote VM R0 into its own frame's
+    // R0 slot. The callee's rbp was (rsp_at_ret - 8) - 8 = rsp - 16 after the
+    // ret popped back here; its R0 slot is at callee_rbp + spill_slots[0].
+    // RAX currently holds the callee's return value from its epilogue's last
+    // pop? No — safest is to read the dead frame slot directly.
+    {
+        int32_t r0_off = spill_slots[0];
+        // callee_rbp = rsp - 16 (after ret); slot at callee_rbp + r0_off
+        encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RSP, -16 + r0_off);
+        encoder.emit_mov_mem_reg(X86Register::RBP, r0_off, X86Register::RAX);
+        slot_contains_valid[0] = true;
+    }
+
+    // Deallocate the copy area — back to the caller's own rsp
+    encoder.emit_add_reg_imm32(X86Register::RSP, SPILL_FRAME_SIZE);
 }
 
 void DISAToX86Compiler::translate_ret() {
     flush_all_registers();
 
-    // Let emit_function_epilogue() handle spill-frame deallocation and
-    // register restores. translate_ret() just ensures dirty regs are
-    // flushed before the epilogue runs.
-    clear_cached_registers();
-
-    // In 32-bit mode we can emit ret directly since the epilogue doesn't
-    // restore callee-saved regs that weren't saved (only RBX + RBP).
-    if (!encoder.is_64bit()) {
-        encoder.emit_ret();
+    // 64-bit: emit the epilogue inline. Code after a RET in the bytecode is
+    // typically the next function (each gets its own callee prologue at its
+    // label), so falling through would enter it without a call frame.
+    // The inline epilogue unwinds this function's callee frame and returns
+    // to the call site; [rsp] then points at the caller's copy area, which
+    // translate_call's restore sequence consumes.
+    if (encoder.is_64bit()) {
+        emit_function_epilogue();
+        return;
     }
-    // 64-bit: epilogue handles everything including the ret
+
+    // 32-bit: emit ret directly since the epilogue doesn't restore
+    // callee-saved regs that weren't saved (only RBX + RBP).
+    clear_cached_registers();
+    encoder.emit_ret();
 }
 
 // --- Jump target management ---
@@ -1731,6 +1871,17 @@ void DISAToX86Compiler::scan_for_jump_targets(const std::vector<uint8_t>& byteco
             case Opcode::JL:
             case Opcode::JGE:
             case Opcode::JLE:
+                function_has_calls = true;
+                if (pos + 5 <= bytecode.size()) {
+                    uint32_t target = 0;
+                    for (int i = 0; i < 4; i++) {
+                        target |= static_cast<uint32_t>(bytecode[pos + 1 + i]) << (i * 8);
+                    }
+                    if (target < bytecode.size()) {
+                        get_or_create_label(target);
+                    }
+                }
+                break;
             case Opcode::CALL:
                 function_has_calls = true;
                 if (pos + 5 <= bytecode.size()) {
@@ -1740,6 +1891,7 @@ void DISAToX86Compiler::scan_for_jump_targets(const std::vector<uint8_t>& byteco
                     }
                     if (target < bytecode.size()) {
                         get_or_create_label(target);
+                        call_target_addresses[static_cast<size_t>(target)] = true;
                     }
                 }
                 break;
@@ -1984,6 +2136,7 @@ void DISAToX86Compiler::translate_int80() {
     auto label_close = encoder.create_label();
     auto label_socketcall = encoder.create_label();
     auto label_unknown = encoder.create_label();
+    auto label_print_int = encoder.create_label();
     auto label_done = encoder.create_label();
 
     encoder.emit_cmp_reg_imm32(X86Register::R11, 1);
@@ -2188,8 +2341,245 @@ void DISAToX86Compiler::translate_int80() {
     encoder.emit_jmp_label(label_done);
 
     encoder.bind_label(label_unknown);
+    // VM-only syscalls (200+) have no Linux equivalent — emulate the useful
+    // ones natively. 207 = SYS_PRINT_INT, 208 = SYS_ARRAY_NEW, 209/210 = get/set.
+    auto label_array_new = encoder.create_label();
+    auto label_array_get = encoder.create_label();
+    auto label_array_set = encoder.create_label();
+    auto label_array_len = encoder.create_label();
+    encoder.emit_cmp_reg_imm32(X86Register::R11, 207);
+    encoder.emit_jz_label(label_print_int);
+    encoder.emit_cmp_reg_imm32(X86Register::R11, 208);
+    encoder.emit_jz_label(label_array_new);
+    encoder.emit_cmp_reg_imm32(X86Register::R11, 209);
+    encoder.emit_jz_label(label_array_get);
+    encoder.emit_cmp_reg_imm32(X86Register::R11, 210);
+    encoder.emit_jz_label(label_array_set);
+    encoder.emit_cmp_reg_imm32(X86Register::R11, 216);
+    encoder.emit_jz_label(label_array_len);
     encoder.emit_mov_reg_imm32(X86Register::RAX, -38); // -ENOSYS
     spill_virtual_value(0, X86Register::RAX);
+    encoder.emit_jmp_label(label_done);
+
+    // SYS_ARRAY_LEN: arr in R3 → R0 = dword at [arr-4] (the length header)
+    encoder.bind_label(label_array_len);
+    {
+        restore_virtual_value(3, X86Register::R8);   // arr
+        // real addr = RSI + arr - 4
+        encoder.emit_mov_reg_reg(X86Register::RDX, X86Register::RSI);
+        encoder.emit_add_reg_reg(X86Register::RDX, X86Register::R8);
+        encoder.emit_sub_reg_imm32(X86Register::RDX, 4);
+        // compose dword from 4 bytes
+        encoder.emit_movzx_reg_mem8(X86Register::RAX, X86Register::RDX, 0);
+        encoder.emit_movzx_reg_mem8(X86Register::RCX, X86Register::RDX, 1);
+        encoder.emit_shl_reg_imm8(X86Register::RCX, 8);
+        encoder.emit_or_reg_reg(X86Register::RAX, X86Register::RCX);
+        encoder.emit_movzx_reg_mem8(X86Register::RCX, X86Register::RDX, 2);
+        encoder.emit_shl_reg_imm8(X86Register::RCX, 16);
+        encoder.emit_or_reg_reg(X86Register::RAX, X86Register::RCX);
+        encoder.emit_movzx_reg_mem8(X86Register::RCX, X86Register::RDX, 3);
+        encoder.emit_shl_reg_imm8(X86Register::RCX, 24);
+        encoder.emit_or_reg_reg(X86Register::RAX, X86Register::RCX);
+        spill_virtual_value(0, X86Register::RAX);
+        encoder.emit_jmp_label(label_done);
+    }
+
+    // SYS_ARRAY_GET: arr in R3, index in R1 → R0 = dword at [arr + i*4]
+    // (4 byte-loads composed — LOADR semantics are byte-wide)
+    encoder.bind_label(label_array_get);
+    {
+        restore_virtual_value(3, X86Register::R8);   // arr
+        restore_virtual_value(1, X86Register::RCX);  // i
+        // RDX = RSI + arr + i*4
+        encoder.emit_mov_reg_reg(X86Register::RDX, X86Register::RSI);
+        encoder.emit_add_reg_reg(X86Register::RDX, X86Register::R8);
+        encoder.emit_mov_reg_reg(X86Register::RAX, X86Register::RCX);
+        encoder.emit_shl_reg_imm8(X86Register::RAX, 2);
+        encoder.emit_add_reg_reg(X86Register::RDX, X86Register::RAX);
+        // compose dword from 4 bytes: RAX = b0 | b1<<8 | b2<<16 | b3<<24
+        encoder.emit_movzx_reg_mem8(X86Register::RAX, X86Register::RDX, 0);
+        encoder.emit_movzx_reg_mem8(X86Register::RCX, X86Register::RDX, 1);
+        encoder.emit_shl_reg_imm8(X86Register::RCX, 8);
+        encoder.emit_or_reg_reg(X86Register::RAX, X86Register::RCX);
+        encoder.emit_movzx_reg_mem8(X86Register::RCX, X86Register::RDX, 2);
+        encoder.emit_shl_reg_imm8(X86Register::RCX, 16);
+        encoder.emit_or_reg_reg(X86Register::RAX, X86Register::RCX);
+        encoder.emit_movzx_reg_mem8(X86Register::RCX, X86Register::RDX, 3);
+        encoder.emit_shl_reg_imm8(X86Register::RCX, 24);
+        encoder.emit_or_reg_reg(X86Register::RAX, X86Register::RCX);
+        spill_virtual_value(0, X86Register::RAX);
+        encoder.emit_jmp_label(label_done);
+    }
+
+    // SYS_ARRAY_SET: arr in R3, index in R1, value in R2 → dword store
+    encoder.bind_label(label_array_set);
+    {
+        restore_virtual_value(3, X86Register::R8);   // arr
+        restore_virtual_value(1, X86Register::RCX);  // i
+        restore_virtual_value(2, X86Register::RAX);  // value
+        encoder.emit_mov_reg_reg(X86Register::RDX, X86Register::RSI);
+        encoder.emit_add_reg_reg(X86Register::RDX, X86Register::R8);
+        encoder.emit_mov_reg_reg(X86Register::R9, X86Register::RCX);
+        encoder.emit_shl_reg_imm8(X86Register::R9, 2);
+        encoder.emit_add_reg_reg(X86Register::RDX, X86Register::R9);
+        // 4 byte-stores little-endian (R9 = shifting value copy)
+        encoder.emit_mov_mem8_reg8(X86Register::RDX, 0, X86Register::RAX);
+        encoder.emit_mov_reg_reg(X86Register::R9, X86Register::RAX);
+        encoder.emit_shr_reg_imm8(X86Register::R9, 8);
+        encoder.emit_mov_mem8_reg8(X86Register::RDX, 1, X86Register::R9);
+        encoder.emit_shr_reg_imm8(X86Register::R9, 8);
+        encoder.emit_mov_mem8_reg8(X86Register::RDX, 2, X86Register::R9);
+        encoder.emit_shr_reg_imm8(X86Register::R9, 8);
+        encoder.emit_mov_mem8_reg8(X86Register::RDX, 3, X86Register::R9);
+        encoder.emit_xor_reg_reg(X86Register::RAX, X86Register::RAX);
+        spill_virtual_value(0, X86Register::RAX);
+        encoder.emit_jmp_label(label_done);
+    }
+
+        // SYS_ARRAY_NEW: size in Demi R3 → bump-allocate in the VM memory buffer.
+    // Layout matches the VM: [addr-4] = length, data starts at addr.
+    // Heap top pointer lives at [RSI + 0x2000]; first use starts at 0x2100.
+    // Register plan: RDI=size, RAX=bytes, RCX=cursor, R8=data start (return),
+    // R9=zero byte, RDX=address scratch, R10=len copy.
+    encoder.bind_label(label_array_new);
+    restore_virtual_value(3, X86Register::RDI);        // size
+    // RCX = heap top: mov rcx,[rsi+0x2000]; if 0 → 0x2100
+    encoder.emit_mov_reg_mem(X86Register::RCX, X86Register::RSI, 0x2000);
+    {
+        auto an_have = encoder.create_label();
+        encoder.emit_test_reg_reg(X86Register::RCX, X86Register::RCX);
+        encoder.emit_jnz_label(an_have);
+        encoder.emit_mov_reg_imm32(X86Register::RCX, 0x2100);
+        encoder.bind_label(an_have);
+    }
+    // RAX = bytes = (size+1)*4
+    encoder.emit_mov_reg_reg(X86Register::RAX, X86Register::RDI);
+    encoder.emit_add_reg_imm32(X86Register::RAX, 1);
+    encoder.emit_shl_reg_imm8(X86Register::RAX, 2);
+    // Bounds: heap_top + bytes < 0x10000 → ok. x86 CMP sets CF when
+    // dst < src, so carry SET means the allocation fits (JC = ok).
+    {
+        auto an_ok = encoder.create_label();
+        encoder.emit_mov_reg_reg(X86Register::RDX, X86Register::RCX);
+        encoder.emit_add_reg_reg(X86Register::RDX, X86Register::RAX);
+        encoder.emit_cmp_reg_imm32(X86Register::RDX, 0x10000);
+        encoder.emit_jc_label(an_ok);
+        encoder.emit_mov_reg_imm32(X86Register::RAX, -1);
+        spill_virtual_value(0, X86Register::RAX);
+        encoder.emit_jmp_label(label_done);
+        encoder.bind_label(an_ok);
+    }
+    // R8 = data start = heap_top + 4 (the return value)
+    encoder.emit_mov_reg_reg(X86Register::R8, X86Register::RCX);
+    encoder.emit_add_reg_imm32(X86Register::R8, 4);
+    // Zero the data region [heap+4, heap+bytes): cursor = R8, end = heap+bytes
+    {
+        auto an_zero_loop = encoder.create_label();
+        auto an_zero_done = encoder.create_label();
+        encoder.emit_mov_reg_reg(X86Register::R10, X86Register::RCX);
+        encoder.emit_add_reg_reg(X86Register::R10, X86Register::RAX);  // end
+        encoder.emit_mov_reg_reg(X86Register::RCX, X86Register::R8);   // cursor = data start
+        encoder.bind_label(an_zero_loop);
+        encoder.emit_cmp_reg_reg(X86Register::RCX, X86Register::R10);
+        encoder.emit_jnc_label(an_zero_done);
+        encoder.emit_mov_reg_reg(X86Register::RDX, X86Register::RSI);
+        encoder.emit_add_reg_reg(X86Register::RDX, X86Register::RCX);
+        encoder.emit_mov_mem8_reg8(X86Register::RDX, 0, X86Register::R9);
+        encoder.emit_add_reg_imm32(X86Register::RCX, 1);
+        encoder.emit_jmp_label(an_zero_loop);
+        encoder.bind_label(an_zero_done);
+    }
+    // R9 = zero already; store the length dword at [RSI + old_heap]
+    // old_heap = R8 - 4 → RDX = RSI + R8 - 4
+    encoder.emit_mov_reg_reg(X86Register::RDX, X86Register::RSI);
+    encoder.emit_add_reg_reg(X86Register::RDX, X86Register::R8);
+    encoder.emit_sub_reg_imm32(X86Register::RDX, 4);
+    // len bytes little-endian from RDI (len) — use R10 as the shifting copy
+    encoder.emit_mov_reg_reg(X86Register::R10, X86Register::RDI);
+    encoder.emit_mov_mem8_reg8(X86Register::RDX, 0, X86Register::R10);
+    encoder.emit_shr_reg_imm8(X86Register::R10, 8);
+    encoder.emit_mov_mem8_reg8(X86Register::RDX, 1, X86Register::R10);
+    encoder.emit_shr_reg_imm8(X86Register::R10, 8);
+    encoder.emit_mov_mem8_reg8(X86Register::RDX, 2, X86Register::R10);
+    encoder.emit_shr_reg_imm8(X86Register::R10, 8);
+    encoder.emit_mov_mem8_reg8(X86Register::RDX, 3, X86Register::R10);
+    // Advance heap top: [RSI+0x2000] = old_heap + bytes = R8 - 4 + RAX
+    encoder.emit_mov_reg_reg(X86Register::RCX, X86Register::R8);
+    encoder.emit_sub_reg_imm32(X86Register::RCX, 4);
+    encoder.emit_add_reg_reg(X86Register::RCX, X86Register::RAX);
+    encoder.emit_mov_mem_reg(X86Register::RSI, 0x2000, X86Register::RCX);
+    // Return data start (R8)
+    spill_virtual_value(0, X86Register::R8);
+    encoder.emit_jmp_label(label_done);
+
+// SYS_PRINT_INT: value in Demi R3 → decimal string → write(1, buf, len)
+    encoder.bind_label(label_print_int);
+    restore_virtual_value(3, X86Register::RDI);        // value
+    // Reserve a 32-byte buffer on the stack (fits 20 digits + sign + NUL)
+    encoder.emit_sub_reg_imm32(X86Register::RSP, 32);
+    // R12 = buffer end pointer (write digits right-to-left)
+    encoder.emit_mov_reg_reg(X86Register::R12, X86Register::RSP);
+    encoder.emit_add_reg_imm32(X86Register::R12, 31);
+    // Handle zero and negative: track sign in RCX (0 = positive)
+    encoder.emit_xor_reg_reg(X86Register::RCX, X86Register::RCX);
+    auto pi_nonneg = encoder.create_label();
+    auto pi_digits = encoder.create_label();
+    auto pi_neg = encoder.create_label();
+    auto pi_sign_done = encoder.create_label();
+    encoder.emit_test_reg_reg(X86Register::RDI, X86Register::RDI);
+    encoder.emit_jns_label(pi_nonneg);
+    encoder.emit_mov_reg_imm32(X86Register::RCX, 1);   // negative
+    encoder.emit_neg_reg(X86Register::RDI);
+    encoder.bind_label(pi_nonneg);
+    // Zero special-case: single '0'
+    auto pi_zero = encoder.create_label();
+    encoder.emit_test_reg_reg(X86Register::RDI, X86Register::RDI);
+    encoder.emit_jnz_label(pi_digits);
+    encoder.emit_mov_reg_imm32(X86Register::RAX, '0');
+    encoder.emit_mov_mem8_reg8(X86Register::R12, 0, X86Register::RAX);
+    encoder.emit_sub_reg_imm32(X86Register::R12, 1);
+    encoder.emit_jmp_label(pi_sign_done);
+    // Digit loop: while (val) { *--p = '0' + val % 10; val /= 10; }
+    encoder.bind_label(pi_digits);
+    encoder.emit_mov_reg_imm32(X86Register::RSI, 10);
+    auto pi_loop = encoder.create_label();
+    encoder.bind_label(pi_loop);
+    encoder.emit_test_reg_reg(X86Register::RDI, X86Register::RDI);
+    encoder.emit_jz_label(pi_sign_done);
+    // RAX = val / 10 (quotient becomes the next value), RDX = val % 10 (digit)
+    encoder.emit_mov_reg_reg(X86Register::RAX, X86Register::RDI);
+    encoder.emit_xor_reg_reg(X86Register::RDX, X86Register::RDX);
+    encoder.emit_div_reg(X86Register::RSI);
+    encoder.emit_mov_reg_reg(X86Register::RDI, X86Register::RAX); // val /= 10
+    encoder.emit_mov_reg_reg(X86Register::RAX, X86Register::RDX); // digit
+    encoder.emit_add_reg_imm32(X86Register::RAX, '0');
+    // BYTE store — a qword store would clobber the previously written digit
+    // in the adjacent byte (digits are packed one byte apart).
+    encoder.emit_mov_mem8_reg8(X86Register::R12, 0, X86Register::RAX);
+    encoder.emit_sub_reg_imm32(X86Register::R12, 1);
+    encoder.emit_jmp_label(pi_loop);
+    encoder.bind_label(pi_sign_done);
+    // Prepend '-' if negative
+    auto pi_no_sign = encoder.create_label();
+    encoder.emit_test_reg_reg(X86Register::RCX, X86Register::RCX);
+    encoder.emit_jz_label(pi_no_sign);
+    encoder.emit_mov_reg_imm32(X86Register::RAX, '-');
+    encoder.emit_mov_mem8_reg8(X86Register::R12, 0, X86Register::RAX);
+    encoder.emit_sub_reg_imm32(X86Register::R12, 1);
+    encoder.bind_label(pi_no_sign);
+    // write(1, p+1, end - (p+1))
+    encoder.emit_add_reg_imm32(X86Register::R12, 1);   // first digit
+    encoder.emit_mov_reg_reg(X86Register::RDX, X86Register::RSP);
+    encoder.emit_add_reg_imm32(X86Register::RDX, 32);
+    encoder.emit_sub_reg_reg(X86Register::RDX, X86Register::R12); // length
+    encoder.emit_mov_reg_imm32(X86Register::RDI, 1);   // fd = stdout
+    encoder.emit_mov_reg_reg(X86Register::RSI, X86Register::R12);
+    encoder.emit_mov_reg_imm32(X86Register::RAX, 1);   // SYS_write
+    encoder.emit_syscall();
+    encoder.emit_add_reg_imm32(X86Register::RSP, 32);
+    encoder.emit_xor_reg_reg(X86Register::RAX, X86Register::RAX); // ret 0
+    spill_virtual_value(0, X86Register::RAX);
+    encoder.emit_jmp_label(label_done);
 
     encoder.bind_label(label_done);
     clear_cached_registers();

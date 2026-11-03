@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# ============================================================
+# Demi Language Regression Test Suite
+# ============================================================
+# Tests all .dem examples in both VM (-A) and native (-o) modes.
+# Each test has an expected output pattern to match.
+# Run: make test-demi
+# ============================================================
+set -u
+
+DEMI="./bin/demi-engine-debug"
+EXAMPLES_DIR="examples/demi"
+BIN_DIR="examples/bin/demi"
+PASS=0
+FAIL=0
+SKIP=0
+
+RED='\033[31m'
+GREEN='\033[32m'
+YELLOW='\033[33m'
+CYAN='\033[36m'
+RESET='\033[0m'
+
+# --- Test definition: name, expected_output_regex ---
+# Both VM and native modes must produce output matching the pattern.
+TESTS=(
+  "hello|Hello"
+  "fib|0 1 1 2 3 5 8 13 21 34 55"
+  "fizzbuzz|FIZZ BUZZ FIZZ 4 BUZZ FIZZ 7 8 FIZZ BUZZ 11 FIZZ 13 14 FIZZBUZZ"
+  "math|49 27"
+  "point|30"
+)
+
+mkdir -p "$BIN_DIR"
+
+run_one() {
+    local name="$1"
+    local expected="$2"
+    local src="$EXAMPLES_DIR/$name.dem"
+    local bin="$BIN_DIR/$name"
+    local out
+    local rc
+
+    if [ ! -f "$src" ]; then
+        printf "  ${YELLOW}○${RESET} %s (missing source)\n" "$name"
+        SKIP=$((SKIP+1))
+        return
+    fi
+
+    # --- VM mode ---
+    out=$(timeout 30 "$DEMI" -A "$src" 2>/dev/null | tr -d '\0')
+    rc=$?
+    if [ $rc -ne 0 ] || ! printf '%s' "$out" | grep -q "$expected"; then
+        printf "  ${RED}✗${RESET} %s (VM)\n" "$name"
+        printf "      ${RED}expected: %s${RESET}\n" "$expected"
+        printf "      ${RED}got:      %s${RESET}\n" "$(printf '%s' "$out" | head -c 120 | tr '\n' ' ')"
+        FAIL=$((FAIL+1))
+        return
+    fi
+
+    # --- Native mode ---
+    if ! timeout 30 "$DEMI" -A "$src" -o "$bin" >/dev/null 2>&1; then
+        printf "  ${RED}✗${RESET} %s (native compile)\n" "$name"
+        FAIL=$((FAIL+1))
+        return
+    fi
+    chmod +x "$bin"
+    out=$(timeout 15 "$bin" 2>/dev/null | tr -d '\0')
+    rc=$?
+    if [ $rc -ne 0 ] || ! printf '%s' "$out" | grep -q "$expected"; then
+        printf "  ${RED}✗${RESET} %s (native run)\n" "$name"
+        printf "      ${RED}expected: %s${RESET}\n" "$expected"
+        printf "      ${RED}got:      %s${RESET}\n" "$(printf '%s' "$out" | head -c 120 | tr '\n' ' ')"
+        FAIL=$((FAIL+1))
+        return
+    fi
+
+    printf "  ${GREEN}✓${RESET} %s (VM + native)\n" "$name"
+    PASS=$((PASS+1))
+}
+
+echo -e "${CYAN}═══ Demi Language Regression Tests ═══${RESET}"
+for spec in "${TESTS[@]}"; do
+    name="${spec%%|*}"
+    expected="${spec#*|}"
+    run_one "$name" "$expected"
+done
+
+echo -e "${CYAN}───────────────────────────────────────────${RESET}"
+echo -e "  ${GREEN}Passed: $PASS${RESET}  ${RED}Failed: $FAIL${RESET}  ${YELLOW}Skipped: $SKIP${RESET}"
+echo -e "${CYAN}───────────────────────────────────────────${RESET}"
+
+[ $FAIL -eq 0 ] || exit 1
