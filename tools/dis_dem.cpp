@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
         {0x0c,"JNZ",4},{0x10,"MUL",2},{0x11,"DIV",2},{0x12,"INC",1},{0x13,"DEC",1},
         {0x14,"AND",2},{0x15,"OR",2},{0x16,"XOR",2},{0x17,"NOT",1},{0x18,"SHL",2},{0x19,"SHR",2},
         {0x1a,"CALL",4},{0x1b,"RET",0},{0x28,"JLE",4},{0x29,"MOD",2},{0xff,"HALT",0},
-        {0x31,"OUT",2},{0x39,"OUTSTR",0},{0xcd,"INT80",0},{0x26,"JL",4},{0x27,"JGE",4},
+        {0x31,"OUT",2},{0x39,"OUTSTR",2},{0xcd,"INT80",0},{0x26,"JL",4},{0x27,"JGE",4},
         {0x41,"LOADR",2},{0x43,"STORER",2},
     };
     auto lookup = [&](uint8_t op) -> OpDef* {
