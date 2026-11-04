@@ -64,6 +64,7 @@ private:
     
     // Allocate a register for a local variable
     int alloc_local(const std::string& name);
+    int alloc_temp();
     int get_var_reg(const std::string& name);
 };
 

@@ -1,0 +1,41 @@
+// arrays.dem — Dynamic arrays in Demi
+// Demonstrates array.new, array.len, array.get, array.set and a for-in loop
+//
+// Expected Output:
+//   len = 5
+//   10 20 30 0 0
+//   60
+
+pub fn main() -> i32 {
+    // allocate a 5-element array (zero-initialized)
+    let a = array.new(5);
+
+    // length
+    console.print("len = ");
+    console.print_int(array.len(a));
+    console.print_i32(10);  // newline
+
+    // store values 10, 20, 30 at indices 0-2
+    array.set(a, 0, 10);
+    array.set(a, 1, 20);
+    array.set(a, 2, 30);
+
+    // read all 5 elements back (indices 3-4 are zero from allocation)
+    for let v in a {
+        console.print_int(v);
+        console.print_i32(32);  // space
+    }
+    console.print_i32(10);  // newline
+
+    // sum the first three elements: 10+20+30 = 60
+    let mut total = 0;
+    let mut i = 0;
+    while i < 3 {
+        total = total + array.get(a, i);
+        i = i + 1;
+    }
+    console.print_int(total);
+    console.print_i32(10);  // newline
+
+    return 0;
+}
