@@ -33,3 +33,20 @@ SUB R4,FRAME_SIZE; locals at [R4+off]; epilogue ADD R4/POP R5/RET.
   locals — recursive calls clobber caller locals).
 - All suites green: 49/49 x64 examples, 5/5 Demi VM+native, 403/403 unit,
   544/560 in-assembly, 21+R8-R15 assembler.
+
+## Second attempt findings (2026-11-04, later)
+Rebuilt the frame model with depth tracking. New evidence:
+- fib's frame and main's frame allocated at correct, non-overlapping
+  addresses (fib 0xFFDE4, main 0xFFEF4) — the frame arithmetic itself works.
+- Param saves stored correct values (n=0,1,0,2... for the fib(3) tree).
+- The remaining corruption: fib(n) computed (fib(n-1)<<8 | fib(n-2)) instead
+  of fib(n-1)+fib(n-2) — the ADD read the wrong temp, OR the instruction
+  fusion (LOAD_IMM+arithmetic / LOAD_IMM+STORE) rewrote a slot mid-loop.
+- The instruction fusion executes LOAD_IMM+STORE as a fused fast-path —
+  with locals in memory (LOAD_IMM tmp,0; STORE tmp,[slot] patterns), the
+  fusion fires on EVERY local initialization and may interact badly when
+  the same temp register is reused across the fused pair boundary.
+- NEXT STEPS for a third attempt: (a) disable LOAD_IMM+STORE fusion for
+  slots in the locals region, or (b) use LOADR/STORER-only accessors
+  (already byte-composed) AND disable fusion globally for .dem programs,
+  or (c) add a fusion "don't-touch" address range check.
