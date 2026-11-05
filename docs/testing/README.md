@@ -12,7 +12,7 @@ This directory contains all testing-related documentation for DemiEngine, includ
 
 ### Status & Implementation
 
-- **[TEST_FRAMEWORK_STATUS.md](TEST_FRAMEWORK_STATUS.md)** - Current testing status and coverage (188/188 tests passing)
+- **[TEST_FRAMEWORK_STATUS.md](TEST_FRAMEWORK_STATUS.md)** - Current testing status and coverage
 - **[TEST_ENHANCEMENT_SUMMARY.md](TEST_ENHANCEMENT_SUMMARY.md)** - Summary of test framework improvements
 - **[NEGATIVE_TEST_IMPLEMENTATION.md](NEGATIVE_TEST_IMPLEMENTATION.md)** - Negative/error case testing implementation
 
@@ -26,12 +26,12 @@ This directory contains all testing-related documentation for DemiEngine, includ
 
 ## Current Test Status
 
-**Total**: 516 passed, 3 skipped, 0 failed (519 total)
+The suite grows continuously. Run the runners for live counts; both target 0 failures:
 
-- **Unit Tests**: 145/145 ✅
-- **In-Assembly Tests**: 371 passed, 3 skipped, 0 failed (374 total)
-
-**Last Updated**: Documentation update reflecting current test status
+```bash
+./bin/demi-engine-debug -t    # unit tests
+./bin/demi-engine-debug -at   # assembly tests
+```
 
 ## Quick Start
 
@@ -39,19 +39,16 @@ This directory contains all testing-related documentation for DemiEngine, includ
 
 ```bash
 # Filter output (applies to both -ut and -at)
-./bin/demi-engine --test-filter fails   # show only failing tests
-./bin/demi-engine --test-filter success # show only passing tests (alias: 'pass')
+./bin/demi-engine-debug -t --test-filter fails     # show only failing tests
 
-# Run all tests
-./bin/demi-engine --test
+# Run unit tests
+./bin/demi-engine-debug -t
 
-# Run specific test categories
-./bin/demi-engine --unit-test           # Unit tests only
-./bin/demi-engine --assembly-test       # Assembly tests only
-./bin/demi-engine --integration-test    # Integration tests only
+# Run assembly tests
+./bin/demi-engine-debug -at
 
 # Run tests quietly (just results)
-./bin/demi-engine --assembly-test-quiet
+./bin/demi-engine-debug -atq
 ```
 
 ### Writing Tests
@@ -73,23 +70,15 @@ Located in `src/test/`
 
 ### 2. Assembly Tests (In-code)
 
-Embedded in assembly files under `tests/asm/`
+Embedded in assembly files under `tests/` (naming: `*.test.asm`)
 
 - Real assembly program execution
 - Multi-instruction workflows
 - Error handling validation
 
-### 3. Integration Tests (Hex Files)
-
-Located in `tests/hex/`
-
-- Complete program execution
-- System-level validation
-- Multi-component interactions
-
 ## Related Documentation
 
-- **Test Examples**: `/tests/asm/README.md`
+- **Test Examples**: `tests/`
 - **Contributing Guide**: `/CONTRIBUTING.md`
 - **Codebase Testing Module**: `/docs/codebase/modules/testing.md`
 

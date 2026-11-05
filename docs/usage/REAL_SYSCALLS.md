@@ -9,7 +9,7 @@ DemiEngine now supports **real Linux system calls** via `INT 0x80`. When your as
 You can verify that real syscalls are being made using `strace`:
 
 ```bash
-strace -e trace=write,read,open,close ./bin/demi-engine-debug -A tests/syscall_demo.test.asm
+strace -e trace=write,read,open,close ./bin/demi-engine-debug -A examples/x64/syscalls/file_write.asm
 ```
 
 ## Supported Syscalls
@@ -38,12 +38,19 @@ strace -e trace=write,read,open,close ./bin/demi-engine-debug -A tests/syscall_d
 - **sys_exit (1)**: Exit program
   - Stops VM execution (doesn't exit host process)
   - Behaves like normal program termination
+- **sys_fork (2)** / **sys_waitpid (7)** / **sys_execve (11)**: Process
+  operations (denied in sandbox mode unless `--allow-exec` is passed)
 
 ### Other
 
 - **sys_ioctl (54)**: I/O control operations
 - **sys_brk (45)**: Memory management (simulated)
+- **sys_lseek (19)**, **sys_stat (107)**, **sys_fstat (108)**: File positioning and metadata
+- **sys_time_ms** / **sys_random**: Engine-provided helpers used by the Demi standard library
 - **socketcall (102)**: Socket operations — native mode only, see [NETWORKING.md](NETWORKING.md)
+
+For the full dispatch table see the `switch (sc)` in `CPU::handle_syscall` in
+`src/engine/cpu.cpp`.
 
 ## Register Conventions (Linux i386 INT 0x80)
 
@@ -114,6 +121,7 @@ Real Linux error codes are returned in R0 (EAX):
 
 ## Test Files
 
-- `tests/syscall_hello.test.asm` - Basic sys_write example
-- `tests/syscall_demo.test.asm` - Multiple syscall demonstrations
+- `examples/x64/syscalls/hello_world.asm` - Basic sys_write example
+- `examples/x64/syscalls/file_write.asm` - File creation via syscalls
+- `examples/x64/syscalls/file_read.asm` - Reading files via syscalls
 - Use `strace` to verify real kernel invocations!

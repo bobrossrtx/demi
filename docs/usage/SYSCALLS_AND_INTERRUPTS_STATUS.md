@@ -4,7 +4,9 @@
 
 - **Real Linux syscalls are supported via INT 0x80**
   - DemiEngine calls the actual Linux kernel for supported syscall numbers
-  - Supported: sys_read, sys_write, sys_open, sys_close, sys_exit, sys_fork, sys_execve, sys_ioctl, sys_brk (simulated)
+  - Supported: sys_read, sys_write, sys_open, sys_close, sys_exit, sys_fork,
+    sys_execve, sys_ioctl, sys_brk (simulated), plus lseek/stat/fstat,
+    getcwd/getdents, mmap, and engine helpers (sys_time_ms, sys_random)
   - VM memory addresses are translated to host pointers for buffer/filename arguments
   - Error codes follow Linux convention (-errno returned in RAX)
   - All syscalls dispatched via an efficient enum-based handler
@@ -25,9 +27,11 @@ demi-engine --sandbox --allow-exec -A build.asm   # + fork+execve
 same filesystem permissions as the demi-engine process.
 
 **Sandbox behavior (`--sandbox`):**
-- File I/O is routed through the VirtualFileSystem (VFS jail at /tmp/demi_vfs)
-- Process execution (fork/execve) is denied
-- Network (socket) is denied
+- File I/O is routed through the VirtualFileSystem (VFS jail, default root
+  `/tmp/demi_vfs`; container file defaults to `/tmp/demi_sandbox.vfs` and can
+  be changed with `--vfs-container`)
+- Process execution (fork/execve) is denied unless `--allow-exec` is passed
+- Network (socket) and raw ioctl are denied (ioctl unless `--allow-ioctl`)
 - SYS_EXIT always works
 - Unknown syscalls default to denied
 
@@ -56,7 +60,11 @@ Syscall return values use proper Linux -errno convention for error reporting.
 
 ## Test Coverage
 
-- 283 unit tests (including SyscallDispatcher policy and VFS integration tests)
-- 546 assembly tests (539 passing, 7 skipped including sandbox-only tests)
-- 4 end-to-end sandbox tests (run with `--sandbox -at tests/sandbox_e2e.test.asm`)
-- Example programs in `examples/syscalls/` demonstrate real file I/O
+Run `./bin/demi-engine-debug -t` for current counts; the suite grows over
+time. The sandbox-specific coverage includes:
+
+- SyscallDispatcher policy unit tests (category `sandbox`)
+- VirtualFileSystem + VirtualDisk integration tests (category `vfs`)
+- 4 end-to-end sandbox tests, run with
+  `./bin/demi-engine-debug --sandbox -at tests/sandbox_e2e.test.asm`
+- Example programs in `examples/x64/syscalls/` demonstrate real file I/O

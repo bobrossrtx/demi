@@ -183,7 +183,7 @@ registers[static_cast<size_t>(Register::RFLAGS)] = 0;
 ### **Current Build Errors**
 
 - ~20+ "undeclared identifier" errors for `pc`, `sp`, `fp`, `flags`
-- All in `src/vhardware/cpu.cpp`
+- All in `src/engine/cpu.cpp`
 - Must be fixed before any testing can occur
 
 ### **Compatibility Concerns**

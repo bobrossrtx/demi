@@ -48,9 +48,13 @@ When `--sandbox` (or `enable_sandbox`) is enabled:
 - **Process and Network Syscalls**: Syscalls like `fork`, `execve`, or `socket` immediately return errors or halt the VM with a security fault.
 
 ### Watchdog Protection
-When allowing untrusted assembly code, infinite loops (e.g. `loop: JMP loop`) can tie up the host thread. `max_execution_ticks` creates a quota system; if the VM executes more instructions than allowed, it throws a `WATCHDOG_TIMEOUT` and shuts down cleanly.
+When allowing untrusted assembly code, infinite loops (e.g. `loop: JMP loop`) can tie up the host thread. `max_execution_ticks` creates a quota system; if the VM executes more instructions than allowed, `run()` returns with the completion reason `WATCHDOG_TIMEOUT` instead of running forever.
 
-The default value is **5,000,000 ticks** (5 million). This is enough for most real workloads while preventing unbounded execution. Set to `0` to disable the watchdog entirely (only do this for trusted code).
+The C helper `demi_engine_default_config()` defaults to **5,000,000 ticks**
+(5 million); `demi_engine_sandboxed_config()` defaults to 100 million. The
+plain C++ `demi::Config` default constructor leaves the watchdog disabled
+(`max_execution_ticks = 0`), so set it explicitly when embedding. Set to `0`
+to disable the watchdog entirely (only do this for trusted code).
 
 You can configure this in `demi_config_t`:
 
@@ -75,7 +79,7 @@ demi::Engine vm(config);
 
 ## Virtual Memory & VRAM Hooking
 
-If you are embedding DummyEngine in a Game (e.g., Minecraft mod), you map memory regions manually and intercept writes to implement "VRAM" or Memory-Mapped I/O:
+If you are embedding DemiEngine in a game (for example a Minecraft mod), you map memory regions manually and intercept writes to implement "VRAM" or memory-mapped I/O:
 
 ```cpp
 vm.set_memory_write_hook(0xA000, 0xB000, [](uint64_t addr, uint8_t value) {
@@ -146,12 +150,12 @@ static void on_stdout(int fd, const uint8_t* data, size_t size, void* user) {
 }
 
 int main(void) {
-    demi_config_t cfg = demi_engine_sandboxed_config(\"/safe/jail\");
+    demi_config_t cfg = demi_engine_sandboxed_config("/safe/jail");
     cfg.max_execution_ticks = 10 * 1000 * 1000;
 
     demi_engine_t vm = demi_engine_create(&cfg);
     if (!vm) {
-        fprintf(stderr, \"failed to create engine\\n\");
+        fprintf(stderr, "failed to create engine\n");
         return 1;
     }
 
@@ -204,7 +208,7 @@ If you need complete control over how an operating system is emulated within you
 
 ```cpp
 vm.set_syscall_hook([](uint32_t syscall_id, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, int32_t& result) -> bool {
-    if (syscall_id == 60) { // sys_exit
+    if (syscall_id == 1) { // sys_exit (i386 convention used by the VM)
         my_custom_exit_logger();
         result = 0;
         return true; // Bypass default DemiEngine processing

@@ -12,41 +12,44 @@ All test files follow the naming convention: `testname.test.asm`
 | ----------------------- | -------------------------------- | ----- | -------------------------------------------------- |
 | `arithmetic.test.asm`   | Basic arithmetic operations      | 8     | ADD, SUB, MUL, DIV, MOD, INC, DEC, overflow        |
 | `memory.test.asm`       | Memory operations and addressing | 6     | LOAD, STORE, LOADR indirect addressing, boundaries |
-| `control_flow.test.asm` | Jumps and conditionals           | 5     | JMP, conditional jumps, loops, comparisons         |
+| `control_flow.test.asm` | Jumps and conditionals           | 7     | JMP, conditional jumps, loops, comparisons         |
 | `logical.test.asm`      | Bitwise and logical operations   | 7     | AND, OR, XOR, NOT, shifts, XOR swap                |
-| `registers.test.asm`    | Register operations              | 5     | MOV, LOAD_IMM, independence, extended registers    |
-| `stack.test.asm`        | Stack operations                 | 4     | PUSH, POP, LIFO order, flag operations             |
-| `simd.test.asm`         | SIMD foundation operations       | 6     | VADD, VMUL, VDOT, VMAX, VBROADCAST, packed bytes   |
+| `registers.test.asm`    | Register operations              | 6     | MOV, LOAD_IMM, independence, extended registers    |
+| `stack.test.asm`        | Stack operations                 | 9     | PUSH, POP, LIFO order, flag operations             |
+| `simd.test.asm`         | SIMD and SSE operations          | 7     | VADD, VMUL, VDOT, VMAX, VBROADCAST, ADDPS          |
 | `fpu.test.asm`          | Floating-point arithmetic        | 7     | FLD, FST, FADD, FSUB, FMUL, FDIV, trigonometry     |
 | `errors.test.asm`       | Error handling and exceptions    | 5     | Division by zero, invalid opcodes, stack overflow  |
 | `algorithms.test.asm`   | Complex algorithmic operations   | 5     | Fibonacci, factorial, max finding, binary search   |
 | `benchmarks.test.asm`   | Performance benchmarks           | 4     | Algorithm performance testing                      |
 | `loadr.test.asm`        | LOADR indirect addressing        | 2     | Specialized LOADR instruction tests                |
 
+Counts above reflect the `.test` blocks in each file; the runner prints
+authoritative totals when executed.
+
 ## Running Tests
 
-### Run All Tests
+### Run All Assembly Tests
 
 ```bash
-./bin/demi-engine -at
+./bin/demi-engine-debug -at
 ```
 
 ### Run Specific Test File
 
 ```bash
-./bin/demi-engine -at tests_new/arithmetic.test.asm
+./bin/demi-engine-debug -at tests/arithmetic.test.asm
+```
+
+### Run a Test Folder
+
+```bash
+./bin/demi-engine-debug -at tests/opcodes/
 ```
 
 ### Run with Detailed Output
 
 ```bash
-./bin/demi-engine -at tests_new/simd.test.asm --show=all
-```
-
-### Run with Error Details Only
-
-```bash
-./bin/demi-engine -at tests_new/errors.test.asm --show=fails
+./bin/demi-engine-debug -at tests/simd.test.asm -td
 ```
 
 ## Test Categories
@@ -65,19 +68,19 @@ All test files follow the naming convention: `testname.test.asm`
 
 ## Test Coverage
 
-- **Total Tests**: ~65 individual test cases
-- **Core Instructions**: 100% coverage of fundamental operations
-- **SIMD Foundation**: 8 vector operations with comprehensive validation
-- **FPU Operations**: 23+ floating-point instructions tested
-- **Error Conditions**: Complete error handling validation
-- **Memory Operations**: All addressing modes including indirect (LOADR)
+- **Total Tests**: 560 assembly tests (544 passed, 16 skipped as of November 2026)
+- **Core Instructions**: Coverage of fundamental operations
+- **SIMD**: Vector operations with validation
+- **FPU Operations**: Floating-point instructions tested
+- **Error Conditions**: Error handling validation
+- **Memory Operations**: Addressing modes including indirect (LOADR)
 
 ## Implementation Status
 
-✅ **SIMD Foundation**: 8 fundamental vector operations implemented and tested  
-✅ **FPU Arithmetic**: Complete floating-point mathematics support  
-✅ **Core Instructions**: All basic operations fully functional  
-✅ **Error Handling**: Comprehensive exception management  
-✅ **LOADR Indirect**: Advanced memory addressing implemented
+- **SIMD Foundation**: 8 vector operations implemented and tested
+- **FPU Arithmetic**: Floating-point mathematics support
+- **Core Instructions**: Basic operations functional
+- **Error Handling**: Exception management
+- **LOADR Indirect**: Memory addressing implemented
 
-The test suite ensures 100% reliability of the DemiEngine virtual machine foundation.
+Run `./bin/demi-engine-debug -at` to confirm the current state.

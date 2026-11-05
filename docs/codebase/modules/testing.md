@@ -506,7 +506,7 @@ make test-assembler
 ./bin/demi-engine-debug -at
 
 # Run a specific assembly file
-./bin/demi-engine-debug -A examples/basic/hello_world.asm
+./bin/demi-engine-debug -A examples/x64/basic/hello_world.asm
 
 echo "Test execution completed."
 ```

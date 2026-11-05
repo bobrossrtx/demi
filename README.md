@@ -1,11 +1,10 @@
 # DemiEngine
 
-[![Build Status](https://github.com/bobrossrtx/demi/actions/workflows/build.yml/badge.svg)](https://github.com/bobrossrtx/demi-engine/actions/workflows/build.yml)
+[![Build Status](https://github.com/bobrossrtx/demi/actions/workflows/build.yml/badge.svg)](https://github.com/bobrossrtx/demi/actions/workflows/build.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Tests Passing](https://img.shields.io/badge/tests-0%20failing-brightgreen.svg)](#testing)
 
 ![C++](https://img.shields.io/badge/c++-%2300599C.svg?style=for-the-badge&logo=c%2B%2B&logoColor=white)
-![OpenGL](https://img.shields.io/badge/OpenGL-%23FFFFFF.svg?style=for-the-badge&logo=opengl)
 
 ## **Revolutionary Virtual Machine & Programming Language Platform**
 
@@ -13,15 +12,15 @@ _Complete custom toolchain for the future Demi programming language - the Vim of
 
 **Demi will be the Vim of programming languages** - infinitely customizable, with every aspect configurable to match your exact needs. Just as Vim lets you tailor your editor to perfection, Demi will let you customize syntax, semantics, behavior, and tooling on a per-project basis.
 
-DemiEngine is the foundational backend for **Demi**, a revolutionary programming language that will offer unprecedented customization capabilities. With a rock-solid virtual machine featuring 134 registers, 175 defined opcodes (143 implemented — 81.7% coverage, including SIMD, SSE, and FPU), and **822 tests (283 unit + 539 assembly; 0 failing, 9 skipped)**, DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
+DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 134 registers, 157 defined opcodes (133 implemented, including SIMD, SSE, and FPU — see `./bin/demi-engine-debug --version`), and a combined suite of 400+ unit tests and 500+ assembly tests with 0 failures, DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
 
 ---
 
 ## 🎯 **Project Vision**
 
-**Current Status:** Core Backend Complete - SIMD Foundation + FPU Arithmetic Implemented ✅
+**Current Status:** Core Backend Complete - SIMD Foundation + FPU Arithmetic Implemented
 
-DemiEngine serves as the foundation for the upcoming **Demi programming language**. With the SIMD foundation established and FPU floating-point arithmetic now complete (31+ specialized instructions, 19 tests, 38 assertions - 100% pass rate), we continue expanding the assembly instruction set to enable seamless native code generation. The future Demi language will feature:
+DemiEngine serves as the foundation for the upcoming **Demi programming language**. With the SIMD foundation established and FPU floating-point arithmetic complete (23 instructions), the project now includes a working Demi language frontend (lexer, parser, semantic analysis, native code generation, and a REPL) alongside the assembly toolchain. The future Demi language will feature:
 
 - 🎭 **Total Language Customization**: Project-specific syntax, keywords, and behaviors
 - ⚡ **Dual-Mode Execution**: Interpretation for development + Native compilation for production
@@ -33,10 +32,10 @@ DemiEngine serves as the foundation for the upcoming **Demi programming language
 
 | Stage       | Status        | Target  | Description                                  |
 | ----------- | ------------- | ------- | -------------------------------------------- |
-| **Stage 1** | ✅ Complete   | Q4 2025 | Core VM Backend (63 opcodes, 134 registers)  |
-| **Stage 2** | 🚧 In Progress | Q1 2026 | Assembly Language Expansion (SIMD, FPU, AVX) |
-| **Stage 3** | 🚧 In Progress | Q2 2026 | DASM x86/x64 Cross-Assembler + ELF Output    |
-| **Stage 4** | 🔜 Planning   | Q3 2026 | Demi Language Frontend (High-level syntax)   |
+| **Stage 1** | ✅ Complete   | Q4 2025 | Core VM Backend (opcodes, 134 registers)     |
+| **Stage 2** | ✅ Complete   | Q1 2026 | Assembly Language Expansion (SIMD, FPU, SSE) |
+| **Stage 3** | ✅ Working    | Q2 2026 | DASM x86/x64 Cross-Assembler + ELF Output    |
+| **Stage 4** | 🚧 Ongoing    | Q3 2026 | Demi Language Frontend (high-level syntax)   |
 | **Stage 5** | 🔜 Planning   | Q4 2026 | D-ISA Assembler Integration                  |
 | **Stage 6** | 🔜 Planning   | Q1 2027 | Custom Linker                                |
 | **Stage 7** | 🔜 Planning   | Q2 2027 | Unified `demi` Toolchain                     |
@@ -49,41 +48,37 @@ DemiEngine serves as the foundation for the upcoming **Demi programming language
 ### Prerequisites
 
 ```bash
-# Required dependencies
-sudo apt install build-essential libglfw3-dev libglew-dev libfmt-dev
-
-# Or on macOS
-brew install glfw glew fmt
-
-# Or on Windows with vcpkg
-vcpkg install glfw3 glew fmt
+# Required dependencies (fmt is vendored in extern/fmt; the GUI libs are
+# only needed if you plan to work on the future debugger UI)
+sudo apt install build-essential
 ```
 
 ### Build and Run
 
 ```bash
-# Clone and build
-git clone https://github.com/bobrossrtx/demi-engine.git
-cd demi-engine
+# Clone and build (debug binary at bin/demi-engine-debug)
+git clone https://github.com/bobrossrtx/demi.git
+cd demi
 make
 
-# Run comprehensive test suite
+# Run comprehensive test suite (unit tests)
 make test
 
 # Run assembly file (primary usage)
-./bin/demi-engine -A examples/basic/hello.asm
+./bin/demi-engine-debug -A examples/x64/syscalls/hello_world.asm
 
 # Enable debug mode with detailed logging
-./bin/demi-engine -A examples/basic/hello.asm -dv
+./bin/demi-engine-debug -A examples/x64/syscalls/hello_world.asm -dv
 
-# Compile to standalone executable
-./bin/demi-engine -A examples/basic/hello.asm
+# Compile a Demi program to a standalone native executable
+./bin/demi-engine-debug -A examples/demi/fib.dem -o fib
+./fib
 
 # Run specific test file
-./bin/demi-engine -at tests/arithmetic.test.asm
+./bin/demi-engine-debug -at tests/arithmetic.test.asm
 
 # Run unit tests
-./bin/demi-engine -ut
+./bin/demi-engine-debug -ut
 ```
 
 ### Command Line Interface
@@ -95,27 +90,31 @@ Usage: demi-engine [options] [files...]
 
 General:
   --help                    -h      Shows help information
+  --version                 -V      Shows version information
 
 Input/Output:
-  --compile                 -o      Compile program into a standalone executable
-
-Assembly:
+  --hex                     -H      Path to hex file
   --assembly                -A      Assembly mode: assemble and run .asm file
+  --assembly-output         -ao     Output assembled bytecode to file
+  --hex-out                 -hxo    Output assembled bytecode as formatted hex bytes
+  --compile                 -o      Compile program into a standalone executable
+  --assembly-target                 Set assembler output target (demi-bytecode, x86-elf32, x86-elf64)
+  --shared                          Generate shared library (.so) instead of executable
+  --interactive             -i      Start interactive REPL (Demi language)
   --entry-point             -e      Specify entry point symbol (default: _start)
 
 Architecture:
-  --architecture            -x      Set architecture (x86 or x64)
+  --architecture            -arch   Set architecture (x86, x64, auto)
   -x86                              Shortcut for --architecture=x86
   -x64                              Shortcut for --architecture=x64
-  --no-arch-warn                    Silence mixed architecture warning
 
 Testing:
   --test                    -t      Run built-in unit tests or test specific files
   --unit-test               -ut     Run built-in unit tests only or specific test by name
   --assembly-test           -at     Run in-assembly tests (supports files and folders)
   --assembly-test-quiet     -atq    Run in-assembly tests in quiet mode
-  --test-filter                     Filter test output (all|fails|success|pass)
-  --show-metadata           -sm     Show test metadata (description, author, category, tags)
+  --test-filter                     Filter test output (all|fails|success)
+  --test-select             -ts     Run specific test(s) by name
 
 Debugging:
   --debug                   -d      Enable debug mode
@@ -124,9 +123,19 @@ Debugging:
   --debug-quiet             -dq     Enable debug with minimal output (IMPORTANT level)
   --verbose                 -v      Show informational messages
   --debug-file              -f      Debug file path
-  --extended-registers      -er     Show extended register output (50 registers)
+  --debug-step              -ds     Run with step-through debugger
+  --extended-registers      -er     Show extended register output
   --memdump                 -m      Print memory dump after execution
+
+Sandbox:
+  --sandbox                         Enable sandbox mode (restricts file I/O, exec, network)
+  --allow-read                      Allow host file reads when sandbox is enabled
+  --allow-write                     Allow host file writes when sandbox is enabled
+  --allow-exec                      Allow fork+execve when sandbox is enabled
+  --vfs-container                   Path to VFS container file
 ```
+
+Run `./bin/demi-engine-debug --help` for the complete, current flag list.
 
 **New Features:**
 
@@ -145,14 +154,14 @@ DASM (Demi ASseMbler) preserves its own syntax while emitting native x86/x64 mac
 
 ```bash
 # Target the Demi VM (default)
-demi-engine -A program.asm
+./bin/demi-engine-debug -A program.asm
 
 # Target x86-32 native code → linkable .o file
-demi-engine -A program.asm --assembly-target x86-elf32 -o program.o
+./bin/demi-engine-debug -A program.asm --assembly-target x86-elf32 -o program.o
 ld -m elf_i386 -o program program.o
 
 # Target x86-64 native code
-demi-engine -A program.asm --assembly-target x86-elf64 -o program.o
+./bin/demi-engine-debug -A program.asm --assembly-target x86-elf64 -o program.o
 ```
 
 ### Instruction Coverage (x86-32)
@@ -208,8 +217,6 @@ done:
 
 DB, `.dw`, `.dd`, `.dq`, `.string`/`.asciz`, `.resb`/`.zero`/`.bss`, `.align`
 
-See `/home/bobrossrtx/notes/demi/dasm-x86-x64-compatibility-research.md` for a comprehensive 59-item gap analysis toward production status.
-
 ---
 
 ## ⭐ **Key Features**
@@ -217,31 +224,29 @@ See `/home/bobrossrtx/notes/demi/dasm-x86-x64-compatibility-research.md` for a c
 ### 🖥️ **Advanced Virtual Machine**
 
 - **134-Register Architecture**: Comprehensive register set with x86-64 style registers
-- **175 Opcode Instruction Set**: Arithmetic, logic, memory, I/O, control flow, SIMD, SSE, FPU, and 64-bit extensions (143 implemented — 81.7% coverage)
+- **Opcode Instruction Set**: Arithmetic, logic, memory, I/O, control flow, SIMD, SSE, FPU, and 64-bit extensions (133 implemented of 157 defined; see `--version`)
 - **Custom SIMD Operations**: 8 fundamental vector instructions for parallel computation (VADD, VMUL, VDOT, VMAX, etc.)
 - **SSE/SSE2 Operations**: 26 packed single/double floating-point operations (ADDPS-SQRTPD)
 - **FPU Arithmetic Operations**: 23 floating-point instructions (FADD, FSIN, FSQRT, etc.) with full mathematical support
 - **64-bit Extensions**: 16 extended-width ALU and logic operations (ADD64-MOD64)
-- **Dynamic Memory System**: 1MB default, auto-scales up to 4GB based on system resources
-- **Device I/O System**: Modular devices (console, file, counter, serial port, RAM disk) with port-based communication
-- **Professional Debugging**: ImGui-based visual debugger with real-time inspection
+- **Dynamic Memory System**: 1MB default in the VM, up to 64MB per process; the embedding C API defaults to 16MB
+- **Device I/O System**: Modular devices (console, counter, serial port, file storage, RAM disk, timer) with port-based communication
+- **Step Debugger**: Interactive instruction-level stepping with register inspection
 
 ### 🔧 **Development Tools**
 
 - **Assembly Language**: Complete lexer → parser → assembler → bytecode pipeline
-- **Debug Directives**: 14 powerful directives (.print, .dump, .assert, .memdump, .log, etc.) for program inspection
-- **Test Framework**: Comprehensive testing with 100% SIMD foundation + FPU coverage (19/19 tests, 38/38 assertions)
+- **Test Framework**: In-assembly tests with categories, tags, benchmarks, and assertions
 - **Build System**: Automated compilation and testing with Make
-- **Error Handling**: Comprehensive error reporting and validation
-- **Hot Debugging**: Live system inspection and step-through capabilities
+- **Error Handling**: Structured error codes with categorized reporting
+- **Demi Language**: Frontend with REPL (`-i`) and native compilation (`-o`)
 
 ### 🎯 **Production Ready**
 
-- **Memory Safety**: Robust bounds checking and validation
-- **Standalone Compilation**: Generate native executables with embedded VM
-- **Cross-Platform**: Linux, Windows, macOS support
-- **Optimization**: Performance tuning and efficient execution
-- **Extensibility**: Easy addition of new devices and instructions
+- **Memory Safety**: Bounds checking and validation
+- **Standalone Compilation**: Generate native x86/x64 executables
+- **Cross-Platform**: Linux CI-verified; Windows cross-compile supported through the Makefile (`PLATFORM=windows`)
+- **Extensibility**: Straightforward addition of new devices and instructions
 
 ---
 
@@ -256,7 +261,7 @@ See `/home/bobrossrtx/notes/demi/dasm-x86-x64-compatibility-research.md` for a c
 
 ### 🎓 **Learning Resources**
 
-- **[📝 Examples](tests/hex/)** – Sample programs demonstrating features
+- **[📝 Examples](examples/README.md)** – Sample programs demonstrating features
 - **[🧪 Test Cases](tests/)** – Real-world usage patterns
 - **[⚠️ Troubleshooting](docs/usage/TROUBLESHOOTING.md)** – Common issues and solutions
 - **[🤝 Contributing](CONTRIBUTING.md)** – How to contribute to the project
@@ -267,7 +272,7 @@ See `/home/bobrossrtx/notes/demi/dasm-x86-x64-compatibility-research.md` for a c
 - **[⚡ Quick Reference](docs/reference/QUICK_REFERENCE.md)** – Instruction set quick reference
 - **[🔢 FPU Reference](docs/reference/FPU_REFERENCE.md)** – Complete floating-point unit guide
 - **[📊 SIMD Reference](docs/reference/SIMD_REFERENCE.md)** – Complete vector operations guide
-- **[🧪 Test Framework](docs/TEST_FRAMEWORK_DESIGN.md)** – Testing system documentation
+- **[🧪 Test Framework](docs/testing/TEST_FRAMEWORK_DESIGN.md)** – Testing system documentation
 
 ---
 
@@ -277,23 +282,23 @@ See `/home/bobrossrtx/notes/demi/dasm-x86-x64-compatibility-research.md` for a c
 ┌─────────────────────────────────────────────────────────────┐
 │                    DemiEngine Architecture                  │
 ├─────────────────────────────────────────────────────────────┤
-│  Future Demi Language Frontend (Stage 2)                    │
+│  Demi Language Frontend (src/language/)                     │
 │  ┌─────────────────┐  ┌─────────────────┐                   │
 │  │ Lexer/Parser    │  │ AST Generation  │                   │
 │  │ (.dem files)    │→ │ & Type Checking │                   │
 │  └─────────────────┘  └─────────────────┘                   │
 │                              ↓                              │
 ├─────────────────────────────────────────────────────────────┤
-│  Current DemiEngine Backend (Stage 1) ✅ 95% Complete       │
+│  DemiEngine Backend                                         │
 │  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────┐  │
 │  │ Assembly        │  │ Virtual Machine │  │ Device      │  │
 │  │ Toolchain       │→ │ CPU (134 regs)  │↔ │ I/O System  │  │
-│  │ (.asm → bytes)  │  │ 63 opcodes      │  │ (4 devices) │  │
+│  │ (.asm → bytes)  │  │ 133 opcodes     │  │ (6 devices) │  │
 │  └─────────────────┘  └─────────────────┘  └─────────────┘  │
 │                              ↓                              │
 │  ┌─────────────────┐  ┌─────────────────┐                   │
-│  │ Debug Interface │  │ Test Framework  │                   │
-│  │ (ImGui GUI)     │  │ (39/41 passing) │                   │
+│  │ Native Codegen  │  │ Test Framework  │                   │
+│  │ (DASM/ELF)      │  │ (unit + asm)    │                   │
 │  └─────────────────┘  └─────────────────┘                   │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -302,12 +307,13 @@ See `/home/bobrossrtx/notes/demi/dasm-x86-x64-compatibility-research.md` for a c
 
 | Component           | Status      | Description                                      |
 | ------------------- | ----------- | ------------------------------------------------ |
-| **CPU Engine**      | ✅ Complete | 134 registers, 63 implemented opcodes            |
-| **Memory System**   | ✅ Complete | 1MB default, auto-scales up to 4GB               |
-| **Device Manager**  | ✅ Complete | Console, File, Counter, RAM Disk devices         |
+| **CPU Engine**      | ✅ Complete | 134 registers, 133 implemented opcodes           |
+| **Memory System**   | ✅ Complete | 1MB default, up to 64MB per process              |
+| **Device Manager**  | ✅ Complete | Console, Counter, Serial, File, RAM Disk, Timer  |
 | **Assembly Tools**  | ✅ Complete | Full lexer → parser → assembler pipeline         |
-| **Debug Interface** | ✅ Complete | ImGui-based visual debugger                      |
-| **Test Framework**  | ✅ Complete | 100% test coverage with comprehensive validation |
+| **Native Codegen**  | ✅ Working  | x86/x64 ELF output through DASM                  |
+| **Demi Frontend**   | 🚧 Ongoing  | REPL and native compilation working; evolving    |
+| **Test Framework**  | ✅ Complete | Unit tests plus in-assembly test suite           |
 
 ---
 
@@ -318,99 +324,71 @@ DemiEngine maintains exceptional quality through comprehensive testing with **99
 ### Test Coverage
 
 ```bash
-# Run all tests (unit tests + assembly tests)
-./bin/demi-engine --test
-# Or use short form with quiet mode
-./bin/demi-engine -tq
+# Run built-in unit tests
+./bin/demi-engine-debug -t
 
-# Run specific test suites
-./bin/demi-engine --unit-test          # Unit tests only
-./bin/demi-engine --assembly-test      # Assembly tests only
+# Run assembly tests only
+./bin/demi-engine-debug -at
 
 # Quiet mode for minimal output
-./bin/demi-engine -utq                 # Unit tests, quiet (-ut + -q linked)
-./bin/demi-engine -atq                 # Assembly tests, quiet (-at + -q linked)
+./bin/demi-engine-debug -atq            # Assembly tests, quiet (-at + -q linked)
 
 # Test specific files only
-./bin/demi-engine -t tests/algorithms.test.asm    # Test single file
-./bin/demi-engine -atq tests/stack.test.asm       # Single file, quiet mode
+./bin/demi-engine-debug -at tests/algorithms.test.asm    # Test single file
+./bin/demi-engine-debug -at tests/                       # Test a folder
 ```
 
-**Achieved results:**
-- Unit Tests: 283 passed / 283 total
-- Assembly Tests: 539 passed / 548 total (9 skipped)
-- TOTAL: 822 tests (0 failures)
+The runners print current totals; counts change as tests are added.
 
 ### Test Suite Flags
 
-- `--test` / `-t` - Run all tests (unit + assembly), or test a specific file if path provided
+- `--test` / `-t` - Run built-in unit tests, or test a specific file if a path is provided
 - `--unit-test` / `-ut` - Run unit tests only, or test a specific file
-- `--assembly-test` / `-at` - Run assembly tests, or test a specific file
+- `--assembly-test` / `-at` - Run assembly tests, supports files and folders
 - `--quiet` / `-q` - Suppress logs, show only results and timing
 
 **Argument Linking**: Combine flags for faster workflows:
 
-- `-tq` - All tests, quiet mode
-- `-utq` - Unit tests, quiet mode
 - `-atq` - Assembly tests, quiet mode
 
-**All test flags support optional file arguments** - provide a file path to test only that file.
-
-**See [docs/development/CLI_IMPROVEMENTS.md](docs/development/CLI_IMPROVEMENTS.md) for detailed usage examples and new features**
+**See [docs/development/CLI_IMPROVEMENTS.md](docs/development/CLI_IMPROVEMENTS.md) for detailed usage examples**
 
 ### Test Categories
 
-- **✅ Unit Tests**: 101/101 passing - Core functionality validation
-- **✅ Assembly Tests**: 79/79 passing - In-assembly test execution and validation
-- **✅ Memory Tests**: Bounds checking and safety validation
-- **✅ Device Tests**: I/O system functionality
-- **✅ Assembly Toolchain**: Complete lexer → parser → assembler pipeline
-- **✅ Register Tests**: Extended register system (134 registers)
-- **✅ Performance Tests**: Timing and optimization validation
+- **Unit Tests** - Core VM, sandbox, VFS, fusion, codegen validation
+- **Assembly Tests** - In-assembly test execution and validation
+- **Memory Tests** - Bounds checking and safety validation
+- **Device Tests** - I/O system functionality
+- **Register Tests** - Extended register system (134 registers)
+- **Performance Tests** - Benchmark directives and timing
 
 ### Test Output Features
 
 - **Category Grouping**: Tests organized by category with timing
 - **Performance Metrics**: Individual test timing and slowest test identification
 - **Color-Coded Results**: Visual feedback with green (✓) and red (✗) indicators
-- **Tree Structure**: Hierarchical display of categories and tests
 - **Quiet Mode**: Minimal output showing only results and key statistics
-
-### Test Coverage Achievements
-
-- **🏆 100% Unit Test Pass Rate**: 283/283 tests — Core VM, sandbox, VFS, and fusion all validated
-- **🏆 98.4% Assembly Test Pass Rate**: 539/548 — 9 skipped (sandbox e2e, vdisk integration require flags)
-- **🏆 0 Failing Tests**: Production quality across all categories
-- **🏆 143 Implemented Opcodes**: Covers core ISA, I/O, 64-bit, SSE2, FPU, custom SIMD operations
-- **🏆 Professional Test Organization**: Organized suites in `tests/`, `tests/opcodes/`, `tests/fpu/`, `tests/sse/`
 
 ### Test Organization
 
 ```bash
-# Run all tests (unit + integration)
-make test-all
-
-# Run unit tests only
+# Run unit tests (also the default `make test` target)
 make test
 
+# Run the full assembly suite
+./bin/demi-engine-debug -at
+
 # Category-specific test directories
-tests/basic/     # Basic CPU operations and core instruction tests
-tests/fpu/      # Floating point unit and ST register syntax tests
-tests/parsing/  # Advanced parser features (sections, directives, syntax)
-examples/       # Sample programs and learning examples
-benchmarks/     # Performance testing and stress tests
+tests/           # Core test files (arithmetic, memory, stack, ...)
+tests/opcodes/   # Per-opcode instruction tests
+tests/directives/ # Assembler directive tests
+examples/        # Sample programs and learning examples
+benchmarks/      # Performance testing and stress tests
 ```
-
-### Recently Fixed Issues (100% Coverage Achievement)
-
-- **✅ DB Directive System**: Complete assembler data handling with hybrid format detection
-- **✅ Extended Register Support**: Full 134-register system with partial extended instruction support
-- **✅ Integration Test Corrections**: Fixed register range validation and instruction encoding issues
-- **✅ Assembler Edge Cases**: Null terminator padding, label addressing, and format detection
 
 ### Current Capabilities and Limitations
 
-**Fully Implemented** (143 opcodes):
+**Fully Implemented** (133 opcodes per `--version`):
 
 - ✅ Core arithmetic: ADD, SUB, MUL, DIV, INC, DEC, MOD
 - ✅ Bitwise logic: AND, OR, XOR, NOT, SHL, SHR
@@ -419,7 +397,7 @@ benchmarks/     # Performance testing and stress tests
 - ✅ Stack: PUSH, POP, PUSH_FLAG, POP_FLAG, PUSH_ARG, POP_ARG, CALL, RET
 - ✅ I/O: IN, OUT, INB, OUTB, INW, OUTW, INL, OUTL, INSTR, OUTSTR
 - ✅ 64-bit ALU: ADD64, SUB64, MOV64, LOAD_IMM64, MUL64, DIV64, AND64, OR64, XOR64, NOT64, SHL64, SHR64, CMP64, INC64, DEC64, MOD64
-- ✅ Extended Regs: MOVEX, ADDEX, SUBEX, MULEX, DIVEX, CMPEX, LOADEX, STOREX, PUSHEX, POPEX
+- ✅ Extended Regs: MOVEX, ADDEX, SUBEX, LOADEX, STOREX
 - ✅ Modes: MODE32, MODE64, MODECMP
 - ✅ SSE2 Float: 26 packed single/double ops (ADDPS through CMPPD)
 - ✅ FPU: 23 floating-point ops (FLD through FUCOMPP)
@@ -427,10 +405,11 @@ benchmarks/     # Performance testing and stress tests
 - ✅ Interrupts: INT, IRET, CLI, STI
 - ✅ DB, HALT, NOP
 
-**Not Yet Implemented** (32 opcodes):
+**Not Yet Implemented** (24 reserved opcodes):
 
 - ⚠️ DEBUG (0x42) — Debug directive, pending VM integration
 - ⚠️ MODEFLAG (0x73) — Mode flag setter
+- ⚠️ MULEX, DIVEX, CMPEX, PUSHEX, POPEX — defined, no VM handler
 - ⚠️ AVX reg-reg ops (20 ops from VADDPS-VXORPD): Defined but no VM handler
 - ⚠️ MMX operations (11 ops MOVQ-EMMS): Defined but no VM handler
 
@@ -450,40 +429,27 @@ benchmarks/     # Performance testing and stress tests
 .global _start
 
 _start:
-    # Write system call
-    LOAD_IMM R0, 1          # stdout file descriptor
+    # Write string to console device (port 1)
     LOAD_IMM R1, msg        # message address
-    LOAD_IMM R2, msg_len    # message length
-    OUT R0, R1              # output to console device
+    OUTSTR R1, 1            # output string at [R1] to console
 
     # Exit cleanly
     HALT
 ```
 
-### Hex Programming (Current)
+### Demi Language (Current)
 
-```bash
-# Simple addition program
-# tests/hex/add.hex
-# R0 = 5, R1 = 7, R0 = R0 + R1, HALT
-01 00 05 01 01 07 02 00 01 FF
-```
-
-### Future Demi Language (Stage 2)
-
-```python
-# example.dem - Future Demi language syntax
-fn main() {
-    let x = 42
-    let y = fibonacci(x)
-    print("Result: {}", y)
-}
-
-fn fibonacci(n: int) -> int {
-    if n <= 1 { return n }
-    return fibonacci(n-1) + fibonacci(n-2)
+```demi
+// example.dem - Demi language (see examples/demi/)
+pub fn main() -> i32 {
+    console.print_i32(42);
+    return 0;
 }
 ```
+
+The language runs through the VM by default (`-A file.dem`) and compiles to
+native x86-64 executables with `-o`. An interactive REPL is available with
+`-i`. See `docs/development/DEMI_LANGUAGE_ARCHITECTURE.md` for the design.
 
 ---
 
@@ -492,42 +458,39 @@ fn fibonacci(n: int) -> int {
 ### Building from Source
 
 ```bash
-# Development build with debug symbols
-make debug
+# Default build (debug binary with debug symbols)
+make
 
 # Release build (optimized)
-make
+make release
 
 # Clean build artifacts
 make clean
 
-# Run static analysis
+# Run static analysis (if cppcheck is installed)
 make lint
-
-# Generate documentation
-make docs
 ```
 
 ### Project Structure
 
 ```
-demi-engine/
+demi/
 ├── src/                     # Source code
 │   ├── engine/              # Virtual machine core
 │   │   ├── cpu.cpp          # CPU implementation
-│   │   ├── device_manager.cpp # I/O device system
+│   │   ├── device_manager.* # I/O device system
 │   │   └── opcodes/         # Instruction implementations
 │   ├── assembler/           # Assembly toolchain
 │   │   ├── lexer.cpp        # Token analysis
 │   │   ├── parser.cpp       # Syntax parsing
 │   │   └── assembler.cpp    # Code generation
-│   ├── debug/               # Debugging tools
-│   │   ├── gui.cpp          # ImGui interface
-│   │   └── logger.cpp       # Logging system
-│   └── test/                # Test framework
-├── tests/                   # Test programs
-│   ├── hex/                 # Hex bytecode tests
-│   └── asm/                 # Assembly source tests
+│   ├── codegen/             # DASM x86/x64 native code generation
+│   ├── language/            # Demi language frontend (lexer, parser, codegen)
+│   ├── debug/               # Logging and error handling
+│   └── test/                # C++ unit tests
+├── stdlib/                  # Demi standard library (.dem sources)
+├── tests/                   # Assembly test programs (*.test.asm)
+├── examples/                # Example programs (x86/, x64/, demi/, embedding/)
 ├── docs/                    # Documentation
 ├── bin/                     # Compiled executables
 └── build/                   # Build artifacts
@@ -536,9 +499,9 @@ demi-engine/
 ### Adding New Features
 
 1. **New Instructions**: Add to `src/engine/opcodes/`
-2. **New Devices**: Implement `Device` interface in `src/engine/`
+2. **New Devices**: Implement `Device` interface in `src/engine/devices/`
 3. **Assembly Features**: Extend lexer/parser in `src/assembler/`
-4. **Tests**: Add to `tests/hex/` or `tests/asm/`
+4. **Tests**: Add `.test.asm` files to `tests/`
 
 ---
 
@@ -570,11 +533,10 @@ gc_strategy = "generational"       # mark_sweep, generational, incremental
 ### ⚡ **Dual-Mode Execution**
 
 ```bash
-# Future demi command interface
-demi -I program.dem                # Fast interpretation (development)
-demi -c program.dem -o program     # Native compilation (production)
-demi -I program.dem --debug        # Interactive debugging
-demi -c program.dem --target arm64 # Cross-compilation
+# Current demi-engine-debug interface
+./bin/demi-engine-debug -A program.dem            # Interpret via the VM (development)
+./bin/demi-engine-debug -A program.dem -o program # Native compilation (production)
+./bin/demi-engine-debug -i                        # Interactive REPL
 ```
 
 ### 🔧 **Revolutionary Capabilities**
@@ -627,15 +589,14 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 
 | Metric                 | Current Status       | Target                |
 | ---------------------- | -------------------- | --------------------- |
-| **Core Backend**       | ✅ Complete          | ✅ Complete (Q4 2025) |
-| **Opcode Implementation** | 🚧 143/175 (81.7%) | 175/175              |
-| **Unit Tests**         | 🏆 283/283 (100%)   | ✅ Complete           |
-| **Assembly Tests**     | 🏆 539/548 (98.4%)  | ✅ Complete           |
-| **Native Codegen**     | 🚧 DISA pipeline    | Q2 2026               |
-| **Demi Language**      | 🔜 Planning          | Q3-Q4 2026            |
-| **AVX/MMX Ops**        | 🔜 Planning          | 2026                  |
+| **Core Backend**       | ✅ Complete          | ✅ Complete           |
+| **Opcode Implementation** | 🚧 133/157 (85%)  | 157/157               |
+| **Tests**              | ✅ 0 failing         | Full coverage         |
+| **Native Codegen**     | ✅ Working (x86/x64 ELF) | Broader coverage  |
+| **Demi Language**      | 🚧 Frontend working  | Full language         |
+| **AVX/MMX Ops**        | 🔜 Defined, no handlers | VM dispatch        |
 
-**Current Focus**: Assembly Language Expansion (Stage 2 — remaining AVX/MMX handlers) + Native Code Generation (Stage 3 — finishing .data support, HALT→exit, section awareness)
+**Current Focus**: Remaining AVX/MMX VM handlers + Demi language expansion (stdlib, more native codegen coverage)
 
 ---
 

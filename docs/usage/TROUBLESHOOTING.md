@@ -1,6 +1,6 @@
 # DemiEngine Troubleshooting Guide
 
-This guide helps you diagnose and fix common issues when using DemiEngine. For detailed error code references, see [Error Handling Implementation](ERROR_HANDLING_IMPLEMENTATION.md).
+This guide helps you diagnose and fix common issues when using DemiEngine. For detailed error code references, see [Error Handling Implementation](../development/ERROR_HANDLING_IMPLEMENTATION.md).
 
 ## Table of Contents
 
@@ -31,7 +31,7 @@ Context: R0=5, R1=0, SP=0x7FF8, FLAGS=0x0002
 - **0x400-0x499**: I/O errors
 - **0x500-0x599**: Test framework errors
 
-See [Error Code Reference](ERROR_HANDLING_IMPLEMENTATION.md#6-error-code-reference) for complete list.
+See [Error Code Reference](../development/ERROR_HANDLING_IMPLEMENTATION.md) for complete list.
 
 ## Program Errors
 
@@ -112,15 +112,14 @@ PC=0x0456, instruction: LOAD R0, [R1]
 ```hex
 # Bad: Infinite recursion
 my_function:
-0C 00 00 00 00      # CALL my_function  ; Calls itself!
+1A 00 00 00 00      # CALL 0x00  ; Calls itself!
 
 # Good: Base case
 my_function:
-0E 00 01            # CMP R0, R1        ; Check condition
-0F 10 00 00 00      # JZ base_case      ; Exit condition
-0C 00 00 00 00      # CALL my_function  ; Recursive call
-base_case:
-0D                  # RET
+0A 00 01            # CMP R0, R1        ; Check condition
+0B 10 00 00 00      # JZ 0x10           ; Exit condition
+1A 00 00 00 00      # CALL my_function  ; Recursive call
+1B                  # RET
 ```
 
 ### Division by Zero (0x200)
@@ -138,12 +137,9 @@ Context: R0=10, R1=0 (divisor), SP=0x7FF6, FLAGS=0x0000
 
 ```hex
 # Good: Check before division
-0E 01 02            # CMP R1, R2        ; Check if divisor is 0
-0F 20 00 00 00      # JZ error_handler  ; Handle zero case
-12 00 01            # DIV R0, R1        ; Safe division
-
-error_handler:
-# Handle division by zero appropriately
+0A 01 02            # CMP R1, R2        ; Check if divisor is 0
+0B 20 00 00 00      # JZ 0x20           ; Handle zero case
+11 00 01            # DIV R0, R1        ; Safe division
 ```
 
 ## Build Issues
@@ -153,11 +149,11 @@ error_handler:
 **Missing Dependencies**:
 
 ```bash
-# Install required packages on Ubuntu/Debian
+# Install required packages on Ubuntu/Debian (fmt is vendored in extern/fmt)
 sudo apt update
-sudo apt install g++ libfmt-dev libgl1-mesa-dev libglfw3-dev
+sudo apt install g++ make
 
-# On other systems, check documentation for equivalent packages
+# Run `make prereqs` to clone the vendored dependencies if extern/fmt is missing
 ```
 
 **C++17 Support**:
@@ -176,12 +172,9 @@ sudo apt install g++-9
 **Missing Libraries**:
 
 ```bash
-# Check if libraries are installed
-pkg-config --cflags --libs fmt
-pkg-config --cflags --libs glfw3
-
-# Add library paths to Makefile if needed
-LIBS += -L/usr/local/lib -lfmt
+# fmt is built from extern/fmt as part of the normal build; if linking fails,
+# verify the submodule/clone exists and rerun make
+ls extern/fmt/src/format.cc
 ```
 
 ### Build Configuration Issues
@@ -205,11 +198,11 @@ make debug
 
 ```bash
 # Check file path and permissions
-ls -la tests/your_program.hex
-./bin/demi-engine tests/your_program.hex
+ls -la tests/arithmetic.test.asm
+./bin/demi-engine-debug -A tests/arithmetic.test.asm
 
-# Use absolute path if needed
-./bin/demi-engine $(pwd)/tests/your_program.hex
+# Hex files need the -H flag
+./bin/demi-engine-debug -H program.hex
 ```
 
 **Permission Issues**:
@@ -220,31 +213,6 @@ chmod +x bin/demi-engine
 
 # Check file permissions
 ls -la bin/demi-engine
-```
-
-### GUI Won't Start
-
-**Display Issues**:
-
-```bash
-# Check if running in graphical environment
-echo $DISPLAY
-
-# For SSH sessions, enable X11 forwarding
-ssh -X username@hostname
-
-# For WSL, install X server
-# Use VcXsrv or similar X server for Windows
-```
-
-**OpenGL Issues**:
-
-```bash
-# Check OpenGL support
-glxinfo | grep "OpenGL version"
-
-# Install mesa utilities if needed
-sudo apt install mesa-utils
 ```
 
 ### Device Communication Problems
@@ -263,43 +231,42 @@ sudo apt install mesa-utils
 
 ## Debug Tips
 
-### Using Debug Categories
+### Using Debug Levels
 
-DemiEngine provides structured debug output with categories (see [Debug Categories](ERROR_HANDLING_IMPLEMENTATION.md#debug-categories)):
+DemiEngine provides structured debug output with categories and levels (see
+[Debug Categories](../development/ERROR_HANDLING_IMPLEMENTATION.md)):
 
 **Enable Debug Output**:
 
 ```bash
 # Enable all debug output
-./bin/demi-engine --debug tests/your_program.hex
+./bin/demi-engine-debug -A program.asm -d
 
-# Enable specific categories
-export DEBUG_CATEGORY=CPU,MEMORY
-./bin/demi-engine tests/your_program.hex
+# Trace-level (most verbose)
+./bin/demi-engine-debug -A program.asm -dv
+
+# Select levels explicitly (comma-separated)
+./bin/demi-engine-debug -A program.asm -dl info,critical
 ```
 
 **Debug Output Format**:
 
 ```
-[DEBUG:0x100] [CPU] Executing LOAD R0, #42 at PC=0x0008
-[DEBUG:0x201] [MEMORY] Memory write: 0x1000 = 0x42
-[DEBUG:0x301] [ASSEMBLER] Symbol resolved: main = 0x0000
+[INFO] CPU_EXECUTION: Entry address: 0x0
+[DETAIL] IO_DEVICE   :  Output to port 1 (Virtual Console): 65
+[IMPORTANT] CPU_EXECUTION: Assembly program completed successfully.
 ```
 
-### Using the Debug GUI
+### Using the Step Debugger
 
 **Enable Step-by-Step Execution**:
 
 ```bash
-./bin/demi-engine your_program.hex --gui
+./bin/demi-engine-debug -A program.asm -ds
 ```
 
-**Key Debug Windows**:
-
-- **CPU State**: Monitor registers and flags
-- **Memory View**: Examine memory contents
-- **Device Status**: Check device states
-- **Debug Log**: View categorized debug messages
+At the `debug>` prompt: Enter steps one instruction, `r` prints registers,
+`c` runs to completion, `q` quits.
 
 ### Manual Debugging
 
@@ -308,7 +275,7 @@ export DEBUG_CATEGORY=CPU,MEMORY
 ```hex
 # Add debug prints at key points
 01 00 XX 00 00 00    # LOAD_IMM R0, debug_message_addr
-39 01 00            # OUTSTR port=1, R0
+39 00 01            # OUTSTR R0, port 1
 ```
 
 **Register Dumps**:
@@ -316,22 +283,22 @@ export DEBUG_CATEGORY=CPU,MEMORY
 ```hex
 # Output register values for debugging
 02 00 01            # ADD R0, R1    ; R1 = ASCII '0'
-31 01 00            # OUT port=1, R0 ; Print R0 as digit
+31 00 01            # OUT R0, port 1 ; Print R0 as digit
 ```
 
 ### Trace Execution
 
 **Program Counter Tracking**:
 
-- Use debug GUI to step through instructions
+- Use the step debugger (`-ds`) to step through instructions
 - Note PC values at each step
 - Compare with expected execution flow
 
 **Memory Monitoring**:
 
-- Watch memory changes in debug GUI
-- Set memory view to key addresses
-- Monitor stack pointer changes
+- Use `--memdump` (`-m`) to print a memory dump after execution
+- Use `--hexdump` to dump assembled bytecode after assembly
+- Monitor the stack pointer in the register output
 
 ## Performance Issues
 
@@ -341,15 +308,13 @@ export DEBUG_CATEGORY=CPU,MEMORY
 
 ```hex
 # Bad: No exit condition
-loop_start:
-07 00 00 00 00      # JMP loop_start  ; Infinite loop!
+05 00 00 00 00      # JMP 0x00  ; Infinite loop!
 
 # Good: Proper loop control
 01 00 0A 00 00 00    # LOAD_IMM R0, 10   ; Counter
-loop_start:
+loop_start:          ; body starts at address 0x06
 13 00               # DEC R0            ; Decrement
-0A 00 01            # CMP R0, R1        ; Compare with 0
-0C XX XX XX XX      # JNZ loop_start    ; Continue if not zero
+0C 06 00 00 00      # JNZ 0x06          ; Continue if not zero
 ```
 
 **Inefficient Algorithms**:
@@ -402,10 +367,10 @@ loop_start:
 
 # Good: Use different registers or save/restore
 01 00 10 00 00 00    # LOAD_IMM R0, 16
-0A 00               # PUSH R0          ; Save value
+08 00               # PUSH R0          ; Save value
 01 00 05 00 00 00    # LOAD_IMM R0, 5   ; Temporary use
 # ... use R0 ...
-0B 00               # POP R0           ; Restore value
+09 00               # POP R0           ; Restore value
 ```
 
 ### Control Flow
@@ -474,20 +439,20 @@ When reporting issues, include:
 **Enable Detailed Logging**:
 
 ```bash
-# Compile with debug symbols
-make debug
+# Build the debug binary (default target)
+make
 
-# Run with debug output
-./bin/demi-engine program.hex --gui 2>&1 | tee debug.log
+# Run with debug output, capturing to a file
+./bin/demi-engine-debug -A program.asm -d 2>&1 | tee debug.log
 ```
 
 ### Community Resources
 
-- Check example programs in `tests/` directory (219 test files total)
-- Review documentation in `docs/` folder, especially [Error Handling Implementation](ERROR_HANDLING_IMPLEMENTATION.md)
-- Use debug GUI for visual inspection with structured debug categories
+- Check example programs in `examples/` and the test suite in `tests/`
+- Review documentation in `docs/`, especially [Error Handling Implementation](../development/ERROR_HANDLING_IMPLEMENTATION.md)
+- Use the step debugger (`-ds`) for step-by-step inspection
 - Start with simple programs and build complexity gradually
-- Reference [Quick Reference](QUICK_REFERENCE.md) for common commands and error codes
+- Reference [Quick Reference](../reference/QUICK_REFERENCE.md) for common commands and error codes
 
 ### Error Code Quick Reference
 
@@ -499,4 +464,4 @@ Common error codes to remember:
 - **0x100-0x199**: Assembly/parse errors
 - **0x400-0x499**: I/O device errors
 
-Remember: Most issues stem from incorrect hex formatting, uninitialized registers, or logic errors in program flow. The debug GUI with structured error messages is your best tool for understanding what's happening during execution.
+Remember: Most issues stem from incorrect hex formatting, uninitialized registers, or logic errors in program flow. The step debugger with structured error messages is your best tool for understanding what's happening during execution.

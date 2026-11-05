@@ -20,13 +20,6 @@ pub fn main() -> i32 {
     array.set(a, 1, 20);
     array.set(a, 2, 30);
 
-    // read all 5 elements back (indices 3-4 are zero from allocation)
-    for let v in a {
-        console.print_int(v);
-        console.print_i32(32);  // space
-    }
-    console.print_i32(10);  // newline
-
     // sum the first three elements: 10+20+30 = 60
     let mut total = 0;
     let mut i = 0;
@@ -35,6 +28,13 @@ pub fn main() -> i32 {
         i = i + 1;
     }
     console.print_int(total);
+    console.print_i32(10);  // newline
+
+    // read all 5 elements back (indices 3-4 are zero from allocation)
+    for let v in a {
+        console.print_int(v);
+        console.print_i32(32);  // space
+    }
     console.print_i32(10);  // newline
 
     return 0;

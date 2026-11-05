@@ -16,9 +16,9 @@ Overview of features implemented in DemiEngine.
 
 ## Core Instruction Set
 
-### Basic Operations (63 opcodes)
+### Basic Operations
 
-DemiEngine implements a complete set of core CPU instructions modeled after x86 architecture:
+DemiEngine implements a core set of CPU instructions modeled after x86 architecture:
 
 #### Arithmetic
 
@@ -28,8 +28,9 @@ DemiEngine implements a complete set of core CPU instructions modeled after x86 
 
 #### Memory Operations
 
-- **Load/Store**: LOAD, STORE (direct memory access)
-- **Immediate Loading**: LOAD_IMM (8-bit immediates)
+- **Load/Store**: LOAD, STORE (byte access at a direct address)
+- **Register-Indirect**: LOADR, STORER (address taken from a register)
+- **Immediate Loading**: LOAD_IMM (32-bit immediates), LOAD_IMM64 (64-bit)
 - **Address Operations**: LEA (Load Effective Address), SWAP
 
 #### Control Flow
@@ -58,7 +59,7 @@ DemiEngine implements a complete set of core CPU instructions modeled after x86 
 - **Port Access**: IN, OUT (various sizes: byte, word, long)
 - **String I/O**: INSTR, OUTSTR (null-terminated strings)
 
-**Documentation**: See [QUICK_REFERENCE.md](QUICK_REFERENCE.md) for complete opcode listing
+**Documentation**: See [QUICK_REFERENCE.md](../reference/QUICK_REFERENCE.md) for complete opcode listing
 
 ---
 
@@ -140,32 +141,30 @@ FSTSW   ; Store status word
 
 ### Operand Format System
 
-```
-Format Byte Structure:
-  Bits 0-1: Data type
-    00 = 32-bit float
-    01 = 64-bit double
-    10 = 16-bit integer (FILD/FIST only)
-    11 = 32-bit integer (FILD/FIST only)
+FPU opcodes carry a format byte after the opcode that selects the operand
+form. For FLD (0xA0) the VM interprets it as (see `src/engine/opcodes/fld.hpp`):
 
-  Bits 2-4: Addressing mode
-    000 = ST(0) (stack top)
-    001 = ST(i) (stack register)
-    010 = Memory direct
-    011 = Register indirect
-    100 = Register + offset
 ```
+0x00 = 32-bit float from memory
+0x01 = 64-bit double from memory
+0x02 = 64-bit double immediate (encoded in the instruction)
+0x03 = ST(i) register copy
+```
+
+The assembler picks the format byte automatically: `FLD 10` assembles as an
+immediate load, `FLD addr` as a memory load. Note that the assembler requires
+one operand for arithmetic forms (`FADD 3`), does not accept float literals
+(use integer immediates or memory operands), and does not expose the no-operand
+stack forms at assembly level.
 
 ### Example Usage
 
 ```assembly
-; Calculate circle area: A = π * r²
-FLD 0x00 radius_addr    ; Load radius (32-bit float)
-FLD 0x00 radius_addr    ; Load radius again
-FMUL                    ; r * r = r²
-FLD 0x00 pi_addr        ; Load π
-FMUL                    ; π * r²
-FSTP 0x00 area_addr     ; Store result
+; 2 + 3 via the FPU
+FINIT
+FLD 2                   ; Load 2.0
+FADD 3                  ; ST(0) = 2.0 + 3.0
+FSTP 1                  ; Store and pop
 ```
 
 ### FPU Status Word
@@ -180,7 +179,7 @@ Bit 8:  Condition Code 0 (C0)
 Bits 0-5: Exception flags (Invalid, Denormal, Zero Divide, Overflow, Underflow, Precision)
 ```
 
-**Documentation**: See [FPU_REFERENCE.md](FPU_REFERENCE.md) for complete FPU guide
+**Documentation**: See [FPU_REFERENCE.md](../reference/FPU_REFERENCE.md) for complete FPU guide
 
 ---
 
@@ -231,39 +230,40 @@ VBROADCAST <xmm_dst>, <scalar>  ; Broadcast scalar to all components
 #### Data Manipulation (2 opcodes)
 
 ```assembly
-PACKB <xmm_dst>, <xmm_src>      ; Pack bytes with saturation
-UNPACKB <xmm_dst>, <xmm_src>    ; Unpack bytes
+PACKB                   ; Pack bytes with saturation
+UNPACKB                 ; Unpack bytes
 ```
+
+All eight vector instructions take **no operands**: they operate implicitly on
+the general-purpose register banks (VADD/VMUL/VDOT/VMAX/VCMPGT/PACKB/UNPACKB
+use R0-R3 and R4-R7; VBROADCAST spreads R0 to R4-R7). Operands such as
+`VADD XMM0, XMM1` are rejected by the assembler.
 
 ### Register Access
 
 ```assembly
-; Direct component access
-LOAD_IMM XMM0_0, 10    ; XMM0 component 0
-LOAD_IMM XMM0_1, 20    ; XMM0 component 1
-LOAD_IMM XMM0_2, 30    ; XMM0 component 2
-LOAD_IMM XMM0_3, 40    ; XMM0 component 3
+; XMM registers are accessed as low/high 64-bit halves
+LOAD_IMM64 XMM0,      0x400000003F800000   ; XMM0 low 64 bits
+LOAD_IMM64 XMM0_HIGH, 0x4080000040400000   ; XMM0 high 64 bits
+ADDPS XMM0, XMM1                           ; SSE packed float add
 ```
 
 ### Example Usage
 
 ```assembly
-; Vector scaling: v * scalar
-; v = [1, 2, 3, 4], scalar = 10
+; Element-wise addition via the custom vector unit
+; R0-R3 = [1, 2, 3, 4], R4-R7 = [5, 6, 7, 8]
+LOAD_IMM R0, 1
+LOAD_IMM R1, 2
+LOAD_IMM R2, 3
+LOAD_IMM R3, 4
+LOAD_IMM R4, 5
+LOAD_IMM R5, 6
+LOAD_IMM R6, 7
+LOAD_IMM R7, 8
 
-; Load vector
-LOAD_IMM XMM0_0, 1
-LOAD_IMM XMM0_1, 2
-LOAD_IMM XMM0_2, 3
-LOAD_IMM XMM0_3, 4
-
-; Broadcast scalar
-LOAD_IMM R0, 10
-VBROADCAST XMM1, R0
-
-; Multiply
-VMUL XMM0, XMM1
-; Result: XMM0 = [10, 20, 30, 40]
+VADD
+; Result: R0-R3 = [6, 8, 10, 12]
 ```
 
 ### Use Cases
@@ -274,7 +274,7 @@ VMUL XMM0, XMM1
 - Matrix operations
 - Audio/image processing
 
-**Documentation**: See [SIMD_REFERENCE.md](SIMD_REFERENCE.md) for complete SIMD guide
+**Documentation**: See [SIMD_REFERENCE.md](../reference/SIMD_REFERENCE.md) for complete SIMD guide
 
 ---
 
@@ -282,37 +282,38 @@ VMUL XMM0, XMM1
 
 ### Overview
 
-DemiEngine includes a comprehensive testing framework with **219 total tests** supporting unit tests, integration tests, and in-assembly tests.
+DemiEngine includes a comprehensive testing framework supporting built-in C++
+unit tests and in-assembly tests. Run `./bin/demi-engine-debug -t` to see
+current counts; the suite is actively expanded, so printed numbers are the
+authoritative source.
 
 ### Test Types
 
-#### 1. Unit Tests (101 tests)
+#### 1. Unit Tests
 
-- C++ unit tests using custom test framework
-- Tests for individual components (assembler, CPU, devices)
+- C++ unit tests using a custom test framework
+- Tests for individual components (assembler, CPU, devices, codegen)
 - Located in `src/test/`
+- Run with `--test` / `-t` or `--unit-test` / `-ut`
 
-#### 2. Assembly Tests (118 tests)
+#### 2. Assembly Tests
 
 - In-assembly test definitions with self-documenting syntax
 - Category and tag organization for easy filtering
 - Located in `tests/*.test.asm`
-- Comprehensive coverage of all instruction sets
+- Run with `--assembly-test` / `-at` (supports files and folders)
 
 ### Test Execution
 
 ```bash
-# Run all tests (219 total)
-make test
+# Run built-in unit tests
+./bin/demi-engine-debug -t
 
-# Run only unit tests
-make test-unit
+# Run all assembly tests
+./bin/demi-engine-debug -at
 
-# Run only assembly tests
-make test-asm
-
-# Run with verbose output
-make test-verbose
+# Run one assembly test file
+./bin/demi-engine-debug -at tests/arithmetic.test.asm
 ```
 
 ### In-Assembly Test Format
@@ -344,27 +345,26 @@ make test-verbose
 ### Assertion Commands
 
 - **`.assert_reg <reg>, <value>`**: Register equals value
-- **`.assert_ne <reg>, <value>`**: Register not equals value
-- **`.assert_lt <reg>, <value>`**: Register less than value
-- **`.assert_gt <reg>, <value>`**: Register greater than value
+- **`.assert_mem <addr>, <value>`**: Memory address equals value
+- **`.assert_output <text>`**: Program output matches text
 
 ### CLI Test Commands
 
 ```bash
-# Run all tests
-./bin/demi-engine -t
+# Run built-in unit tests
+./bin/demi-engine-debug -t
 
-# Run specific test types
-./bin/demi-engine -ut           # Unit tests only
-./bin/demi-engine -it           # Integration tests only
-./bin/demi-engine -at           # Assembly tests only
+# Run unit tests only
+./bin/demi-engine-debug -ut
+
+# Run assembly tests only
+./bin/demi-engine-debug -at
 
 # Quiet mode (summary only)
-./bin/demi-engine -atq          # Assembly tests quiet
-./bin/demi-engine -utq          # Unit tests quiet
+./bin/demi-engine-debug -atq          # Assembly tests quiet
 
-# Combined flags
-./bin/demi-engine -tq           # All tests, quiet mode
+# Select tests by name
+./bin/demi-engine-debug -ts fusion_inc_cmp,fusion_dec_cmp
 ```
 
 ### Test Categories
@@ -390,7 +390,7 @@ Current test coverage includes:
 - Metadata display (description, author, tags)
 - Pass/fail statistics
 
-**Documentation**: See [TEST_FRAMEWORK_DESIGN.md](TEST_FRAMEWORK_DESIGN.md) for complete testing guide
+**Documentation**: See [TEST_FRAMEWORK_DESIGN.md](../testing/TEST_FRAMEWORK_DESIGN.md) for complete testing guide
 
 ---
 
@@ -402,17 +402,20 @@ DemiEngine uses a port-based I/O system with pluggable devices.
 
 ### Port Mapping
 
+The devices registered by default (see `src/engine/init.cpp`):
+
 - **Port 1**: Console Device (text I/O)
-- **Port 2**: File Device (file operations)
-- **Port 3**: Counter Device (timing/counting)
-- **Port 4**: Serial Port (serial communication)
-- **Ports 5-255**: Available for custom devices
+- **Port 2**: Counter Device (timing/counting)
+- **Port 3**: Serial Port (serial communication)
+- **Port 4**: File Device (disk-backed storage, `virtual_storage/vhd.dat`)
+- **Ports 5 and 6**: RAM Disk (data and control ports, 8 KB)
+- **Port 8**: Timer Device (wired to the interrupt controller)
 
 ### I/O Instructions
 
 ```assembly
-IN <dst>, <port>        ; Read from port
-OUT <port>, <src>       ; Write to port
+IN <reg>, <port>        ; Read from port
+OUT <reg>, <port>       ; Write to port
 INB/OUTB               ; Byte operations
 INW/OUTW               ; Word operations (16-bit)
 INL/OUTL               ; Long operations (32-bit)
@@ -424,37 +427,27 @@ INSTR/OUTSTR           ; String operations
 ```assembly
 ; Output string
 LOAD_IMM R0, string_addr
-OUTSTR 1, R0
+OUTSTR R0, 1
 
 ; Output character
 LOAD_IMM R0, 65         ; ASCII 'A'
-OUTB 1, R0
+OUT R0, 1
 ```
 
-### File Device (Port 2)
+### File Device (Port 4)
 
-```assembly
-; Open file
-LOAD_IMM R0, filename_addr
-OUT 2, R0               ; Open command
+The file device is backed by a disk image. For real host filesystem access,
+use Linux syscalls through `INT 0x80`; see [REAL_SYSCALLS.md](REAL_SYSCALLS.md).
 
-; Read data
-IN R1, 2                ; Read bytes
-
-; Close file
-LOAD_IMM R0, 0
-OUT 2, R0               ; Close command
-```
-
-### Counter Device (Port 3)
+### Counter Device (Port 2)
 
 ```assembly
 ; Read counter value
-IN R0, 3                ; Get current count
+IN R0, 2                ; Get current count
 
 ; Reset counter
 LOAD_IMM R1, 0
-OUT 3, R1               ; Reset to zero
+OUT R1, 2               ; Reset to zero
 ```
 
 ### Device Manager
@@ -514,7 +507,9 @@ demi-engine --sandbox --allow-read --allow-write --allow-exec -A app.asm
 
 - 6 SyscallDispatcher policy unit tests
 - 14 VirtualFileSystem + VirtualDisk integration tests
-- 4 end-to-end sandbox assembly tests (`tests/sandbox_e2e.test.asm`)
+- 4 end-to-end sandbox assembly tests (`tests/sandbox_e2e.test.asm`); they
+  skip unless run with `--sandbox`:
+  `./bin/demi-engine-debug --sandbox -at tests/sandbox_e2e.test.asm`
 
 ---
 
@@ -635,30 +630,19 @@ end:
 
 ## Debugging Tools
 
-### GUI Debugger
+### Step Debugger
 
-DemiEngine includes an ImGui-based visual debugger with structured error reporting.
-
-#### Features
-
-- **CPU State Viewer**: Real-time register values
-- **Memory Inspector**: View and edit memory
-- **Stack Viewer**: Monitor stack operations
-- **Disassembly**: View program instructions
-- **Breakpoints**: Set execution breakpoints
-- **Step Execution**: Single-step through code
-- **Device Monitor**: View I/O operations
-- **Debug Log**: Categorized debug messages with error codes
+DemiEngine includes an interactive step-through debugger.
 
 #### Usage
 
 ```bash
-# Start with GUI debugger
-./bin/demi-engine -g program.hex
-
-# Enable structured debug output
-./bin/demi-engine --debug program.hex
+# Step through an assembly program
+./bin/demi-engine-debug -A program.asm -ds
 ```
+
+At the `debug>` prompt: press Enter to execute one instruction, `c` to run to
+completion, `r` to print registers, `q` to quit.
 
 ### Structured Error Handling
 
@@ -669,20 +653,19 @@ DemiEngine provides comprehensive error handling with categorized error codes:
 - **Context Information**: Register states, memory contents, program counter values
 - **Error Recovery**: Graceful error handling with detailed diagnostics
 
-**Documentation**: See [Error Handling Implementation](ERROR_HANDLING_IMPLEMENTATION.md) for complete reference
+**Documentation**: See [Error Handling Implementation](../development/ERROR_HANDLING_IMPLEMENTATION.md) for complete reference
 
 ### Command-Line Debugging
 
 ```bash
 # Verbose execution with structured output
-./bin/demi-engine -v program.hex
+./bin/demi-engine-debug -A program.asm -d
 
-# Enable specific debug categories
-export DEBUG_CATEGORY=CPU,MEMORY
-./bin/demi-engine program.hex
+# Trace-level output
+./bin/demi-engine-debug -A program.asm -dv
 
-# Trace mode with full debug context
-./bin/demi-engine -vv program.hex
+# Filter debug level (comma-separated values supported)
+./bin/demi-engine-debug -A program.asm -dl info,critical
 ```
 
 ### Logging System
@@ -699,122 +682,73 @@ export DEBUG_CATEGORY=CPU,MEMORY
 
 ## Feature Roadmap
 
-### Completed ✅
+### Implemented
 
-- Core instruction set (63 opcodes)
+- Core instruction set with x86-style registers
 - FPU (23 opcodes)
-- SIMD foundation (8 opcodes)
+- Custom SIMD foundation (8 opcodes) plus SSE/SSE2 packed operations
+- 64-bit ALU operations (ADD64 through MOD64)
 - Comprehensive testing framework
 - I/O subsystem with multiple devices
-- Assembly language with test support
-- GUI debugger
+- Assembly toolchain (lexer, parser, assembler) with test support
+- Step debugger
+- DASM native x86/x64 code generation with ELF output
+- Demi language frontend with REPL and native compilation
 
-### In Progress 🔄
+### Planned
 
-- Extended 64-bit operations (4/22 opcodes)
-- Documentation updates
-- Performance optimization
-
-### Planned 📋
-
-- Additional FPU operations (transcendental functions, extended precision)
-- Additional SIMD vector operations (more data types, wider operations)
-- SSE/SSE2 operations (26 opcodes) - after core FPU/SIMD expansion
-- AVX operations (20 opcodes) - after SSE implementation
-- MMX operations (11 opcodes) - after SSE implementation
-- Macro system
-- Preprocessor directives
+- AVX operations (20 opcodes defined, no VM handlers yet)
+- MMX operations (11 opcodes defined, no VM handlers yet)
+- VM dispatch for debug directives (currently native-only)
+- Macro system (beyond the existing `.irp`/`.rept` support)
 - Virtual memory system
-- Hardware interrupts
 - DMA controller
-- Enhanced GUI features
 
 ---
 
-## Performance Characteristics
+## Memory Characteristics
 
-### Execution Speed
-
-- Typical instruction: ~10-100 CPU cycles
-- FPU operations: ~50-200 CPU cycles
-- SIMD operations: ~20-80 CPU cycles (parallelized)
-- Memory access: ~30-50 CPU cycles
-
-### Memory Usage
-
-- Default memory: 64KB
-- Configurable up to 1MB
-- Stack size: Configurable (default 4KB)
-- Virtual storage: Disk-backed (configurable size)
-
-### Optimization Features
-
-- Register allocation
-- Instruction pipelining (planned)
-- Branch prediction (planned)
-- Cache simulation (planned)
+- Default VM memory: 1 MB (`CPU_DEFAULT_MEMORY_SIZE` in `src/engine/cpu.cpp`)
+- Maximum: 64 MB (`CPU_MAX_MEMORY_SIZE`)
+- Test programs run with a 256-byte memory to exercise bounds checks
+- The embedding C API defaults to 16 MB (`demi_engine_default_config`)
 
 ---
 
 ## Integration Examples
 
-### FPU + SIMD Integration
+### FPU + Vector Unit Integration
 
 ```assembly
-; Compute vector magnitude using both FPU and SIMD
-; magnitude = sqrt(x² + y² + z² + w²)
+; Compute 5 squared via the vector unit and square-root it via the FPU
+; VDOT computes the dot product of R0-R3 and R4-R7 into R0
 
-; Load vector into XMM0
-LOAD_IMM XMM0_0, 3
-LOAD_IMM XMM0_1, 4
-LOAD_IMM XMM0_2, 0
-LOAD_IMM XMM0_3, 0
+LOAD_IMM R0, 3
+LOAD_IMM R1, 4
+LOAD_IMM R2, 0
+LOAD_IMM R3, 0
+LOAD_IMM R4, 3
+LOAD_IMM R5, 4
+LOAD_IMM R6, 0
+LOAD_IMM R7, 0
 
-; Dot product with itself
-MOV XMM1_0, XMM0_0
-MOV XMM1_1, XMM0_1
-MOV XMM1_2, XMM0_2
-MOV XMM1_3, XMM0_3
-VDOT XMM0, XMM1         ; XMM0[0] = 25
+VDOT                    ; R0 = 9 + 16 = 25
 
 ; Transfer to FPU for square root
-STORE temp_addr, XMM0_0
-FLD 0x01 temp_addr      ; Load as double
+STORE R0, temp_addr
+FLD temp_addr           ; Load value from memory as double
 FSQRT                   ; sqrt(25) = 5
-FSTP 0x01 result_addr   ; Store result
-```
-
-### Complex I/O with FPU
-
-```assembly
-; Read floating-point values from file, process, and display
-
-; Open file
-LOAD_IMM R0, filename_addr
-OUT 2, R0
-
-; Read float
-IN R1, 2                ; Read bytes
-STORE temp_addr, R1
-FLD 0x00 temp_addr      ; Load as float
-
-; Process (e.g., square root)
-FSQRT
-
-; Store and output
-FSTP 0x00 result_addr
-LOAD result_addr, R2
-OUT 1, R2               ; Print to console
+FSTP 1                  ; Store and pop
 ```
 
 ---
 
 ## See Also
 
-- [QUICK_REFERENCE.md](QUICK_REFERENCE.md) - Instruction reference
-- [FPU_REFERENCE.md](FPU_REFERENCE.md) - Complete FPU guide
-- [SIMD_REFERENCE.md](SIMD_REFERENCE.md) - Complete SIMD guide
-- [TEST_FRAMEWORK_DESIGN.md](TEST_FRAMEWORK_DESIGN.md) - Testing guide
-- [API_REFERENCE.md](codebase/API_REFERENCE.md) - C++ API documentation
+- [QUICK_REFERENCE.md](../reference/QUICK_REFERENCE.md) - Instruction reference
+- [FPU_REFERENCE.md](../reference/FPU_REFERENCE.md) - Complete FPU guide
+- [SIMD_REFERENCE.md](../reference/SIMD_REFERENCE.md) - Complete SIMD guide
+- [TEST_FRAMEWORK_DESIGN.md](../testing/TEST_FRAMEWORK_DESIGN.md) - Testing guide
+- [API_REFERENCE.md](../codebase/API_REFERENCE.md) - C++ API documentation
 - [README.md](../README.md) - Main project documentation
-- [roadmap.md](../roadmap.md) - Future development plans
+- [roadmap.md](../../roadmap.md) - Future development plans

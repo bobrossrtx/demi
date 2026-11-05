@@ -1,68 +1,81 @@
-# DemiEngine Assembly Examples
+# DemiEngine Examples
 
-This directory contains working assembly language examples for the DemiEngine virtual machine. All examples use the complete instruction set and produce readable output.
+This directory contains working example programs for the DemiEngine virtual machine, organized by target.
 
 ## Quick Start
 
-Run any example with: `./bin/demi-engine -A examples/<filename>.asm`
+Run any example with:
 
-## Examples
+```bash
+./bin/demi-engine-debug -A examples/x64/basic/hello_world.asm
+```
 
-### Basic Demonstrations
+## Directory Layout
 
-- **`hello_world.asm`** - Classic "Hello World!" program
-  - Output: `Hello World!`
-  - Demonstrates: Basic I/O with OUT instruction
+- **`x64/`** — 64-bit assembly examples (basic, control_flow, data, features, games, interrupts, io, network, syscalls, shared). See `x64/README.md`.
+- **`x86/`** — 32-bit assembly examples, including the `ground-up/` series ported from *Programming from the Ground Up*. See `x86/README.md`.
+- **`demi/`** — Demi language programs (`.dem`), runnable with `-A` and compilable with `-o`.
+- **`embedding/`** — C and C++ programs that embed the engine through `libdemi`.
+- **`bin/`** — Prebuilt example outputs.
 
-- **`simple_digit.asm`** - Outputs a single digit
-  - Output: `5`
+## Highlighted Examples
+
+### x64 basic/
+
+- **`x64/basic/hello_world.asm`** - Classic "Hello, World!" program
+  - Output: `Hello, World!`
+  - Demonstrates: DB data, LOAD_IMM, INT 0x80 sys_write
+
+- **`x64/basic/simple_addition.asm`** - Basic arithmetic
+  - Output: `42 + 13 = 55`
+  - Demonstrates: ADD, SUB, register operations
+
+- **`x64/basic/simple_digit.asm`** - Outputs a single digit
+  - Output: `Number output: 5`
   - Demonstrates: Number-to-ASCII conversion, basic arithmetic
 
-### Arithmetic & Logic
+### x86 series
 
-- **`readable_calculator.asm`** - Arithmetic with readable output
+- **`x86/advanced/readable_calculator.asm`** - Arithmetic with readable output
   - Output: `5 + 3 = 8`
   - Demonstrates: Arithmetic operations, formatted output
 
-- **`decimal_output.asm`** - Number-to-string conversion
-  - Output: `123`
-  - Demonstrates: Multi-digit number display, division/modulo simulation
+- **`x64/io/decimal_output.asm`** - Number-to-string conversion
+  - Output: `Decimal output: 123`
+  - Demonstrates: Multi-digit number display, division/modulo
 
-- **`simple_addition.asm`** - Basic arithmetic operations
-  - Demonstrates: ADD, SUB, register operations
-
-### Control Flow
-
-- **`counting_loop.asm`** - Loop demonstration
+- **`x64/control_flow/counting_loop.asm`** - Loop demonstration
   - Output: `1 2 3 4 5`
   - Demonstrates: Loops, conditional jumps, counters
 
-- **`simple_jump_test.asm`** - Jump instruction test
-  - Output: `P`
-  - Demonstrates: Jump instructions, program flow control
+- **`x86/features/core_instructions.asm`** - Comprehensive instruction showcase
+  - Demonstrates: A broad range of CPU instructions with final register dump
 
-### Advanced Features
+- **`x86/features/fpu_showcase.asm`** - Self-checking x87 FPU exercise
+  - Output: verification banner listing every exercised FPU opcode
 
-- **`core_instructions.asm`** - Comprehensive instruction showcase
-  - Demonstrates: Full range of CPU instructions
+### Demi language
+
+- **`demi/hello.dem`** - Minimal Demi program
+- **`demi/fib.dem`** - Fibonacci in Demi, compiled natively with `-o`
 
 ## Instruction Set Coverage
 
 These examples demonstrate:
 
-- ✅ Arithmetic: ADD, SUB, MUL, DIV
-- ✅ Logic: AND, OR, XOR, NOT
-- ✅ Comparison: CMP with conditional jumps (JZ, JNZ, JG, JL, JGE, JLE)
-- ✅ Memory: LOAD_IMM, MOV, STORE, LOAD
-- ✅ I/O: OUT (console output)
-- ✅ Control: JMP, HALT
-- ✅ Bit operations: SHL, SHR
+- Arithmetic: ADD, SUB, MUL, DIV
+- Logic: AND, OR, XOR, NOT
+- Comparison: CMP with conditional jumps (JZ, JNZ, JG, JL, JGE, JLE)
+- Memory: LOAD_IMM, MOV, STORE, LOAD
+- I/O: OUT, OUTSTR (console output), INT 0x80 syscalls
+- Control: JMP, CALL, RET, HALT
+- Bit operations: SHL, SHR
 
 ## Assembly Language Format
 
 - Instructions are **UPPERCASE** (`LOAD_IMM`, `ADD`, `OUT`)
-- Register names use format `R0`, `R1`, `R2`, etc.
-- Comments start with `;`
+- Register names use x86-style names (`RAX`, `EAX`) or numeric (`R0`, `R1`)
+- Comments start with `;` or `#`
 - Labels end with `:`
 - Immediate values are decimal numbers
 
@@ -71,4 +84,4 @@ These examples demonstrate:
 - Most arithmetic instructions work with registers only (no immediate operands)
 - To output readable numbers, convert to ASCII by adding 48 (`'0'`)
 - For multi-digit numbers, use division to extract individual digits
-- Use OUT instruction with device ID 1 for console output
+- Use `OUTSTR reg, 1` for strings or `OUT reg, 1` for single characters on the console (port 1)

@@ -1,6 +1,6 @@
 # CPU Core System
 
-**File:** `src/vhardware/cpu.hpp` and `src/vhardware/cpu.cpp`  
+**File:** `src/engine/cpu.hpp` and `src/engine/cpu.cpp`  
 **Purpose:** Virtual CPU implementation with full instruction set architecture
 
 ## Overview

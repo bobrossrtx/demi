@@ -16,7 +16,7 @@ Thank you for your interest in contributing to DemiEngine! This guide explains h
 
 ### Code Contributions
 
-- **Bug fixes**: Fix issues in CPU emulation, device drivers, or GUI
+- **Bug fixes**: Fix issues in CPU emulation, device drivers, or the toolchain
 - **New features**: Add instructions, devices, or debugging capabilities
 - **Performance improvements**: Optimize execution speed or memory usage
 - **Platform support**: Add support for new operating systems
@@ -47,14 +47,13 @@ Thank you for your interest in contributing to DemiEngine! This guide explains h
 
 **Required Libraries**:
 
-- fmt library for string formatting
-- OpenGL and GLFW for GUI (optional, for debug mode)
+- fmt library for string formatting (vendored in `extern/fmt` by the build)
 
 **Installation on Ubuntu/Debian**:
 
 ```bash
 sudo apt update
-sudo apt install g++ make git libfmt-dev libgl1-mesa-dev libglfw3-dev
+sudo apt install g++ make git
 ```
 
 **Installation on other platforms**:
@@ -75,9 +74,9 @@ make clean
 make
 
 # Run tests
-make test  # (if test target exists)
+make test
 
-# Build with debug symbols
+# Build with debug symbols (default target)
 make debug
 ```
 
@@ -257,13 +256,19 @@ class CPU {
 
 ## Testing Requirements
 
-### 🏆 Current Test Status: PERFECT COVERAGE ACHIEVED!
+### Current Test Status
 
-DemiEngine has achieved **100% test coverage** with a comprehensive testing framework:
+The suite grows continuously; run the tests to see current counts:
 
-- **✅ 59/59 Unit Tests Passing** (100% success rate)
-- **✅ 41/41 Integration Tests Passing** (100% success rate)
-- **✅ 100/100 Total Tests Passing** (Perfect coverage)
+```bash
+./bin/demi-engine-debug -t    # built-in unit tests
+./bin/demi-engine-debug -at   # assembly tests
+```
+
+Both runners must report 0 failures before a change is submitted. Assembly
+tests that require the sandbox or virtual disk skip by default; run them
+explicitly (for example `./bin/demi-engine-debug --sandbox -at tests/sandbox_e2e.test.asm`)
+when your change touches those subsystems.
 
 ### Test Framework Features
 
@@ -277,21 +282,18 @@ The implemented testing framework provides:
 
 ### Test Categories
 
-1. **✅ Unit Tests (78/78)**: Core functionality validation
+1. **Unit Tests** (C++, in `src/test/`): Core functionality validation
    - CPU operations (registers, flags, program counter)
    - Arithmetic instructions (ADD, SUB, MUL, DIV, bitwise)
    - Memory operations (load/store, stack, bounds checking)
    - Control flow (jumps, conditionals, flags)
    - Extended registers (134-register system architecture)
    - Assembler (DB directives, .org, labels)
+   - Sandbox policy and VFS integration
 
-2. **✅ Assembly Tests (68/68)**: In-code assembly execution validation
-
-3. **✅ Integration Tests (42/42)**: Real program execution
-   - Complete program workflows
-   - Multi-device interactions
-   - Error handling scenarios
-   - Performance validation
+2. **Assembly Tests** (in `tests/*.test.asm`): In-code assembly execution validation
+   - Per-opcode suites in `tests/opcodes/`
+   - Directive tests in `tests/directives/`
 
 ### Test Program Format
 
@@ -323,8 +325,6 @@ Create test programs in hex format with comprehensive comments:
 11 05 01            # DIV R5, R1      ; R5 = 10 / 5 = 2
 
 FF                  # HALT
-
-# Validation can be done through debug GUI or additional output code
 ```
 
 ### Contributing to Tests
@@ -340,18 +340,19 @@ TEST_CASE("your_feature_test", "category") {
 }
 ```
 
-2. **Add Integration Tests**: Create hex programs for real-world validation
-3. **Maintain 100% Coverage**: All new code must include comprehensive tests
+2. **Add Assembly Tests**: Create `.test.asm` files in `tests/` using the
+   `.test` / `.assert_reg` format
+3. **Cover New Opcodes**: Every new opcode needs at least one assembly test
 4. **Follow Test Patterns**: Use existing tests as examples for new contributions
 
 ### Test Execution
 
 ```bash
-# Run all tests (should show 100/100 passing)
-./bin/demi-engine --test
+# Run unit tests
+./bin/demi-engine-debug -t
 
 # Run with debug output for detailed information
-./bin/demi-engine --test --debug
+./bin/demi-engine-debug -t -td
 ```
 
 ## Submission Process
@@ -372,7 +373,7 @@ Examples:
 
 - `[CPU] Add support for floating-point arithmetic`
 - `[Device] Implement network device for TCP communication`
-- `[GUI] Add memory search functionality`
+- `[Assembler] Add memory search to listing output`
 - `[Docs] Update instruction set reference`
 
 **Description Should Include**:
@@ -422,11 +423,11 @@ Breaking Changes:
 
 ### High Priority
 
-1. **Assembly Language Compiler**
-   - Lexer and parser for assembly syntax
-   - Symbol table management for labels
-   - Code generation to hex format
-   - Error reporting and debugging
+1. **Remaining VM Opcode Handlers**
+   - AVX operations (20 defined opcodes without VM dispatch)
+   - MMX operations (11 defined opcodes without VM dispatch)
+   - Extended register ops: MULEX, DIVEX, CMPEX, PUSHEX, POPEX
+   - DEBUG (0x42) VM integration for the debug directives
 
 2. **Advanced Debugging Features**
    - Breakpoints and watchpoints
@@ -438,7 +439,7 @@ Breaking Changes:
    - Graphics/display device
    - Network device (TCP/UDP)
    - Audio device
-   - Storage devices (disk, flash)
+   - Additional storage devices
 
 ### Medium Priority
 
@@ -446,7 +447,7 @@ Breaking Changes:
    - Instruction caching
    - JIT compilation exploration
    - Memory access optimization
-   - GUI rendering performance
+   - VM dispatch throughput
 
 2. **Enhanced Testing**
    - Automated test framework
@@ -496,7 +497,7 @@ When asking for help:
 - **Source code**: Well-documented codebase serves as reference
 - **Example programs**: Study existing test programs
 - **Documentation**: Comprehensive guides and API reference
-- **Debug GUI**: Visual tool for understanding execution
+- **Step debugger**: `./bin/demi-engine-debug -A program.asm -ds` for step-by-step execution
 
 ---
 

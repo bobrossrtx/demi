@@ -1,6 +1,6 @@
 # Device Management System
 
-**Files:** `src/vhardware/device_manager.hpp`, `src/vhardware/device_manager.cpp`  
+**Files:** `src/engine/device_manager.hpp`, `src/engine/devices/*.hpp`  
 **Purpose:** Hardware abstraction layer for I/O devices
 
 ## Overview

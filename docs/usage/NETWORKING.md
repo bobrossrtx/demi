@@ -4,7 +4,7 @@
 
 | Mode | Networking | Notes |
 |------|-----------|-------|
-| VM (`demi -A`) | **No** | Syscall 102 not in VM allowlist — returns `-ENOSYS` |
+| VM (`-A`) | **No** | Syscall 102 not in VM allowlist — returns `-ENOSYS` |
 | Native 32-bit (`-x86 -o`) | **Yes** | Uses kernel's `socketcall(102)` directly |
 | Native 64-bit (`-o`) | **Yes** | Maps i386 sub-calls to x86-64 individual syscalls |
 
@@ -71,7 +71,7 @@ Port numbers must be in **network byte order** (big-endian). For port 8080:
 
 ```asm
 ; Create a listening socket on port 8080
-; Compiled with: demi -x86 -A server.asm -o server
+; Compiled with: demi-engine-debug -A server.asm -x86 -o server
 
 .org 0x00
 _start:
@@ -197,6 +197,6 @@ R8, R9). Pointer args get the memory base (RSI) added.
 
 | File | What |
 |------|------|
-| `src/codegen/disa_compiler.cpp` | `translate_int80()` — 32-bit socketcall handler (~line 1900), 64-bit dispatch (~line 2100) |
-| `src/engine/syscalls.hpp` | Syscall number enum (socketcall=102) |
-| `src/engine/sandbox_policy.hpp` | Sandbox rules (SYS_SOCKET denied line 72) |
+| `src/codegen/disa_compiler.cpp` | `translate_int80()` — INT 0x80 translation for native output (32-bit socketcall handling and 64-bit syscall mapping) |
+| `src/engine/syscalls.hpp` | Syscall number enum (SYS_SOCKET = 359, mapped from socketcall 102) |
+| `src/engine/sandbox_policy.hpp` | Sandbox rules (SYS_SOCKET denied) |

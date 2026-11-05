@@ -33,13 +33,13 @@ DemiEngine is organized into clearly defined modules, each with comprehensive do
 - Execution mode management (hex, assembly, testing, GUI)
 - Integration of all subsystems
 
-### [🧠 CPU Core System (`vhardware/cpu.*`)](modules/cpu.md)
+### [🧠 CPU Core System (`engine/cpu.*`)](modules/cpu.md)
 
 **Virtual processor implementation and execution engine**
 
-- Complete instruction set architecture (50+ opcodes)
-- Extended register system (50 registers: R0-R49)
-- Memory management with 1MB virtual memory
+- Complete instruction set architecture (133 implemented opcodes)
+- Extended register system (134 registers including XMM and x87 stack)
+- Memory management with 1MB default memory
 - Flag system for conditional operations and status tracking
 
 ### [⚙️ Assembly Language System (`assembler/`)](modules/assembler.md)
@@ -51,7 +51,7 @@ DemiEngine is organized into clearly defined modules, each with comprehensive do
 - **Assembler**: Two-pass bytecode generation with symbol resolution
 - Full instruction set support with comprehensive error handling
 
-### [🔌 Device Management (`vhardware/device_manager.*`)](modules/device_manager.md)
+### [🔌 Device Management (`engine/device_manager.*`)](modules/device_manager.md)
 
 **Hardware abstraction and I/O coordination**
 
@@ -163,19 +163,19 @@ make install
 
 ```bash
 # Execute hex bytecode
-./bin/demi-engine -H program.hex
+./bin/demi-engine-debug -H program.hex
 
 # Assemble and run source code
-./bin/demi-engine -A program.asm
+./bin/demi-engine-debug -A program.asm
 
-# Launch with GUI debugger
-./bin/demi-engine -H program.hex --gui
+# Step-through debugging
+./bin/demi-engine-debug -A program.asm -ds
 
 # Run comprehensive test suite
-./bin/demi-engine -t
+./bin/demi-engine-debug -t
 
-# Compile to standalone executable
-./bin/demi-engine -H program.hex -o my_program
+# Compile a Demi program or assembly file to a standalone native executable
+./bin/demi-engine-debug -A program.asm -o my_program
 ```
 
 ### File Organization
@@ -380,7 +380,7 @@ make docs            # Generate documentation
 
 ```cpp
 // Launch debug interface
-./bin/demi-engine -H program.hex --gui --debug
+# GUI is not built in this release; see the step debugger: ./bin/demi-engine-debug -A program.asm -ds --debug
 
 // Available debug windows:
 // - CPU State: Real-time register and flag display

@@ -23,6 +23,12 @@ The FPU uses a stack-based register architecture:
 
 ## Instruction Set
 
+The assembler exposes each FPU mnemonic with a single operand that is either
+an integer immediate (assembled as a double immediate load) or a
+label/address (assembled as a memory operand). No-operand stack forms such as
+`FSQRT` are also accepted. The examples below use the assembler-level syntax;
+the underlying opcode format bytes are documented after each section.
+
 ### Arithmetic Operations
 
 #### FADD - Floating Point Addition
@@ -39,9 +45,9 @@ FADD <source>       ; ST(0) = ST(0) + source
 **Example**:
 
 ```assembly
-FLD 0x100           ; Load float from memory
-FADD 3.14           ; Add immediate 3.14
-FADD 0x200          ; Add value at memory address 0x200
+FLD radius          ; Load float from memory
+FADD 3              ; Add immediate 3
+FADD width          ; Add value at memory address of width
 ```
 
 #### FSUB - Floating Point Subtraction
@@ -53,9 +59,9 @@ FSUB <source>       ; ST(0) = ST(0) - source
 **Example**:
 
 ```assembly
-FLD 0x200
-FSUB 0x204          ; Subtract float at memory address 0x204
-FSUB 1.5            ; Subtract immediate 1.5
+FLD a
+FSUB b              ; Subtract value at address b
+FSUB 2              ; Subtract immediate 2
 ```
 
 #### FMUL - Floating Point Multiplication
@@ -67,9 +73,9 @@ FMUL <source>       ; ST(0) = ST(0) * source
 **Example**:
 
 ```assembly
-FLD 0x300
-FMUL 0x308          ; Multiply by value at memory address 0x308
-FMUL 2.0            ; Multiply by immediate 2.0
+FLD x
+FMUL y              ; Multiply by value at address y
+FMUL 2              ; Multiply by immediate 2
 ```
 
 #### FDIV - Floating Point Division
@@ -81,9 +87,9 @@ FDIV <source>       ; ST(0) = ST(0) / source
 **Example**:
 
 ```assembly
-FLD 0x400
-FDIV 2.0            ; Divide by immediate 2.0
-FDIV 0x404          ; Divide by value at memory address 0x404
+FLD total
+FDIV 4              ; Divide by immediate 4
+FDIV count          ; Divide by value at address count
 ```
 
 ### Transcendental Functions
@@ -97,8 +103,8 @@ FSIN                ; ST(0) = sin(ST(0))
 **Example**:
 
 ```assembly
-FLD 0x03, 1.5708    ; Load π/2
-FSIN                ; Result = 1.0
+FLD 0               ; Load 0
+FSIN                ; Result = 0
 ```
 
 #### FCOS - Cosine
@@ -110,8 +116,8 @@ FCOS                ; ST(0) = cos(ST(0))
 **Example**:
 
 ```assembly
-FLD 0x03, 3.14159   ; Load π
-FCOS                ; Result = -1.0
+FLD 0               ; Load 0
+FCOS                ; Result = 1
 ```
 
 #### FTAN - Tangent
@@ -135,8 +141,8 @@ FSQRT               ; ST(0) = sqrt(ST(0))
 **Example**:
 
 ```assembly
-FLD 0x03, 16.0
-FSQRT               ; Result = 4.0
+FLD 16
+FSQRT               ; Result = 4
 ```
 
 ### Sign and Absolute Value
@@ -150,8 +156,9 @@ FABS                ; ST(0) = |ST(0)|
 **Example**:
 
 ```assembly
-FLD 0x03, -5.5
-FABS                ; Result = 5.5
+FLD 5
+FCHS                ; Result = -5
+FABS                ; Result = 5
 ```
 
 #### FCHS - Change Sign
@@ -163,8 +170,8 @@ FCHS                ; ST(0) = -ST(0)
 **Example**:
 
 ```assembly
-FLD 0x03, 3.14
-FCHS                ; Result = -3.14
+FLD 3
+FCHS                ; Result = -3
 ```
 
 ### Load and Store Operations
@@ -172,55 +179,51 @@ FCHS                ; Result = -3.14
 #### FLD - Load Floating Point
 
 ```assembly
-FLD [source]        ; Push source onto FPU stack
+FLD <source>        ; Push source onto FPU stack
 ```
 
-**Operand Types**:
+**Operand Types** (format byte chosen by the assembler):
 
-- Memory (32-bit): `FLD 0x01 <address>`
-- Memory (64-bit): `FLD 0x02 <address>`
-- Immediate (64-bit): `FLD 0x03 <8-byte-value>`
-- Stack register: `FLD 0x04 <ST(i)>`
+- **Immediate**: `FLD 21` — assembles format `0x02` (64-bit double immediate)
+- **Memory**: `FLD addr` — assembles format `0x01` (64-bit double from memory)
+
+The VM also implements format `0x00` (32-bit float from memory) and `0x03`
+(copy ST(i)); these are reachable from hand-encoded bytecode and the native
+compiler but the assembler does not emit them.
 
 **Examples**:
 
 ```assembly
-FLD 0x01 0x1000     ; Load 32-bit float from 0x1000
-FLD 0x02 0x2000     ; Load 64-bit double from 0x2000
-FLD 0x03, 2.71828   ; Load immediate value (e)
-FLD 0x04 0x02       ; Push copy of ST(2)
+FLD 21              ; Load immediate 21.0
+FLD stored_double   ; Load 64-bit double from memory
 ```
 
 #### FST - Store Floating Point
 
 ```assembly
-FST [dest]          ; Store ST(0) to destination (keep on stack)
+FST <dest>          ; Store ST(0) to destination (keep on stack)
 ```
 
 **Operand Types**:
 
-- Memory (32-bit): `FST 0x01 <address>`
-- Memory (64-bit): `FST 0x02 <address>`
-- Stack register: `FST 0x04 <ST(i)>`
+- Memory address: `FST result` — store as 64-bit double
 
 **Examples**:
 
 ```assembly
-FST 0x01 0x3000     ; Store as 32-bit float to 0x3000
-FST 0x02 0x4000     ; Store as 64-bit double to 0x4000
-FST 0x04 0x01       ; Copy ST(0) to ST(1)
+FST stored_double   ; Store as 64-bit double to memory
 ```
 
 #### FSTP - Store and Pop
 
 ```assembly
-FSTP [dest]         ; Store ST(0) to destination and pop
+FSTP <dest>         ; Store ST(0) to destination and pop
 ```
 
 **Example**:
 
 ```assembly
-FSTP 0x02 0x5000    ; Store double and remove from stack
+FSTP result         ; Store double and remove from stack
 ```
 
 ### Integer Operations
@@ -228,49 +231,33 @@ FSTP 0x02 0x5000    ; Store double and remove from stack
 #### FILD - Integer Load
 
 ```assembly
-FILD [source]       ; Load integer and convert to float
+FILD <source>       ; Load integer and convert to float
 ```
-
-**Operand Types**:
-
-- Memory (16-bit): `FILD 0x01 <address>`
-- Memory (32-bit): `FILD 0x02 <address>`
-- Memory (64-bit): `FILD 0x03 <address>`
 
 **Example**:
 
 ```assembly
-FILD 0x02 0x6000    ; Load 32-bit integer, convert to float
+FILD 42             ; Load immediate integer, convert to float
+FILD int_value      ; Load 32-bit integer from memory
 ```
 
 #### FIST - Integer Store
 
 ```assembly
-FIST [dest]         ; Convert ST(0) to integer and store
+FIST <dest>         ; Convert ST(0) to integer and store
 ```
-
-**Operand Types**:
-
-- Memory (16-bit): `FIST 0x01 <address>`
-- Memory (32-bit): `FIST 0x02 <address>`
 
 **Example**:
 
 ```assembly
-FIST 0x02 0x7000    ; Round to 32-bit integer and store
+FIST int_out        ; Round to integer and store to memory
 ```
 
 #### FISTP - Integer Store and Pop
 
 ```assembly
-FISTP [dest]        ; Convert, store, and pop
+FISTP <dest>        ; Convert, store, and pop
 ```
-
-**Operand Types**:
-
-- Memory (16-bit): `FISTP 0x01 <address>`
-- Memory (32-bit): `FISTP 0x02 <address>`
-- Memory (64-bit): `FISTP 0x03 <address>`
 
 ### Comparison Operations
 
@@ -324,7 +311,7 @@ FLDCW <address>     ; Load FPU control word from memory
 **Example**:
 
 ```assembly
-FLDCW 0x8000        ; Load control word from address
+FLDCW custom_cw     ; Load control word from address
 ```
 
 #### FSTCW - Store Control Word
@@ -336,7 +323,7 @@ FSTCW <address>     ; Store FPU control word to memory
 **Example**:
 
 ```assembly
-FSTCW 0x8004        ; Store control word to address
+FSTCW saved_cw      ; Store control word to address
 ```
 
 #### FSTSW - Store Status Word
@@ -347,14 +334,14 @@ FSTSW <dest>        ; Store FPU status word
 
 **Destinations**:
 
-- Memory: `FSTSW 0x01 <address>`
-- AX register: `FSTSW 0x02`
+- Memory: `FSTSW status_word`
+- Register: `FSTSW R0`
 
 **Example**:
 
 ```assembly
-FSTSW 0x01 0x9000   ; Store status to memory
-FSTSW 0x02          ; Store status to AX (R0)
+FSTSW status_word   ; Store status to memory
+FSTSW R0            ; Store status to R0
 ```
 
 ## Complete FPU Opcode List
@@ -393,46 +380,59 @@ FSTSW 0x02          ; Store status to AX (R0)
 
 ```assembly
 ; Calculate (a + b) * c
-FLD 0x02 0x1000     ; Load a (double)
-FADD 0x02 0x1008    ; Add b
-FMUL 0x02 0x1010    ; Multiply by c
-FSTP 0x02 0x1018    ; Store result
+FINIT
+FLD a               ; Load a (double from memory)
+FADD b              ; Add b
+FMUL c              ; Multiply by c
+FSTP result         ; Store result
 ```
 
 ### Temperature Conversion (Celsius to Fahrenheit)
 
 ```assembly
-; F = C * 9/5 + 32
-FLD 0x02 0x2000     ; Load Celsius
-FMUL 0x03, 1.8      ; Multiply by 9/5 (1.8)
-FADD 0x03, 32.0     ; Add 32
-FSTP 0x02 0x2008    ; Store Fahrenheit
+; F = C * scale + 32, where scale = 1.8 is stored in memory
+FINIT
+FLD celsius         ; Load Celsius
+FMUL scale          ; Multiply by 1.8 (from memory)
+FADD 32             ; Add 32
+FSTP fahrenheit     ; Store Fahrenheit
 ```
+
+Integer immediates assemble as double immediates, so constants like 32 work
+inline. Fractional constants such as 1.8 must come from memory; the assembler
+does not parse float literals.
 
 ### Circle Area Calculation
 
 ```assembly
-; Area = π * r²
-FLD 0x02 0x3000     ; Load radius
-FMUL 0x04 0x00      ; Square it (ST(0) * ST(0))
-FLD 0x03, 3.14159   ; Load π
-FMUL                ; Multiply
-FSTP 0x02 0x3008    ; Store area
+; Area = π * r² — square by loading r twice and using the vector of FLD/FMUL
+FINIT
+FLD radius          ; ST(0) = r
+FST r_copy          ; save r
+FMUL r_copy         ; ST(0) = r²
+FMUL pi             ; ST(0) = π * r²
+FSTP area           ; Store area
 ```
 
 ### Distance Formula
 
 ```assembly
 ; distance = sqrt((x2-x1)² + (y2-y1)²)
-FLD 0x02 0x4000     ; Load x2
-FSUB 0x02 0x4008    ; Subtract x1
-FMUL 0x04 0x00      ; Square (dx²)
-FLD 0x02 0x4010     ; Load y2
-FSUB 0x02 0x4018    ; Subtract y1
-FMUL 0x04 0x00      ; Square (dy²)
-FADD                ; Add dx² + dy²
-FSQRT               ; Take square root
-FSTP 0x02 0x4020    ; Store distance
+FINIT
+FLD x2
+FSUB x1             ; dx
+FST dx_sq           ; save dx (as starting value for squaring)
+FMUL dx_sq          ; dx²  (ST(0) = dx * dx)
+FSTP dx_sq          ; store dx²
+FLD y2
+FSUB y1             ; dy
+FST dy_sq
+FMUL dy_sq          ; dy²
+FSTP dy_sq
+FLD dx_sq
+FADD dy_sq          ; dx² + dy²
+FSQRT               ; distance
+FSTP distance
 ```
 
 ## FPU Status Word
@@ -470,7 +470,7 @@ FSTP 0x02 0x4020    ; Store distance
 
 DemiEngine includes comprehensive FPU testing:
 
-- 10 FPU tests in `tests/fpu.test.asm`
+- 7 FPU tests in `tests/fpu.test.asm` (run `./bin/demi-engine-debug -at tests/fpu.test.asm`)
 - All arithmetic operations tested
 - Transcendental functions verified
 - Load/store operations validated

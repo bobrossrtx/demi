@@ -269,7 +269,7 @@ virtual std::string get_info() const;
 
 ### `class DeviceManager`
 
-**File**: `src/vhardware/device_manager.hpp`, `src/vhardware/device_manager.cpp`
+**File**: `src/engine/device_manager.hpp`, `src/engine/device_manager.cpp`
 
 Central manager for all devices connected to the virtual computer.
 
@@ -378,7 +378,7 @@ const std::map<uint8_t, std::unique_ptr<Device>>& get_devices() const;
 
 ### ConsoleDevice
 
-**File**: `src/vhardware/devices/console_device.hpp`
+**File**: `src/engine/devices/console_device.hpp`
 
 Provides text-based console I/O functionality.
 
@@ -403,7 +403,7 @@ public:
 
 ### FileDevice
 
-**File**: `src/vhardware/devices/file_device.hpp`
+**File**: `src/engine/devices/file_device.hpp`
 
 Provides file system access functionality.
 
@@ -430,7 +430,7 @@ public:
 
 ### CounterDevice
 
-**File**: `src/vhardware/devices/counter_device.hpp`
+**File**: `src/engine/devices/counter_device.hpp`
 
 Simple counter device for testing and timing operations.
 
@@ -454,7 +454,7 @@ public:
 
 ### SerialPortDevice
 
-**File**: `src/vhardware/devices/serial_port_device.hpp`
+**File**: `src/engine/devices/serial_port_device.hpp`
 
 Interface to real hardware serial ports.
 
@@ -624,9 +624,13 @@ enum class ErrorCode {
 ### Memory Layout
 
 ```cpp
-constexpr uint32_t DEFAULT_MEMORY_SIZE = 64 * 1024;  // 64KB
-constexpr uint32_t STACK_START = 0xFFFFFFFF;         // Stack starts at top
-constexpr uint32_t PROGRAM_START = 0x00000000;       // Programs start at 0
+// In src/engine/cpu.cpp
+constexpr size_t CPU_DEFAULT_MEMORY_SIZE = 1024 * 1024;  // 1MB default
+constexpr size_t CPU_TEST_MEMORY_SIZE = 256;             // Test programs
+constexpr size_t CPU_MIN_MEMORY_SIZE = 256;
+constexpr size_t CPU_MAX_MEMORY_SIZE = 64 * 1024 * 1024; // 64MB cap
+constexpr uint32_t STACK_START = 0xFFFFFFFF;             // Stack starts at top
+constexpr uint32_t PROGRAM_START = 0x00000000;           // Programs start at 0
 ```
 
 ### CPU Flags

@@ -1,39 +1,30 @@
 # DemiEngine Test Commands - Quick Reference
 
-## 🚀 Quick Commands
+## Quick Commands
 
-| Command                 | Tests Run                           | Use Case                     |
-| ----------------------- | ----------------------------------- | ---------------------------- |
-| `make test`             | Full suite                          | Pre-commit / CI              |
-| `./bin/demi-engine -ut` | Unit tests (145)                    | Fast dev feedback            |
-| `./bin/demi-engine -at` | In-assembly tests (374; 3 skipped)  | VM/opcode + integration flow |
+| Command                          | Tests Run                           | Use Case                     |
+| -------------------------------- | ----------------------------------- | ---------------------------- |
+| `make test`                      | Unit tests                          | Pre-commit / CI              |
+| `./bin/demi-engine-debug -ut`    | Built-in unit tests                 | Fast dev feedback            |
+| `./bin/demi-engine-debug -at`    | All in-assembly tests               | VM/opcode + integration flow |
 
-## 📋 Full Commands
+## Full Commands
 
-### All Tests
+### Unit Tests
 
 ```bash
-./bin/demi-engine --test
-./bin/demi-engine -t
+./bin/demi-engine-debug -t
+./bin/demi-engine-debug -ut
 make test
-```
-
-### Unit Tests Only
-
-```bash
-./bin/demi-engine --unit-test
-./bin/demi-engine -ut
 ```
 
 ### In-Assembly Tests Only
 
 ```bash
-./bin/demi-engine --assembly-test
-./bin/demi-engine -at
+./bin/demi-engine-debug -at
 
 # Quiet mode (results-focused)
-./bin/demi-engine --assembly-test-quiet
-./bin/demi-engine -atq
+./bin/demi-engine-debug -atq
 ```
 
 ### Filter Test Output
@@ -48,8 +39,11 @@ make test
 ./bin/demi-engine -at --test-filter success   # alias: pass
 ```
 
-## 📊 Current Test Counts
+## Current Test Counts
 
-- Unit tests: 145/145 passing
-- In-assembly tests: 371 passed, 3 skipped, 0 failed (374 total)
-- Total: 516 passed, 3 skipped, 0 failed (519 total)
+Run the runners for live counts; the suite grows over time:
+
+```bash
+./bin/demi-engine-debug -t     # unit tests
+./bin/demi-engine-debug -at    # assembly tests
+```

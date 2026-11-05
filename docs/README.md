@@ -20,6 +20,9 @@
 | | [Assembler Module](codebase/modules/assembler.md) | Assembler architecture |
 | | [Device Manager](codebase/modules/device_manager.md) | Device I/O system |
 | **Support** | [Troubleshooting](usage/TROUBLESHOOTING.md) | Common issues and solutions |
+| | [Networking](usage/NETWORKING.md) | Socket access from compiled programs |
+| | [Real Syscalls](usage/REAL_SYSCALLS.md) | INT 0x80 host syscall bridge |
+| | [Embedding API](usage/EMBEDDING_API.md) | Hosting the engine in other applications |
 | | [Contributing](../CONTRIBUTING.md) | Development guidelines |
 
 ## Directory Structure
@@ -31,11 +34,14 @@ docs/
 │   ├── QUICK_REFERENCE.md       # Fast lookup reference
 │   ├── FPU_REFERENCE.md         # FPU instruction reference
 │   ├── SIMD_REFERENCE.md        # SIMD instruction reference
-│   └── SIMD_COMPARISON.md       # SIMD comparison guide
+│   ├── SIMD_COMPARISON.md       # SIMD comparison guide
+│   └── OPCODE_STATUS.md         # Opcode implementation status
 ├── development/
 │   ├── FUTURE_OPCODES.md
 │   ├── DEMI_LANGUAGE_PLAN.md
+│   ├── DEMI_LANGUAGE_ARCHITECTURE.md
 │   ├── NATIVE_COMPILER_PLAN.md
+│   ├── STDLIB_ROADMAP.md
 │   └── REGISTER_IMPLEMENTATION_NOTES.md
 ├── testing/
 │   ├── TEST_FRAMEWORK_DESIGN.md
@@ -53,6 +59,9 @@ docs/
 ├── usage/
 │   ├── README.md
 │   ├── FEATURES.md
+│   ├── NETWORKING.md
+│   ├── REAL_SYSCALLS.md
+│   ├── EMBEDDING_API.md
 │   └── TROUBLESHOOTING.md
 └── archive/
     └── ... (historical docs)
@@ -62,7 +71,7 @@ docs/
 
 **Learn DemiEngine**: [Main README](../README.md) → [Quick Reference](reference/QUICK_REFERENCE.md) → [Usage Guide](usage/README.md) → [Examples](../examples/README.md)
 
-**Write Assembly**: [Usage Guide](usage/README.md) → [Quick Reference](reference/QUICK_REFERENCE.md) → [Example Programs](../examples/README.md) → [Test Programs](../tests/asm/)
+**Write Assembly**: [Usage Guide](usage/README.md) → [Quick Reference](reference/QUICK_REFERENCE.md) → [Example Programs](../examples/README.md) → [Test Programs](../tests/)
 
 **Understand the Codebase**: [Architecture Overview](codebase/README.md) → [API Reference](codebase/API_REFERENCE.md) → [Module Docs](codebase/modules/)
 
@@ -77,11 +86,11 @@ docs/
 ## Current Status
 
 **Phase**: Native code generation and language frontend
-**Test results**: 269 unit tests pass / 542 assembly tests (539 pass, 0 fail, 3 skip)
+**Test results**: Run `./bin/demi-engine-debug -t` (unit) and `./bin/demi-engine-debug -at` (assembly) for current counts; both report 0 failures
 
-- Backend: 134 registers, all core opcodes, SIMD, FPU, MMX, AVX
-- Native codegen: x86-64 ELF output functional for arithmetic, control flow, memory, INT 0x80 I/O bridging, and x87 FPU operations
-- Demi language: Planned
+- Backend: 134 registers, 133 implemented opcodes, SIMD, FPU, MMX/AVX opcodes defined
+- Native codegen: x86/x64 ELF output functional for arithmetic, control flow, memory, INT 0x80 I/O bridging, and x87 FPU operations
+- Demi language: Frontend working (REPL and native compilation), under active development
 
 ## External Resources
 
@@ -90,4 +99,4 @@ docs/
 - License: MIT
 
 ---
-Last updated: May 2026
+Last updated: November 2026

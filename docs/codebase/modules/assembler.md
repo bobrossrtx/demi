@@ -260,7 +260,7 @@ if (Config::assembly_mode) {
 The assembler compiles into the main DemiEngine executable and is available via the `-A` flag:
 
 ```bash
-./bin/demi-engine -A program.asm
+./bin/demi-engine-debug -A program.asm
 ```
 
 ## Usage Examples
