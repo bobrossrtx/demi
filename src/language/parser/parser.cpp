@@ -587,6 +587,7 @@ Parser::ParseRule Parser::get_rule(TokenType type) {
             break;
         case TokenType::OP_MINUS:
             rule.prefix = [this]() {
+                advance(); // consume '-'
                 auto e = std::make_unique<DemiExpr>();
                 e->kind = DemiExpr::Kind::Unary; e->unary_op = UnaryOp::Neg;
                 e->operand = parse_precedence(PREC_UNARY);
@@ -595,6 +596,7 @@ Parser::ParseRule Parser::get_rule(TokenType type) {
             break;
         case TokenType::OP_NOT:
             rule.prefix = [this]() {
+                advance(); // consume '!'
                 auto e = std::make_unique<DemiExpr>();
                 e->kind = DemiExpr::Kind::Unary; e->unary_op = UnaryOp::Not;
                 e->operand = parse_precedence(PREC_UNARY);
@@ -603,6 +605,7 @@ Parser::ParseRule Parser::get_rule(TokenType type) {
             break;
         case TokenType::OP_BIT_AND:
             rule.prefix = [this]() {
+                advance(); // consume '&'
                 auto e = std::make_unique<DemiExpr>();
                 e->kind = DemiExpr::Kind::Unary; e->unary_op = UnaryOp::Ref;
                 e->operand = parse_precedence(PREC_UNARY);
@@ -611,6 +614,7 @@ Parser::ParseRule Parser::get_rule(TokenType type) {
             break;
         case TokenType::OP_STAR:
             rule.prefix = [this]() {
+                advance(); // consume '*'
                 auto e = std::make_unique<DemiExpr>();
                 e->kind = DemiExpr::Kind::Unary; e->unary_op = UnaryOp::Deref;
                 e->operand = parse_precedence(PREC_UNARY);
