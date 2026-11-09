@@ -16,6 +16,44 @@
 
 namespace Testing {
 
+void TestExecutor::build_file_cache() {
+    // Split once per file; assemble_test_code reuses these lines for every
+    // test in the file instead of re-splitting the whole source each time.
+    file_lines_.clear();
+    file_lines_.reserve(current_source.size() / 32 + 16);
+    std::stringstream ss(current_source);
+    std::string line;
+    while (std::getline(ss, line)) {
+        file_lines_.push_back(line);
+    }
+
+    // Preamble: file-level preprocessing directives that appear before the
+    // first .test block (same rule the per-test extraction used).
+    file_preamble_.clear();
+    bool found_first_test = false;
+    for (size_t i = 0; i < file_lines_.size() && !found_first_test; ++i) {
+        const std::string& code_line = file_lines_[i];
+        size_t start = code_line.find_first_not_of(" \t");
+        if (start == std::string::npos) continue;
+        std::string trimmed = code_line.substr(start);
+        if (trimmed.compare(0, 5, ".test") == 0) break;
+
+        if (trimmed.compare(0, 8, ".include") == 0 ||
+            trimmed.compare(0, 7, ".define") == 0 ||
+            trimmed.compare(0, 6, ".undef") == 0 ||
+            trimmed.compare(0, 6, ".ifdef") == 0 ||
+            trimmed.compare(0, 7, ".ifndef") == 0 ||
+            trimmed.compare(0, 5, ".elif") == 0 ||
+            trimmed.compare(0, 5, ".else") == 0 ||
+            trimmed.compare(0, 6, ".endif") == 0 ||
+            trimmed.compare(0, 7, ".memory") == 0) {
+            file_preamble_ += code_line;
+            file_preamble_ += '\n';
+        }
+    }
+    cached_source_ = current_source;
+}
+
 std::vector<TestResult> TestExecutor::execute_tests_from_file(const std::string& filename) {
     std::vector<TestResult> results;
     
@@ -41,6 +79,7 @@ std::vector<TestResult> TestExecutor::execute_tests_from_file(const std::string&
     // Store source for extraction
     current_source = source;
     current_file_path = filename;
+    build_file_cache();
     
     // Lex and parse - suppress error logging during test file parsing since
     // parser errors from unimplemented features (macros, etc.) are expected
@@ -505,69 +544,31 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
     Logging::DebugHandler::instance().report(Logging::DebugCategory::TEST_EXECUTION, 
         fmt::format("Assembling test '{}' with {} statements", current_test_name, statements.size()), 
         Logging::DebugLevel::DETAIL);
-    // Extract source lines for the test body
+    // Extract source lines for the test body. The file split and the
+    // preamble (file-level directives before the first .test block) are
+    // cached per file — rebuilding them here would re-scan the entire
+    // source for every test (O(tests x file) work).
     std::stringstream source;
-    std::vector<std::string> source_lines;
-    
-    // Split source into lines
-    std::stringstream ss(current_source);
-    std::string line;
-    while (std::getline(ss, line)) {
-        source_lines.push_back(line);
-    }
-    
-    // First, include file-level preprocessing directives that appear before any .test block
-    bool found_first_test = false;
-    for (size_t i = 0; i < source_lines.size() && !found_first_test; ++i) {
-        std::string code_line = source_lines[i];
-        
-        // Trim leading whitespace
-        size_t start = code_line.find_first_not_of(" \t");
-        if (start != std::string::npos) {
-            code_line = code_line.substr(start);
-            
-            // Check if we've reached the first .test block
-            if (code_line.compare(0, 5, ".test") == 0) {
-                found_first_test = true;
-                break;
-            }
-            
-            // Include file-level preprocessing directives
-            if (code_line.compare(0, 8, ".include") == 0 || 
-                code_line.compare(0, 7, ".define") == 0 ||
-                code_line.compare(0, 6, ".undef") == 0 ||
-                code_line.compare(0, 6, ".ifdef") == 0 ||
-                code_line.compare(0, 7, ".ifndef") == 0 ||
-                code_line.compare(0, 5, ".elif") == 0 ||
-                code_line.compare(0, 5, ".else") == 0 ||
-                code_line.compare(0, 6, ".endif") == 0 ||
-                code_line.compare(0, 7, ".memory") == 0) {
-                source << source_lines[i] << "\n"; // Use original line with whitespace
-            }
-        }
-    }
-    
-    // Then, include all preprocessing directives from the current test scope
+    const auto& source_lines = file_lines_;
+    source << file_preamble_;
+
+    // Include all preprocessing directives from anywhere in the file (the
+    // old behavior): a .define after one test block must apply to later
+    // tests. Scans the cached lines instead of re-splitting the source.
     for (size_t i = 0; i < source_lines.size(); ++i) {
-        std::string code_line = source_lines[i];
-        
-        // Trim leading whitespace
-        size_t start = code_line.find_first_not_of(" \t");
-        if (start != std::string::npos) {
-            code_line = code_line.substr(start);
-            
-            // Include preprocessing directives from test context
-            if (code_line.compare(0, 8, ".include") == 0 || 
-                code_line.compare(0, 7, ".define") == 0 ||
-                code_line.compare(0, 6, ".undef") == 0 ||
-                code_line.compare(0, 6, ".ifdef") == 0 ||
-                code_line.compare(0, 7, ".ifndef") == 0 ||
-                code_line.compare(0, 5, ".elif") == 0 ||
-                code_line.compare(0, 5, ".else") == 0 ||
-                code_line.compare(0, 6, ".endif") == 0 ||
-                code_line.compare(0, 7, ".memory") == 0) {
-                source << code_line << "\n";
-            }
+        size_t start = source_lines[i].find_first_not_of(" \t");
+        if (start == std::string::npos) continue;
+        const std::string trimmed = source_lines[i].substr(start);
+        if (trimmed.compare(0, 8, ".include") == 0 ||
+            trimmed.compare(0, 7, ".define") == 0 ||
+            trimmed.compare(0, 6, ".undef") == 0 ||
+            trimmed.compare(0, 6, ".ifdef") == 0 ||
+            trimmed.compare(0, 7, ".ifndef") == 0 ||
+            trimmed.compare(0, 5, ".elif") == 0 ||
+            trimmed.compare(0, 5, ".else") == 0 ||
+            trimmed.compare(0, 6, ".endif") == 0 ||
+            trimmed.compare(0, 7, ".memory") == 0) {
+            source << source_lines[i] << "\n";
         }
     }
     

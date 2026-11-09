@@ -26,9 +26,10 @@ namespace BranchPrediction {
 
 // Branch prediction confidence levels
 enum class PredictionConfidence : uint8_t {
-    STRONG_NOT_TAKEN = 0,  // 00 - Strongly predict not taken
-    WEAK_NOT_TAKEN = 1,    // 01 - Weakly predict not taken  
-    WEAK_TAKEN = 2,        // 10 - Weakly predict taken
+    WEAK_NOT_TAKEN = 0,    // 00 - Weakly predict not taken (initial PHT state;
+                           //      zero-fill construction gives this for free)
+    WEAK_TAKEN = 1,        // 01 - Weakly predict taken
+    STRONG_NOT_TAKEN = 2,  // 10 - Strongly predict not taken
     STRONG_TAKEN = 3       // 11 - Strongly predict taken
 };
 
@@ -50,6 +51,8 @@ struct BranchOutcome {
 
 // Branch Target Buffer entry
 struct BTBEntry {
+    // All-zero state is "invalid entry" (valid=false), so vector value-init
+    // zero-fills correctly — no per-element constructor needed.
     uint32_t pc;              // Program counter of the branch
     uint32_t target;          // Target address
     bool valid;               // Entry is valid
@@ -58,8 +61,13 @@ struct BTBEntry {
 
 // Pattern History Table entry (2-bit saturating counter)
 struct PHTPEntry {
-    PredictionConfidence state;
-    uint32_t access_count;    // For statistics
+    // NOTE: all-scalar fields with zero-equivalent defaults (WEAK_NOT_TAKEN
+    // is 0, access_count is 0), so the vector value-init zero-fills the
+    // whole table as a single memset and per-element constructor calls
+    // disappear from CPU-constructor profiles. Keep this type trivially
+    // copyable and all-zero-initialized if you touch it.
+    uint32_t state;                // PredictionConfidence (2-bit saturating counter)
+    uint32_t access_count;         // For statistics
 };
 
 /**

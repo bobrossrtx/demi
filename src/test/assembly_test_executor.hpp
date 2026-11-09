@@ -215,6 +215,13 @@ private:
     std::string current_test_name;  // Store current test name for brace tracking
     std::string source_path_;       // Source path for fallback category derivation
     Architecture last_detected_architecture_ = Architecture::AUTO;  // Arch from last assemble_test_code
+    // Per-file cache: split lines + preamble directives (computed once per
+    // file in execute_tests_from_file instead of once per test).
+    std::vector<std::string> file_lines_;
+    std::string file_preamble_;
+    std::string cached_source_;
+
+    void build_file_cache();
     
     /**
      * Evaluate a single assertion against CPU state

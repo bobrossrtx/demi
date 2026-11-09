@@ -11,20 +11,10 @@ BranchPredictor::BranchPredictor()
     : pattern_history_table(PHT_SIZE)
     , branch_target_buffer(BTB_SIZE)
 {
-    // Initialize Pattern History Table with weak not-taken
-    for (auto& entry : pattern_history_table) {
-        entry.state = PredictionConfidence::WEAK_NOT_TAKEN;
-        entry.access_count = 0;
-    }
-    
-    // Initialize Branch Target Buffer
-    for (auto& entry : branch_target_buffer) {
-        entry.valid = false;
-        entry.pc = 0;
-        entry.target = 0;
-        entry.last_access = 0;
-    }
-    
+    // PHTPEntry/BTBEntry carry default member initializers (weak not-taken /
+    // invalid), so vector construction already leaves every entry in its
+    // start state — no per-entry loops needed here.
+
     // Only log initialization if not in test mode
     static bool logged_initialization = false;
     if (!Config::test_mode && !logged_initialization) {
@@ -207,7 +197,7 @@ void BranchPredictor::insert_btb_entry(uint32_t pc, uint32_t target) {
 }
 
 PredictionConfidence BranchPredictor::get_pht_prediction(uint16_t index) const {
-    return pattern_history_table[index % PHT_SIZE].state;
+    return static_cast<PredictionConfidence>(pattern_history_table[index % PHT_SIZE].state);
 }
 
 void BranchPredictor::update_pht_entry(uint16_t index, bool taken) {
@@ -215,32 +205,32 @@ void BranchPredictor::update_pht_entry(uint16_t index, bool taken) {
     entry.access_count++;
     
     // 2-bit saturating counter update
-    switch (entry.state) {
+    switch (static_cast<PredictionConfidence>(entry.state)) {
         case PredictionConfidence::STRONG_NOT_TAKEN:
             if (taken) {
-                entry.state = PredictionConfidence::WEAK_NOT_TAKEN;
+                entry.state = static_cast<uint32_t>(PredictionConfidence::WEAK_NOT_TAKEN);
             }
             break;
             
         case PredictionConfidence::WEAK_NOT_TAKEN:
             if (taken) {
-                entry.state = PredictionConfidence::WEAK_TAKEN;
+                entry.state = static_cast<uint32_t>(PredictionConfidence::WEAK_TAKEN);
             } else {
-                entry.state = PredictionConfidence::STRONG_NOT_TAKEN;
+                entry.state = static_cast<uint32_t>(PredictionConfidence::STRONG_NOT_TAKEN);
             }
             break;
             
         case PredictionConfidence::WEAK_TAKEN:
             if (taken) {
-                entry.state = PredictionConfidence::STRONG_TAKEN;
+                entry.state = static_cast<uint32_t>(PredictionConfidence::STRONG_TAKEN);
             } else {
-                entry.state = PredictionConfidence::WEAK_NOT_TAKEN;
+                entry.state = static_cast<uint32_t>(PredictionConfidence::WEAK_NOT_TAKEN);
             }
             break;
             
         case PredictionConfidence::STRONG_TAKEN:
             if (!taken) {
-                entry.state = PredictionConfidence::WEAK_TAKEN;
+                entry.state = static_cast<uint32_t>(PredictionConfidence::WEAK_TAKEN);
             }
             break;
     }

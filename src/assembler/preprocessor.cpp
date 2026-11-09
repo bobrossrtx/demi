@@ -331,6 +331,13 @@ std::string Preprocessor::expand_macros(const std::string& text) {
     
     for (const auto& [name, macro] : macros) {
         if (macro.is_function_macro) {
+            // Fast path: skip the regex entirely when the macro name does
+            // not appear in the text. regex_search is the dominant cost of
+            // preprocessing (a bracket-expression scan per call); most
+            // lines reference no macros at all.
+            if (result.find(name) == std::string::npos) {
+                continue;
+            }
             auto& pattern = macro_regex_cache_[name];
             if (pattern == nullptr) {
                 pattern = std::make_unique<std::regex>(name + R"(\s*\(([^)]*)\))");
