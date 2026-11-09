@@ -299,7 +299,7 @@ private:
     }
 };
 
-int run_in_assembly_tests() {
+int run_in_assembly_tests(int* out_passed = nullptr, int* out_total = nullptr) {
     // Scan tests/ directory recursively for .asm files
     std::vector<std::string> test_files;
     
@@ -372,6 +372,8 @@ int run_in_assembly_tests() {
     for (const auto& r : all_results) {
         if (!r.skipped && !r.passed) failed++;
     }
+    if (out_passed) *out_passed = failed == 0 && !all_results.empty() ? static_cast<int>(all_results.size()) : static_cast<int>(all_results.size()) - failed;
+    if (out_total) *out_total = static_cast<int>(all_results.size());
     return failed;
 }
 
@@ -1336,19 +1338,32 @@ public:
             }
 
             int total_failures = 0;
+            int combined_passed = 0, combined_total = 0;
             if (want_unit) {
                 auto unit_results = run_unit_tests(); // prints banner + summary
                 for (const auto& r : unit_results) {
                     if (!r.passed) total_failures++;
                 }
+                combined_passed += static_cast<int>(unit_results.size()) - total_failures;
+                combined_total += static_cast<int>(unit_results.size());
             }
 
             if (want_asm) {
                 if (Config::asm_test_inputs.empty()) {
-                    total_failures += run_in_assembly_tests();
+                    int asm_passed = 0, asm_total = 0;
+                    total_failures += run_in_assembly_tests(&asm_passed, &asm_total);
+                    combined_passed += asm_passed;
+                    combined_total += asm_total;
                 } else {
                     run_file_tests(Config::asm_test_inputs); // exits
                 }
+            }
+
+            // Combined summary when both suites ran
+            if (want_unit && want_asm) {
+                const char* summary_color = (total_failures == 0) ? "\033[32m" : "\033[33m";
+                fmt::print("\n{}Total: {} passed / {} across both suites ({} failure(s))\033[0m\n",
+                           summary_color, combined_passed, combined_total, total_failures);
             }
 
             std::flush(std::cout);
