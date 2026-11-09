@@ -1,6 +1,7 @@
 #include "test_framework.hpp"
 #include <cstring>
 #include "../engine/cpu_flags.hpp"
+#include "../engine/system_info.hpp"
 #include "../codegen/x86_encoder.hpp"
 #include "../codegen/register_allocator.hpp"
 #include "../codegen/disa_compiler.hpp"
@@ -82,6 +83,122 @@ TEST_CASE(memory_size_clamps, "cpu") {
     CPU c2;
     c2.set_heap_ptr(0x123456789ULL);
     ctx.assert_eq(static_cast<uint64_t>(0x123456789ULL), c2.get_heap_ptr(), "heap_ptr is 64-bit");
+}
+
+TEST_CASE(memory_wide_accessors, "cpu") {
+    // read_mem64/write_mem64: qword round-trip at byte-unaligned offsets,
+    // little-endian layout consistency with mem32, and OOB rejection.
+    CPU cpu;
+    cpu.resize_memory(4096);
+
+    const uint64_t addr = 4096 - 12; // unaligned, fits dword pairs within bounds
+    cpu.write_mem64(addr, 0xA1B2C3D4E5F60718ULL);
+    ctx.assert_eq(static_cast<uint64_t>(0xA1B2C3D4E5F60718ULL), cpu.read_mem64(addr),
+                  "unaligned qword round-trip");
+
+    // Little-endian: low dword at addr, high dword at addr+4
+    ctx.assert_eq(static_cast<uint32_t>(0xE5F60718U), cpu.read_mem32(addr), "low dword");
+    ctx.assert_eq(static_cast<uint32_t>(0xA1B2C3D4U), cpu.read_mem32(addr + 4), "high dword");
+
+    // Out-of-bounds rejection: reads return 0, writes are dropped
+    const size_t size = cpu.get_memory_size();
+    ctx.assert_eq(static_cast<uint64_t>(0), cpu.read_mem64(size - 4), "OOB qword read returns 0");
+    cpu.write_mem64(size - 4, 0xFFFFFFFFFFFFFFFFULL); // must not corrupt
+    ctx.assert_eq(static_cast<uint8_t>(0), cpu.get_memory()[size - 1], "OOB qword write dropped");
+}
+
+TEST_CASE(syscall_heap_64bit, "syscalls") {
+    // Heap syscalls with 64-bit math: SYS_ALLOC (200), SYS_ARRAY_NEW (208),
+    // SYS_MEMSET (205), SYS_STRLEN (206) use mode-aware 64-bit args.
+    CPU cpu;
+    cpu.resize_memory(1024 * 1024);
+    ctx.cpu = std::move(cpu);
+    ctx.cpu.reset();
+
+    // Syscalls are dispatched by the SYSCALL opcode (0x2C) through the
+    // interrupt controller inside the execute loop, so run a real program
+    // per call: LOAD_IMM64 args into RAX/RBX/RCX/RDX then SYSCALL.
+    // Heap state accumulates across calls (no reset between syscalls).
+    uint64_t heap_next = 0x10000; // expected heap_ptr_ after allocations
+    auto run_syscall = [&](uint64_t num, uint64_t a1, uint64_t a2 = 0, uint64_t a3 = 0) {
+        auto emit_load_imm64 = [&](uint8_t reg, uint64_t v) {
+            std::vector<uint8_t> bytes = {0x53, reg};
+            for (int i = 0; i < 8; i++) bytes.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFF));
+            return bytes;
+        };
+        std::vector<uint8_t> prog;
+        auto append = [&](std::vector<uint8_t> b) { prog.insert(prog.end(), b.begin(), b.end()); };
+        append(emit_load_imm64(0, num));   // RAX = syscall number
+        append(emit_load_imm64(3, a1));    // RBX = arg1
+        append(emit_load_imm64(1, a2));    // RCX = arg2
+        append(emit_load_imm64(2, a3));    // RDX = arg3
+        prog.push_back(0x2C);              // SYSCALL
+        prog.push_back(0xFF);              // HALT
+        ctx.cpu.set_pc(0);
+        // Step until HALT: the SYSCALL opcode queues interrupt 0x80, which
+        // is dispatched by handle_pending_interrupts on the following step.
+        for (int steps = 0; steps < 64; steps++) {
+            if (!ctx.cpu.step(prog)) break;
+        }
+    };
+
+    // SYS_ALLOC a 64-byte block from the heap
+    run_syscall(200, 64);
+    uint64_t block = ctx.cpu.get_register_64(Register::RAX);
+    ctx.assert_eq(true, block >= 0x10000, "SYS_ALLOC returns heap address");
+    heap_next += 64;
+    ctx.assert_eq(heap_next, ctx.cpu.get_heap_ptr(), "heap_ptr advanced by 64");
+
+    // SYS_ARRAY_NEW(3 elements): returns data pointer after 4-byte header
+    run_syscall(208, 3);
+    uint64_t arr = ctx.cpu.get_register_64(Register::RAX);
+    ctx.assert_eq(static_cast<uint64_t>(block + 64 + 4), arr, "array data follows prior block (after 4-byte header)");
+    heap_next += (3 + 1) * 4;
+    ctx.assert_eq(heap_next, ctx.cpu.get_heap_ptr(), "heap_ptr advanced by array");
+    uint32_t len_hdr = 0;
+    std::memcpy(&len_hdr, &ctx.cpu.get_memory()[arr - 4], 4);
+    ctx.assert_eq(static_cast<uint32_t>(3), len_hdr, "array length header stored");
+
+    // SYS_MEMSET at the array: fill 12 bytes with 0xAB
+    run_syscall(205, arr, 0xAB, 12);
+    ctx.assert_eq(arr, ctx.cpu.get_register_64(Register::RAX), "SYS_MEMSET returns addr");
+    for (int i = 0; i < 12; i++) {
+        ctx.assert_eq(static_cast<uint8_t>(0xAB), ctx.cpu.get_memory()[arr + i], "memset byte");
+    }
+
+    // SYS_STRLEN on a string we place at the block
+    const char* msg = "hello";
+    std::memcpy(&ctx.cpu.get_memory()[block], msg, 6);
+    run_syscall(206, block);
+    ctx.assert_eq(static_cast<uint64_t>(5), ctx.cpu.get_register_64(Register::RAX), "strlen = 5");
+
+    // SYS_MEMSET OOB: request past end of memory → -1 (error sentinel),
+    // memory unchanged. Result is written via set_register_32, so the
+    // sentinel is 0xFFFFFFFF in the low dword.
+    run_syscall(205, ctx.cpu.get_memory_size() - 2, 0xFF, 16);
+    ctx.assert_eq(static_cast<uint64_t>(0xFFFFFFFFU),
+                  static_cast<uint64_t>(ctx.cpu.get_register_64(Register::RAX) & 0xFFFFFFFFULL),
+                  "SYS_MEMSET OOM returns -1 (low dword)");
+}
+
+TEST_CASE(memory_flag_honored_by_version_info, "config") {
+    // --memory parses into Config (SystemInfo::parse_memory_size); the
+    // constants feeding --version match the enforced CPU limits.
+    static_assert(DemiVersionInfo::REGISTER_COUNT == 138, "register count must match cpu_registers.hpp");
+    ctx.assert_eq(DEMI_DEFAULT_MEMORY_SIZE, static_cast<size_t>(1024 * 1024),
+                  "default memory constant is 1MB");
+    // Default memory size feeds the CPU ctor
+    CPU def;
+    ctx.assert_eq(static_cast<size_t>(DEMI_DEFAULT_MEMORY_SIZE), def.get_memory_size(), "default 1MB");
+    // parse_memory_size forms
+    using DemiSystem::SystemInfo;
+    ctx.assert_eq(static_cast<size_t>(2048), SystemInfo::parse_memory_size("2048"), "plain bytes");
+    ctx.assert_eq(static_cast<size_t>(4 * 1024), SystemInfo::parse_memory_size("4K"), "K suffix");
+    ctx.assert_eq(static_cast<size_t>(16 * 1024 * 1024), SystemInfo::parse_memory_size("16MB"), "MB suffix");
+    ctx.assert_eq(static_cast<size_t>(2ULL * 1024 * 1024 * 1024), SystemInfo::parse_memory_size("2G"), "G suffix");
+    bool threw = false;
+    try { SystemInfo::parse_memory_size("bogus"); } catch (const std::exception&) { threw = true; }
+    ctx.assert_eq(true, threw, "invalid size throws");
 }
 
 TEST_CASE(load_immediate, "instructions") {

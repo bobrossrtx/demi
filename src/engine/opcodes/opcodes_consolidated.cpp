@@ -3234,6 +3234,8 @@ static void handle_CMPPD(CPU& cpu, const std::vector<uint8_t>& program, bool& ru
 }
 
 // Dispatcher function (copied from opcode_dispatcher.cpp)
+// Forward declaration: system handlers are defined near the end of this file
+void handle_syscall(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 void dispatch_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     DebugHandler::instance().report(DebugCategory::CPU_DISPATCHER, fmt::format(
         "[DISPATCH_OPCODE] ENTRY: PC=0x{:04X}",
@@ -3695,6 +3697,19 @@ void dispatch_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& runnin
         case Opcode::WIDE:
             handle_wide(cpu, program, running);
             break;
+
+        // System opcodes missing from the consolidated switch: SYSCALL and
+        // SYSENTER queue interrupt 0x80 (like INT 0xCD); CPUID/RDTSC are
+        // 1-byte no-operand system instructions. Without these cases the
+        // inlined dispatcher's fallback path threw "Invalid opcode" for
+        // opcodes the registry knows about.
+        case Opcode::SYSCALL:
+        case Opcode::SYSENTER:
+        case Opcode::CPUID:
+        case Opcode::RDTSC:
+            handle_syscall(cpu, program, running);
+            break;
+
 
         default:
             {
