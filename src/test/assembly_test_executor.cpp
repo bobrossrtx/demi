@@ -719,6 +719,21 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
                 if (start != std::string::npos) {
                     code_line = code_line.substr(start);
                     
+                    // .skip is dual-form: bare `.skip` is test metadata
+                    // (skip this test) and is excluded from the assembled
+                    // body; `.skip N[, fill]` is a data directive and must
+                    // be kept. Detect the data form: the first non-space
+                    // character after ".skip" is a digit, '-', or '('.
+                    bool is_skip_data_directive = false;
+                    if (code_line.find(".skip") != std::string::npos) {
+                        size_t sp = code_line.find(".skip") + 5;
+                        while (sp < code_line.size() && (code_line[sp] == ' ' || code_line[sp] == '\t')) sp++;
+                        if (sp < code_line.size() &&
+                            (std::isdigit(static_cast<unsigned char>(code_line[sp])) ||
+                             code_line[sp] == '-' || code_line[sp] == '(')) {
+                            is_skip_data_directive = true;
+                        }
+                    }
                     if (code_line.find(".description") == std::string::npos &&
                         code_line.find(".author") == std::string::npos &&
                         code_line.find(".category") == std::string::npos &&
@@ -731,7 +746,7 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
                         code_line.find(".entry_point") == std::string::npos &&
                         code_line.find(".maxcalldepth") == std::string::npos &&
                         code_line.find(".timeout") == std::string::npos &&
-                        code_line.find(".skip") == std::string::npos &&
+                        (code_line.find(".skip") == std::string::npos || is_skip_data_directive) &&
                         code_line.find(".assert_") == std::string::npos &&
                         code_line.find(".expect_") == std::string::npos &&
                         code_line.find("{") == std::string::npos &&
@@ -941,6 +956,7 @@ void TestExecutor::print_results(const std::vector<TestResult>& results) {
     std::map<std::string, CatData> category_data;
 
     int passed = 0, failed = 0, skipped = 0;
+    std::vector<std::string> skipped_names;
     size_t total_assertions = 0, passed_assertions = 0;
 
     // Show-mode filter (mirrors unit-test behavior): ALL shows everything,
@@ -960,6 +976,7 @@ void TestExecutor::print_results(const std::vector<TestResult>& results) {
     for (const auto& result : results) {
         if (result.skipped) {
             skipped++;
+            skipped_names.push_back(result.test_name);
             continue;
         }
         if (result.passed) {
@@ -1013,7 +1030,10 @@ void TestExecutor::print_results(const std::vector<TestResult>& results) {
         }
 
         if (skipped > 0) {
-            std::cout << fmt::format("\n\033[33m\u2298 {} test(s) skipped{}\n", skipped, reset);
+            std::cout << fmt::format("\n\033[33m\u2298 {} test(s) skipped:{}\n", skipped, reset);
+            for (const auto& name : skipped_names) {
+                std::cout << fmt::format("    {}{}{}\n", "\033[90m", name, reset);
+            }
         }
     }
 

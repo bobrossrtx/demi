@@ -775,7 +775,24 @@ std::unique_ptr<TestCase> Parser::parse_test_case(size_t line, size_t col) {
             }
             continue;
         } else if (current_token().type == TokenType::SKIP) {
+            // Two forms share this token:
+            //   bare `.skip`        -> skip this test
+            //   `.skip N[, fill]`   -> data directive: reserve N bytes
+            //                          (fill defaults to 0)
+            size_t skip_line = current_token().line;
+            size_t skip_col = current_token().column;
             advance();
+            if (current_token().type == TokenType::NUMBER ||
+                current_token().type == TokenType::IDENTIFIER ||
+                current_token().type == TokenType::LPAREN ||
+                current_token().type == TokenType::MINUS) {
+                // Data-directive form: parse arguments like any directive
+                auto directive = parse_directive("skip", skip_line, skip_col);
+                if (directive) {
+                    test_case->add_statement(std::move(directive));
+                }
+                continue;
+            }
             test_case->set_skip(true);
             continue;
         } else if (current_token().type == TokenType::BENCHMARK) {

@@ -1,5 +1,6 @@
-# Test: .skip directive
+# Test: .skip data directive
 # Verifies byte skipping with fill pattern
+# Data layout: 0x100=0xAA, 0x101-0x103=0xBB (skipped, filled), 0x104=0xCC
 
 .test "skip_directive" {
     .description "Tests .skip with and without fill byte"
@@ -14,12 +15,11 @@ after: DB 0xCC
 .section .text
 .global _start
 _start:
-    LOAD_IMM RAX, [before]
-    DEBUG ASSERT RAX, 0xAA
-    LOAD_IMM RAX, 0x101
-    LOAD RAX, [RAX]
-    DEBUG ASSERT RAX, 0xBB
-    LOAD_IMM RAX, [after]
-    DEBUG ASSERT RAX, 0xCC
     HALT
+
+    .assert_mem 0x100, 0xAA   ; before marker
+    .assert_mem 0x101, 0xBB   ; skip fill byte 1
+    .assert_mem 0x102, 0xBB   ; skip fill byte 2
+    .assert_mem 0x103, 0xBB   ; skip fill byte 3
+    .assert_mem 0x104, 0xCC   ; after marker
 }

@@ -843,6 +843,19 @@ void AssemblerEngine::first_pass(const Program& program) {
                         if (current_address > highest_address) highest_address = current_address;
                     }
                 }
+            } else if (directive.name == ".skip" || directive.name == ".space") {
+                // First pass: account the reserved bytes so labels after a
+                // .skip resolve past the fill region. (The second pass emits
+                // the fill bytes via handle_skip_directive.)
+                if (!directive.arguments.empty()) {
+                    bool is_symbol;
+                    std::string symbol_name;
+                    int64_t bytes_to_reserve = evaluate_expression(*directive.arguments[0], is_symbol, symbol_name);
+                    if (!is_symbol && bytes_to_reserve >= 0) {
+                        current_address += static_cast<uint32_t>(bytes_to_reserve);
+                        if (current_address > highest_address) highest_address = current_address;
+                    }
+                }
             } else if (directive.name == ".data") {
                 handle_data_section();
             } else if (directive.name == ".text") {
