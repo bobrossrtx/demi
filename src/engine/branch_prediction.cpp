@@ -1,4 +1,5 @@
 #include "branch_prediction.hpp"
+#include <cstring>
 #include "cpu.hpp"  // Include full CPU definition
 #include "../debug/debug_handler.hpp"
 #include "../config.hpp"
@@ -11,9 +12,26 @@ BranchPredictor::BranchPredictor()
     : pattern_history_table(PHT_SIZE)
     , branch_target_buffer(BTB_SIZE)
 {
-    // PHTPEntry/BTBEntry carry default member initializers (weak not-taken /
-    // invalid), so vector construction already leaves every entry in its
-    // start state — no per-entry loops needed here.
+    // Zero-fill is the correct initial state (WEAK_NOT_TAKEN == 0, invalid
+    // BTB entries are all-zero), but std::vector value-init of a struct type
+    // fills element-by-element (~33k instructions per construction; the
+    // predictor is built once per CPU, thousands of times per test run).
+    // A shared zeroed template + memcpy turns that into one block copy.
+    static const std::vector<PHTPEntry>* zeroed_pht = [] {
+        auto* v = new std::vector<PHTPEntry>(PHT_SIZE);
+        std::memset(v->data(), 0, v->size() * sizeof(PHTPEntry));
+        return v;
+    }();
+    static const std::vector<BTBEntry>* zeroed_btb = [] {
+        auto* v = new std::vector<BTBEntry>(BTB_SIZE);
+        std::memset(v->data(), 0, v->size() * sizeof(BTBEntry));
+        return v;
+    }();
+    std::memcpy(pattern_history_table.data(), zeroed_pht->data(),
+                pattern_history_table.size() * sizeof(PHTPEntry));
+    std::memcpy(branch_target_buffer.data(), zeroed_btb->data(),
+                branch_target_buffer.size() * sizeof(BTBEntry));
+    (void)0;
 
     // Only log initialization if not in test mode
     static bool logged_initialization = false;
