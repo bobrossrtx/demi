@@ -3,6 +3,7 @@
 #include <sstream>
 #include <algorithm>
 #include <regex>
+#include <mutex>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -338,13 +339,23 @@ std::string Preprocessor::expand_macros(const std::string& text) {
             if (result.find(name) == std::string::npos) {
                 continue;
             }
-            auto& pattern = macro_regex_cache_[name];
-            if (pattern == nullptr) {
-                pattern = std::make_unique<std::regex>(name + R"(\s*\(([^)]*)\))");
+            // Function-macro patterns depend only on the macro name, so
+            // they are cached process-wide (compiling a std::regex costs
+            // ~100k instructions; the per-test cache rebuilt them for every
+            // assembled test — 37% of the whole suite in regex compilation).
+            static std::unordered_map<std::string, std::unique_ptr<std::regex>> shared_regex_cache;
+            static std::mutex regex_cache_mutex;
+            std::unique_ptr<std::regex>& pattern_ref = [&]() -> std::unique_ptr<std::regex>& {
+                std::lock_guard<std::mutex> lock(regex_cache_mutex);
+                return shared_regex_cache[name];
+            }();
+            if (pattern_ref == nullptr) {
+                pattern_ref = std::make_unique<std::regex>(name + R"(\s*\(([^)]*)\))");
             }
+            const std::regex& pattern = *pattern_ref;
             std::smatch match;
             
-            while (std::regex_search(result, match, *pattern)) {
+            while (std::regex_search(result, match, pattern)) {
                 std::string args_str = match[1].str();
                 std::vector<std::string> args = parse_macro_args(args_str);
                 std::string expanded = expand_function_macro(macro, args);

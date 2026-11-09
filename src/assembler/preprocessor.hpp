@@ -61,7 +61,6 @@ public:
     
 private:
     std::unordered_map<std::string, MacroDefinition> macros;
-    std::unordered_map<std::string, std::unique_ptr<std::regex>> macro_regex_cache_;
     std::stack<ConditionalState> conditional_stack;
     std::vector<std::string> included_files;
     std::vector<std::string> errors;

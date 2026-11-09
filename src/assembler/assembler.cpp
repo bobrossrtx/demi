@@ -22,10 +22,34 @@
 namespace Assembler {
 uint32_t AssemblerEngine::db_next_addr = 0x100;
 
-AssemblerEngine::AssemblerEngine() : current_address(0) {
-    init_opcode_table();
-    init_register_table();
-    init_encoder_map();
+// Shared static tables: identical for every engine instance, built once per
+// process. The constructor binds references into this struct, removing ~500
+// map inserts per AssemblerEngine construction — previously 33% of the whole
+// assembly-test profile because an engine is built per test.
+struct AssemblerEngine::AssemblerStaticTables {
+    std::unordered_map<std::string, uint8_t> mnemonic_to_opcode;
+    std::unordered_map<std::string, uint8_t> register_to_number;
+    std::unordered_map<std::string, uint8_t> register_sizes;
+    std::unordered_map<std::string, AssemblerEngine::EncoderFunc> encoder_map_;
+
+    AssemblerStaticTables() {
+        AssemblerEngine::init_opcode_table(mnemonic_to_opcode);
+        AssemblerEngine::init_register_table(register_to_number, register_sizes);
+        AssemblerEngine::init_encoder_map(encoder_map_);
+    }
+};
+
+const AssemblerEngine::AssemblerStaticTables& AssemblerEngine::get_static_tables() {
+    static const AssemblerStaticTables tables;
+    return tables;
+}
+
+AssemblerEngine::AssemblerEngine()
+    : current_address(0),
+      mnemonic_to_opcode(get_static_tables().mnemonic_to_opcode),
+      register_to_number(get_static_tables().register_to_number),
+      register_sizes(get_static_tables().register_sizes),
+      encoder_map_(get_static_tables().encoder_map_) {
 }
 
 AssemblerEngine::~AssemblerEngine() {
@@ -33,7 +57,7 @@ AssemblerEngine::~AssemblerEngine() {
     forward_refs.clear();
 }
 
-void AssemblerEngine::init_opcode_table() {
+void AssemblerEngine::init_opcode_table(std::unordered_map<std::string, uint8_t>& mnemonic_to_opcode) {
     // Map mnemonics to opcodes based on DemiEngine CPU instruction set
     mnemonic_to_opcode["NOP"] = static_cast<uint8_t>(Opcode::NOP);
     mnemonic_to_opcode["LOAD_IMM"] = static_cast<uint8_t>(Opcode::LOAD_IMM);
@@ -308,7 +332,8 @@ void AssemblerEngine::init_opcode_table() {
     // SSE/SIMD ops already mapped above via Opcode enum (lines 130-161)
 }
 
-void AssemblerEngine::init_register_table() {
+void AssemblerEngine::init_register_table(std::unordered_map<std::string, uint8_t>& register_to_number,
+                                          std::unordered_map<std::string, uint8_t>& register_sizes) {
     // Legacy register names (R0-R7)
     for (int i = 0; i < 8; ++i) {
         register_to_number["R" + std::to_string(i)] = i;
@@ -369,7 +394,7 @@ void AssemblerEngine::init_register_table() {
     }
 }
 
-void AssemblerEngine::init_encoder_map() {
+void AssemblerEngine::init_encoder_map(std::unordered_map<std::string, EncoderFunc>& encoder_map_) {
     encoder_map_["DEBUG"] = &AssemblerEngine::enc_debug;
     encoder_map_["LOAD_IMM"] = &AssemblerEngine::enc_load_imm;
     encoder_map_["LOAD_IMM64"] = &AssemblerEngine::enc_load_imm64;
@@ -1000,7 +1025,7 @@ void Assembler::AssemblerEngine::encode_instruction(const Assembler::Instruction
     bool use_64bit = false;
     for (const auto& operand : instruction.operands) {
         if (auto reg_expr = dynamic_cast<const Assembler::RegisterExpression*>(operand.get())) {
-            if (register_sizes[reg_expr->name] == 64) {
+            if (register_sizes.at(reg_expr->name) == 64) {
                 use_64bit = true;
                 break;
             }
@@ -1284,7 +1309,7 @@ void Assembler::AssemblerEngine::enc_load_imm(const Instruction& instr, uint8_t 
     else { add_error("First operand must be a register", instr.line, instr.column); return; }
     bool is_symbol; std::string symbol_name;
     int64_t value = evaluate_expression(*instr.operands[1], is_symbol, symbol_name);
-    bool is_32bit_reg = (register_sizes.find(reg_name) != register_sizes.end() && register_sizes[reg_name] == 32);
+    bool is_32bit_reg = (register_sizes.find(reg_name) != register_sizes.end() && register_sizes.at(reg_name) == 32);
     size_t imm_size = is_32bit_reg ? 4 : 1;
     if (is_symbol) { emit_forward_ref(symbol_name, imm_size); }
     else {
@@ -1324,11 +1349,11 @@ void Assembler::AssemblerEngine::enc_mov(const Instruction& instr, [[maybe_unuse
                 emit_byte(static_cast<uint8_t>(Opcode::MOVEX)); emit_byte(dst_reg_num); emit_byte(src_reg_num); return;
             }
             if (is_extended || src_extended) { emit_byte(static_cast<uint8_t>(Opcode::MOVEX)); }
-            else if (register_sizes[dst_reg->name] == 64 || register_sizes[src_reg->name] == 64) { emit_byte(static_cast<uint8_t>(Opcode::MOV64)); }
+            else if (register_sizes.at(dst_reg->name) == 64 || register_sizes.at(src_reg->name) == 64) { emit_byte(static_cast<uint8_t>(Opcode::MOV64)); }
             else { emit_byte(static_cast<uint8_t>(Opcode::MOV)); }
             emit_byte(dst_reg_num); emit_byte(src_reg_num);
         } else if (dynamic_cast<const ImmediateExpression*>(src) || dynamic_cast<const IdentifierExpression*>(src)) {
-            int reg_size = register_sizes[dst_reg->name];
+            int reg_size = register_sizes.at(dst_reg->name);
             if (reg_size >= 32) {
                 emit_byte(static_cast<uint8_t>(Opcode::LOAD_IMM64)); emit_byte(dst_reg_num);
                 bool is_symbol; std::string symbol_name;

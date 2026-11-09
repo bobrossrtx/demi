@@ -44,7 +44,19 @@ struct Warning {
 class AssemblerEngine {
     static uint32_t db_next_addr;
 public:
+    // Encoder function type (declared early: shared-table init uses it)
+    using EncoderFunc = void (AssemblerEngine::*)(const Instruction&, uint8_t);
+
     AssemblerEngine();
+
+    // Shared static tables: filled once per process, referenced by every
+    // engine instance (declared/implemented in assembler.cpp).
+    struct AssemblerStaticTables;
+    static const AssemblerStaticTables& get_static_tables();
+    static void init_opcode_table(std::unordered_map<std::string, uint8_t>& mnemonic_to_opcode);
+    static void init_register_table(std::unordered_map<std::string, uint8_t>& register_to_number,
+                                    std::unordered_map<std::string, uint8_t>& register_sizes);
+    static void init_encoder_map(std::unordered_map<std::string, EncoderFunc>& encoder_map_);
     ~AssemblerEngine();
     
     // Main assembly function
@@ -81,9 +93,12 @@ private:
     std::vector<std::string> errors;
     std::vector<Warning> warnings;
     std::unordered_map<std::string, Symbol> symbol_table;
-    std::unordered_map<std::string, uint8_t> mnemonic_to_opcode;
-    std::unordered_map<std::string, uint8_t> register_to_number;
-    std::unordered_map<std::string, uint8_t> register_sizes; // Map register name to size in bits (32 or 64)
+    // Static tables: built once per process (identical for every engine
+    // instance), shared by reference. The init functions fill function-local
+    // statics; see assembler.cpp. Never mutated after init.
+    const std::unordered_map<std::string, uint8_t>& mnemonic_to_opcode;
+    const std::unordered_map<std::string, uint8_t>& register_to_number;
+    const std::unordered_map<std::string, uint8_t>& register_sizes; // register name -> size in bits (32 or 64)
     
     // Current assembly state
     uint32_t current_address;
@@ -153,9 +168,10 @@ private:
     void encode_instruction(const Instruction& instruction);
     size_t get_instruction_size(const std::string& mnemonic, const std::vector<std::unique_ptr<Expression>>& operands);
 
-    // Encoder function type and map (mnemonic -> handler)
-    using EncoderFunc = void (AssemblerEngine::*)(const Instruction&, uint8_t);
-    std::unordered_map<std::string, EncoderFunc> encoder_map_;
+    // Encoder map (mnemonic -> handler); shared, see static tables above
+    const std::unordered_map<std::string, EncoderFunc>& encoder_map_;
+
+
     void init_encoder_map();
 
     // Encoder handler methods (one per opcode group)
@@ -212,8 +228,7 @@ private:
     // Utility methods
     void add_error(const std::string& message);
     void add_error(const std::string& message, size_t line, size_t column);
-    void init_opcode_table();
-    void init_register_table();
+
     bool is_simple_register_indirect(const MemoryReferenceExpression& mem) const;
     bool resolve_memory_operand_address(const MemoryReferenceExpression& mem, int64_t& address, bool& is_symbol_ref, std::string& symbol_name);
     
