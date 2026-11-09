@@ -527,24 +527,6 @@ std::vector<Token> Lexer::tokenize() {
     return tokens;
 }
 
-char Lexer::current_char() const {
-    if (pos >= source.length()) return '\0';
-    return source[pos];
-}
-
-char Lexer::peek_char(size_t offset) const {
-    size_t peek_pos = pos + offset;
-    if (peek_pos >= source.length()) return '\0';
-    return source[peek_pos];
-}
-
-void Lexer::advance() {
-    if (pos < source.length()) {
-        pos++;
-        column++;
-    }
-}
-
 void Lexer::skip_whitespace() {
     while (pos < source.length() && std::isspace(current_char()) && current_char() != '\n') {
         advance();
@@ -562,19 +544,22 @@ Token Lexer::parse_identifier() {
     size_t start_line = line;
     size_t start_column = column;
     std::string text;
-    
-    while (pos < source.length() && is_identifier_part(current_char())) {
-        text += current_char();
+    text.reserve(8);
+
+    // Single pass: collect the raw text and build the upper/lower variants
+    // incrementally (two std::transform passes per identifier were a
+    // measurable share of lexing cost).
+    std::string upper_text, lower_text;
+    upper_text.reserve(8);
+    lower_text.reserve(8);
+    while (pos < source.length()) {
+        char c = current_char();
+        if (!is_identifier_part(c)) break;
+        text.push_back(c);
+        upper_text.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+        lower_text.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
         advance();
     }
-    
-    // Convert to uppercase for case-insensitive matching
-    std::string upper_text = text;
-    std::transform(upper_text.begin(), upper_text.end(), upper_text.begin(), ::toupper);
-    
-    // Check if it's a keyword (section, global, extern)
-    std::string lower_text = text;
-    std::transform(lower_text.begin(), lower_text.end(), lower_text.begin(), ::tolower);
 
     if (lower_text == "byte" || lower_text == "word" || lower_text == "dword" || lower_text == "qword") {
         return Token(TokenType::SIZE_SPECIFIER, lower_text, start_line, start_column);
@@ -584,17 +569,17 @@ Token Lexer::parse_identifier() {
     if (keyword_it != keywords.end()) {
         return Token(keyword_it->second, lower_text, start_line, start_column);
     }
-    
+
     // Check if it's a mnemonic
     if (mnemonics.find(upper_text) != mnemonics.end()) {
         return Token(TokenType::MNEMONIC, upper_text, start_line, start_column);
     }
-    
+
     // Check if it's a register
     if (registers.find(upper_text) != registers.end()) {
         return Token(TokenType::REGISTER, upper_text, start_line, start_column);
     }
-    
+
     // Otherwise it's an identifier (label, symbol, etc.)
     return Token(TokenType::IDENTIFIER, text, start_line, start_column);
 }

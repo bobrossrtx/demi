@@ -218,10 +218,21 @@ private:
     // Per-file cache: split lines + preamble directives (computed once per
     // file in execute_tests_from_file instead of once per test).
     std::vector<std::string> file_lines_;
-    std::string file_preamble_;
+    std::string file_directives_;   // file-wide preprocessor directives (built once per file)
     std::string cached_source_;
 
     void build_file_cache();
+
+    // Assembled-bytecode cache: identical test bodies within a run produce
+    // identical bytecode, so skip the full lexer/preprocessor/parser/
+    // assembler pipeline on repeats. Keyed by file path + built source.
+    struct BytecodeCacheEntry {
+        std::vector<uint8_t> bytecode;
+        bool had_errors = false;
+        std::vector<std::string> errors;
+        Architecture detected_architecture = Architecture::AUTO;
+    };
+    std::unordered_map<std::string, BytecodeCacheEntry> bytecode_cache_;
     
     /**
      * Evaluate a single assertion against CPU state

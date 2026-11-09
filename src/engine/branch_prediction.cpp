@@ -9,8 +9,8 @@
 namespace BranchPrediction {
 
 BranchPredictor::BranchPredictor()
-    : pattern_history_table(PHT_SIZE)
-    , branch_target_buffer(BTB_SIZE)
+    : pattern_history_table()
+    , branch_target_buffer()
 {
     // Zero-fill is the correct initial state (WEAK_NOT_TAKEN == 0, invalid
     // BTB entries are all-zero), but std::vector value-init of a struct type
@@ -27,11 +27,8 @@ BranchPredictor::BranchPredictor()
         std::memset(v->data(), 0, v->size() * sizeof(BTBEntry));
         return v;
     }();
-    std::memcpy(pattern_history_table.data(), zeroed_pht->data(),
-                pattern_history_table.size() * sizeof(PHTPEntry));
-    std::memcpy(branch_target_buffer.data(), zeroed_btb->data(),
-                branch_target_buffer.size() * sizeof(BTBEntry));
-    (void)0;
+    pattern_history_table.assign(zeroed_pht->begin(), zeroed_pht->end());
+    branch_target_buffer.assign(zeroed_btb->begin(), zeroed_btb->end());
 
     // Only log initialization if not in test mode
     static bool logged_initialization = false;

@@ -29,14 +29,17 @@ void TestExecutor::build_file_cache() {
 
     // Preamble: file-level preprocessing directives that appear before the
     // first .test block (same rule the per-test extraction used).
-    file_preamble_.clear();
-    bool found_first_test = false;
-    for (size_t i = 0; i < file_lines_.size() && !found_first_test; ++i) {
-        const std::string& code_line = file_lines_[i];
+    // File-wide preprocessing-directive block: every .include/.define/
+    // .ifdef/... line anywhere in the file. Each test's assembly input is
+    // preamble + directives + the test body; the directive block is
+    // identical for all tests in the file, so it is built here once.
+    // (A .define after one test block still applies to later tests — the
+    // preprocessor sees the full directive list for every test.)
+    file_directives_.clear();
+    for (const std::string& code_line : file_lines_) {
         size_t start = code_line.find_first_not_of(" \t");
         if (start == std::string::npos) continue;
         std::string trimmed = code_line.substr(start);
-        if (trimmed.compare(0, 5, ".test") == 0) break;
 
         if (trimmed.compare(0, 8, ".include") == 0 ||
             trimmed.compare(0, 7, ".define") == 0 ||
@@ -47,8 +50,8 @@ void TestExecutor::build_file_cache() {
             trimmed.compare(0, 5, ".else") == 0 ||
             trimmed.compare(0, 6, ".endif") == 0 ||
             trimmed.compare(0, 7, ".memory") == 0) {
-            file_preamble_ += code_line;
-            file_preamble_ += '\n';
+            file_directives_ += code_line;
+            file_directives_ += '\n';
         }
     }
     cached_source_ = current_source;
@@ -262,8 +265,12 @@ TestResult TestExecutor::execute_test(const Assembler::TestCase& test_case,
         }
         
         try {
-            cpu.reset();
-            
+            // No cpu.reset() here: the CPU was constructed fresh a few lines
+            // above and its constructor already zero-initializes registers,
+            // memory, and sets RSP/RIP/heap_ptr_/stack_limit exactly as
+            // reset() would. For a 1MB default memory this redundant fill
+            // was ~2MB of memset per test.
+
             // Apply test case configuration
             if (test_case.max_call_depth > 0) {
                 cpu.set_max_call_depth_override(test_case.max_call_depth);
@@ -549,28 +556,7 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
     // cached per file — rebuilding them here would re-scan the entire
     // source for every test (O(tests x file) work).
     std::stringstream source;
-    const auto& source_lines = file_lines_;
-    source << file_preamble_;
-
-    // Include all preprocessing directives from anywhere in the file (the
-    // old behavior): a .define after one test block must apply to later
-    // tests. Scans the cached lines instead of re-splitting the source.
-    for (size_t i = 0; i < source_lines.size(); ++i) {
-        size_t start = source_lines[i].find_first_not_of(" \t");
-        if (start == std::string::npos) continue;
-        const std::string trimmed = source_lines[i].substr(start);
-        if (trimmed.compare(0, 8, ".include") == 0 ||
-            trimmed.compare(0, 7, ".define") == 0 ||
-            trimmed.compare(0, 6, ".undef") == 0 ||
-            trimmed.compare(0, 6, ".ifdef") == 0 ||
-            trimmed.compare(0, 7, ".ifndef") == 0 ||
-            trimmed.compare(0, 5, ".elif") == 0 ||
-            trimmed.compare(0, 5, ".else") == 0 ||
-            trimmed.compare(0, 6, ".endif") == 0 ||
-            trimmed.compare(0, 7, ".memory") == 0) {
-            source << source_lines[i] << "\n";
-        }
-    }
+    source << file_directives_;
     
     // Choose extraction strategy based on whether we have meaningful statements
     // If we only have HALT and test assertions, use brace tracking for function macros
@@ -594,7 +580,7 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
     // This ensures we correctly extract the body even if it contains directives like section/global
     std::string test_decl_dot = ".test \"" + current_test_name + "\"";
     std::string test_decl_hash = "#test \"" + current_test_name + "\"";
-    for (const auto& line : source_lines) {
+    for (const auto& line : file_lines_) {
         if ((line.find(test_decl_dot) != std::string::npos || line.find(test_decl_hash) != std::string::npos) 
             && line.find("{") != std::string::npos) {
             use_brace_tracking = true;
@@ -604,7 +590,7 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
     
     // Also use brace tracking if the test contains preprocessor directives that the parser doesn't understand
     // Check if source contains .ifdef, .ifndef, .else, .endif within this test's context
-    for (const auto& line : source_lines) {
+    for (const auto& line : file_lines_) {
         std::string trimmed = line;
         size_t start = trimmed.find_first_not_of(" \t");
         if (start != std::string::npos) {
@@ -618,8 +604,8 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
     }
     
     // Debug: Log strategy decision
-    DEBUG_INFO(Logging::DebugCategory::TEST_EXECUTION, "Test '{}': meaningful_statements={}, use_brace_tracking={}, source_lines={}", 
-                                              current_test_name, meaningful_statements, use_brace_tracking, source_lines.size());
+    DEBUG_INFO(Logging::DebugCategory::TEST_EXECUTION, "Test '{}': meaningful_statements={}, use_brace_tracking={}, file_lines_={}", 
+                                              current_test_name, meaningful_statements, use_brace_tracking, file_lines_.size());
     
     if (!use_brace_tracking) {
         // Strategy 1: Use statement line ranges for tests with recognized statements
@@ -633,9 +619,9 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
         }
         
         // Extract only lines within the current test case range
-        for (size_t line_num = min_line; line_num <= max_line && line_num <= source_lines.size(); ++line_num) {
+        for (size_t line_num = min_line; line_num <= max_line && line_num <= file_lines_.size(); ++line_num) {
             if (line_num > 0) {
-                std::string code_line = source_lines[line_num - 1];
+                std::string code_line = file_lines_[line_num - 1];
                 
                 // Trim leading whitespace
                 size_t start = code_line.find_first_not_of(" \t");
@@ -676,9 +662,9 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
         std::string test_marker_dot = ".test \"" + current_test_name + "\"";
         std::string test_marker_hash = "#test \"" + current_test_name + "\"";
         int test_start = -1;
-        for (size_t i = 0; i < source_lines.size(); i++) {
-            if (source_lines[i].find(test_marker_dot) != std::string::npos ||
-                source_lines[i].find(test_marker_hash) != std::string::npos) {
+        for (size_t i = 0; i < file_lines_.size(); i++) {
+            if (file_lines_[i].find(test_marker_dot) != std::string::npos ||
+                file_lines_[i].find(test_marker_hash) != std::string::npos) {
                 DEBUG_INFO(Logging::DebugCategory::TEST_EXECUTION, "Found test marker at line {}", i);
                 test_start = i;
                 break;
@@ -694,8 +680,8 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
         
         // Find opening brace
         int brace_line = -1;
-        for (size_t i = test_start; i < source_lines.size(); i++) {
-            if (source_lines[i].find("{") != std::string::npos) {
+        for (size_t i = test_start; i < file_lines_.size(); i++) {
+            if (file_lines_[i].find("{") != std::string::npos) {
                 DEBUG_INFO(Logging::DebugCategory::TEST_EXECUTION, "Found opening brace at line {}", i);
                 brace_line = i;
                 break;
@@ -711,8 +697,8 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
         
         // Track brace depth and extract content
         int brace_depth = 0;
-        for (size_t i = brace_line; i < source_lines.size(); i++) {
-            const std::string& line = source_lines[i];
+        for (size_t i = brace_line; i < file_lines_.size(); i++) {
+            const std::string& line = file_lines_[i];
             
             // Count braces in this line
             for (char c : line) {
@@ -777,11 +763,22 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
         "=== Generated Assembly ===\n" + asm_code + "=========================\n", 
         Logging::DebugLevel::DETAIL);
     
+    // Bytecode cache: identical (file, source) pairs re-use the previous
+    // assembly result. The full lexer -> preprocessor -> parser -> assembler
+    // pipeline otherwise runs per test even for byte-identical bodies.
+    const std::string cache_key = current_file_path + '\x1f' + asm_code;
+    auto it = bytecode_cache_.find(cache_key);
+    if (it != bytecode_cache_.end()) {
+        const BytecodeCacheEntry& hit = it->second;
+        last_detected_architecture_ = hit.detected_architecture;
+        return hit.bytecode;
+    }
+
     assembler.clear_errors();
-    
+
     // Enable quiet mode to suppress parse error logging during test assembly
     Logging::ErrorHandler::instance().set_quiet_mode(true);
-    
+
     // Get base path from the current test file for include resolution
     std::string base_path = std::filesystem::path(current_file_path).parent_path().string();
     auto bytecode = assembler.assemble_string(asm_code, base_path);
@@ -789,24 +786,31 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
     // DemiAssembler restores Config::architecture on return (it only
     // mutates it temporarily for auto-detection), so snapshot it here.
     last_detected_architecture_ = Config::architecture;
-    
+
     // Disable quiet mode after assembly
     Logging::ErrorHandler::instance().set_quiet_mode(false);
 
+    BytecodeCacheEntry entry;
+    entry.bytecode = bytecode;
+    entry.had_errors = assembler.has_errors();
+    entry.errors = assembler.get_errors();
+    entry.detected_architecture = last_detected_architecture_;
+    bytecode_cache_[cache_key] = std::move(entry);
+
     if (!bytecode.empty() && (Logging::HexDumper::is_enabled() || Config::verbose)) {
          std::string dump = Logging::HexDumper::format_bytecode(bytecode);
-         Logging::DebugHandler::instance().report(Logging::DebugCategory::ASM_HEXDUMP, 
-             "=== Bytecode Hexdump ===\n" + dump + "\n", 
+         Logging::DebugHandler::instance().report(Logging::DebugCategory::ASM_HEXDUMP,
+             "=== Bytecode Hexdump ===\n" + dump + "\n",
              Logging::DebugLevel::DETAIL);
     }
-    
+
     if (assembler.has_errors()) {
         Logging::DebugHandler::instance().report(Logging::DebugCategory::ASM_PARSING, "Assembly errors:", Logging::DebugLevel::CRITICAL);
         for (const auto& err : assembler.get_errors()) {
-            Logging::DebugHandler::instance().report(Logging::DebugCategory::ASM_PARSING, "  " + err, Logging::DebugLevel::CRITICAL);
+            Logging::DebugHandler::instance().report(Logging::DebugCategory::ASM_PARSING, "  " + err + "\n", Logging::DebugLevel::CRITICAL);
         }
     }
-    
+
     return bytecode;
 }
 

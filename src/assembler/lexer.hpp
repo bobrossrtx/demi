@@ -31,10 +31,19 @@ private:
     static void init_tables();
     static bool tables_initialized;
 
-    // Helper methods
-    char current_char() const;
-    char peek_char(size_t offset = 1) const;
-    void advance();
+    // Hot cursor helpers — defined inline in the header: they are called for
+    // every character of every token, and out-of-line definitions forced a
+    // function call per character (16.9M Ir in the test-suite profile).
+    inline char current_char() const {
+        return pos < source.length() ? source[pos] : '\0';
+    }
+    inline char peek_char(size_t offset = 1) const {
+        size_t p = pos + offset;
+        return p < source.length() ? source[p] : '\0';
+    }
+    inline void advance() {
+        if (pos < source.length()) { ++pos; ++column; }
+    }
     void skip_whitespace();
     void skip_comment();
 
