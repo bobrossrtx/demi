@@ -82,17 +82,18 @@ std::vector<TestResult> TestExecutor::execute_tests_from_file(const std::string&
         // The program pointer may still contain valid test cases despite parse errors
     }
     
-    // Execute each test
-    if (!Config::quiet_assembly_test) {
+    // Execute each test. In grouped output mode the runner prints everything
+    // at the end, so suppress per-file headers here.
+    if (!Config::quiet_assembly_test && !Config::grouped_assembly_output) {
         std::cout << fmt::format("\033[1;36m=== Running tests from {} ===\033[0m", filename) << std::endl;
     }
-    
+
     for (const auto& test : program->test_cases) {
         results.push_back(execute_test(*test, program->statements));
     }
-    
+
     // Add spacing after test execution for better readability
-    if (!Config::quiet_assembly_test && !results.empty()) {
+    if (!Config::quiet_assembly_test && !Config::grouped_assembly_output && !results.empty()) {
         std::cout << std::endl;
     }
     
@@ -108,8 +109,22 @@ TestResult TestExecutor::execute_test(const Assembler::TestCase& test_case,
     
     TestResult result(test_case.name);
     result.set_metadata(test_case.description, test_case.author, test_case.category, test_case.tags);
+    // Fallback category from the source file path (parent directory name),
+    // used by grouped output when the test declares no .category directive.
+    {
+        auto pos = source_path_.find_last_of("/\\");
+        result.source_fallback_category = (pos != std::string::npos && pos + 1 < source_path_.size())
+            ? source_path_.substr(pos + 1) : source_path_;
+        // Strip the extension for a cleaner category name
+        auto dot = result.source_fallback_category.find_last_of('.');
+        if (dot != std::string::npos) result.source_fallback_category = result.source_fallback_category.substr(0, dot);
+    }
 
-    const bool defer_test_line_output = (Config::test_show_mode != TestShowMode::ALL);
+    // Grouped output (unit-test style): all lines are printed at the end by
+    // print_results, so suppress streaming here. Streaming only happens in
+    // the legacy per-file flow.
+    const bool defer_test_line_output = (Config::test_show_mode != TestShowMode::ALL) ||
+                                        Config::grouped_assembly_output;
     
     // Auto-skip Sandbox tests when not running under --sandbox
     if (test_case.category == "Sandbox" && !Config::sandbox_enabled) {
@@ -131,9 +146,15 @@ TestResult TestExecutor::execute_test(const Assembler::TestCase& test_case,
     }
     
     auto start_time = std::chrono::high_resolution_clock::now();
+
+    // The caller's architecture, restored before every return below. Tests
+    // run with the architecture detected for their code (the CPU ctor and
+    // reset() read Config::architecture).
+    Architecture arch_before_cpu = Config::architecture;
     
-    // In ALL mode, print the test name immediately (progress-style output).
-    // In filtered modes, defer printing until we know whether this test matches the filter.
+    // In ALL mode, print the test name immediately (progress-style output)
+    // unless grouped output is active. In filtered modes, defer printing
+    // until we know whether this test matches the filter.
     if (!defer_test_line_output) {
         std::cout << test_case.name << " ";
         std::cout.flush();
@@ -156,7 +177,12 @@ TestResult TestExecutor::execute_test(const Assembler::TestCase& test_case,
             return result;
         }
         
-        // Create CPU instance with memory size from .memory directive
+        // Create CPU instance with memory size from .memory directive.
+        // Apply the architecture detected for this test's code: the CPU ctor
+        // and reset() read Config::architecture, and DemiAssembler restored
+        // it to its pre-assembly value after assembling. Keep the detected
+        // value for the whole test; restored at the end of execute_test.
+        Config::architecture = last_detected_architecture_;
         size_t test_memory_size = 512; // Default for test compatibility
         if (assembler.get_memory_size() > 0) {
             test_memory_size = assembler.get_memory_size();
@@ -307,7 +333,12 @@ TestResult TestExecutor::execute_test(const Assembler::TestCase& test_case,
         }
     }
 
-    if (should_show) {
+    // Restore the caller's architecture so one test's detection doesn't leak
+    Config::architecture = arch_before_cpu;
+
+    // Streaming per-test lines are skipped entirely in grouped output mode;
+    // print_results emits the unit-style grouped tree at the end.
+    if (should_show && !Config::grouped_assembly_output) {
         if (defer_test_line_output) {
             std::cout << test_case.name << " ";
         }
@@ -319,7 +350,7 @@ TestResult TestExecutor::execute_test(const Assembler::TestCase& test_case,
         }
         std::cout.flush();
     }
-    
+
     return result;
 }
 
@@ -753,6 +784,10 @@ std::vector<uint8_t> TestExecutor::assemble_test_code(const std::vector<std::uni
     // Get base path from the current test file for include resolution
     std::string base_path = std::filesystem::path(current_file_path).parent_path().string();
     auto bytecode = assembler.assemble_string(asm_code, base_path);
+    // Capture the architecture the assembler detected for this test code.
+    // DemiAssembler restores Config::architecture on return (it only
+    // mutates it temporarily for auto-detection), so snapshot it here.
+    last_detected_architecture_ = Config::architecture;
     
     // Disable quiet mode after assembly
     Logging::ErrorHandler::instance().set_quiet_mode(false);
@@ -889,266 +924,119 @@ uint32_t TestExecutor::get_memory_address(const Assembler::Expression& expr) {
 }
 
 void TestExecutor::print_results(const std::vector<TestResult>& results) {
-    size_t total_tests = results.size();
-    size_t passed_tests = 0;
-    size_t failed_tests = 0;
-    size_t skipped_tests = 0;
-    size_t total_assertions = 0;
-    size_t passed_assertions = 0;
-    double total_execution_time = 0.0;
-    
-    // Filtered counts (only tests that should be shown)
-    size_t shown_tests = 0;
-    size_t shown_passed = 0;
-    size_t shown_failed = 0;
-    size_t shown_assertions = 0;
-    size_t shown_passed_assertions = 0;
-    double shown_execution_time = 0.0;
-    
-    // Count by category
-    std::map<std::string, size_t> category_totals;
-    std::map<std::string, size_t> category_passed;
-    std::map<std::string, size_t> shown_category_totals;
-    std::map<std::string, size_t> shown_category_passed;
-    
+    // Unit-test style grouped output: category headers with aligned
+    // check/cross lines, then a one-line summary. Mirrors
+    // TestFramework::print_results (test_framework.hpp).
+    struct CatData {
+        int passed = 0;
+        int total = 0;
+        double total_time_ms = 0.0;
+        std::vector<TestResult> results;
+    };
+    std::map<std::string, CatData> category_data;
+
+    int passed = 0, failed = 0, skipped = 0;
+    size_t total_assertions = 0, passed_assertions = 0;
+
+    // Show-mode filter (mirrors unit-test behavior): ALL shows everything,
+    // FAILS/SUCCESS restrict the displayed tree but not the summary counts.
+    auto matches_show_mode = [](const TestResult& r) {
+        switch (Config::test_show_mode) {
+            case TestShowMode::FAILS:   return !r.passed;
+            case TestShowMode::SUCCESS: return r.passed;
+            case TestShowMode::ALL:
+            default:                    return true;
+        }
+    };
+
+    // Fallback category for tests without a .category directive: derive a
+    // human-readable name from the source path recorded by the caller via
+    // set_source_path (empty -> "General").
     for (const auto& result : results) {
-        // Count skipped tests separately
         if (result.skipped) {
-            skipped_tests++;
-            total_execution_time += result.execution_time_ms;
+            skipped++;
             continue;
         }
-        
-        // Count all tests for overall stats
         if (result.passed) {
-            passed_tests++;
+            ++passed;
         } else {
-            failed_tests++;
+            ++failed;
         }
         total_assertions += result.assertions.size();
         passed_assertions += result.get_passed_count();
-        total_execution_time += result.execution_time_ms;
-        
-        // Track by category (all tests)
-        if (!result.category.empty()) {
-            category_totals[result.category]++;
-            if (result.passed) {
-                category_passed[result.category]++;
+
+        if (!matches_show_mode(result)) continue;
+
+        std::string cat = result.category.empty() ? result.source_fallback_category : result.category;
+        if (cat.empty()) cat = "General";
+        auto& data = category_data[cat];
+        data.total++;
+        data.total_time_ms += result.execution_time_ms;
+        if (result.passed) data.passed++;
+        data.results.push_back(result);
+    }
+
+    const char* reset = "\033[0m";
+
+    // Category-grouped tree (skipped when quiet)
+    if (!Config::quiet_assembly_test) {
+        for (const auto& [cat, data] : category_data) {
+            const char* cat_color = (data.passed == data.total) ? "\033[36m" : "\033[33m";
+            std::cout << fmt::format("\n{}\u2501\u2501\u2501 {} ({}/{}) [{:.1f}ms] \u2501\u2501\u2501{}\n",
+                                     cat_color, cat, data.passed, data.total, data.total_time_ms, reset);
+
+            for (const auto& r : data.results) {
+                if (r.skipped) continue;
+                const char* color = r.passed ? "\033[32m" : "\033[31m";
+                const char* status = r.passed ? "\u2713" : "\u2717";
+
+                std::string body = fmt::format(" {} ", r.test_name);
+                std::string time_str = fmt::format("[{:.1f}ms]", r.execution_time_ms);
+                int visible_len = 1 + static_cast<int>(body.size()) + 1 + static_cast<int>(time_str.size());
+                int pad = 60 - visible_len;
+                if (pad < 1) pad = 1;
+                std::cout << color << status << reset << body << std::string(pad, '-') << " " << time_str;
+                if (!r.passed && !r.error_message.empty()) {
+                    std::cout << fmt::format(" \u2500\u2500 {}", r.error_message);
+                }
+                std::cout << "\n";
             }
         }
-        
-        // Filter based on show mode
-        bool should_show = false;
-        switch (Config::test_show_mode) {
-            case TestShowMode::ALL:
-                should_show = true;
-                break;
-            case TestShowMode::FAILS:
-                should_show = !result.passed;
-                break;
-            case TestShowMode::SUCCESS:
-                should_show = result.passed;
-                break;
+
+        if (category_data.empty() && Config::test_show_mode != TestShowMode::ALL) {
+            std::cout << fmt::format("\033[1;36mNo matching tests to show.{}\n", reset);
         }
-        
-        if (!should_show) {
-            continue;  // Skip this test in output
-        }
-        
-        // Count shown tests
-        shown_tests++;
-        if (result.passed) {
-            shown_passed++;
-        } else {
-            shown_failed++;
-        }
-        shown_assertions += result.assertions.size();
-        shown_passed_assertions += result.get_passed_count();
-        shown_execution_time += result.execution_time_ms;
-        
-        // Track shown by category
-        if (!result.category.empty()) {
-            shown_category_totals[result.category]++;
-            if (result.passed) {
-                shown_category_passed[result.category]++;
-            }
-        }
-        
-        // For non-quiet mode, show detailed test information
-        if (!Config::quiet_assembly_test) {
-            // Print test name
-            if (!result.test_name.empty()) {
-                fmt::print("\033[1mTest: {}\033[0m\n", result.test_name);
-            }
-            
-            // Print test metadata only when --show-metadata is enabled
-            if (Config::show_test_metadata) {
-                if (!result.description.empty()) {
-                    fmt::print("  Description: {}\n", result.description);
-                }
-                if (!result.author.empty()) {
-                    fmt::print("  Author: {}\n", result.author);
-                }
-                if (!result.category.empty()) {
-                    fmt::print("  Category: {}\n", result.category);
-                }
-                if (!result.tags.empty()) {
-                    std::string tags_str = "  Tags: ";
-                    for (size_t i = 0; i < result.tags.size(); ++i) {
-                        if (i > 0) tags_str += ", ";
-                        tags_str += result.tags[i];
-                    }
-                    fmt::print("{}\n", tags_str);
-                }
-            }
-            
-            // Print test result
-            if (result.skipped) {
-                fmt::print("\033[33m⊘ Test skipped\033[0m\n");
-            } else if (result.passed) {
-                fmt::print("\033[32m✓ Test completed successfully\033[0m\n");
-            } else {
-                fmt::print(stderr, "\033[31m✗ Test failed\033[0m\n");
-                
-                if (!result.error_message.empty()) {
-                    fmt::print(stderr, "  Error: {}\n", result.error_message);
-                }
-                
-                // Print failed assertions with detailed information
-                for (const auto& assertion : result.assertions) {
-                    if (!assertion.passed) {
-                        fmt::print(stderr, "  \033[31m✗\033[0m {} at line {}: {}\n",
-                            assertion.assertion_type,
-                            assertion.line,
-                            assertion.message);
-                    } else {
-                        fmt::print("  \033[32m✓\033[0m {} at line {}: {}\n",
-                            assertion.assertion_type,
-                            assertion.line,
-                            assertion.message);
-                    }
-                }
-            }
-            fmt::print("\n"); // Add spacing between tests
-        } else {
-            // For quiet mode, print test name and description, plus error details for failures
-            if (result.passed) {
-                fmt::print("{}\n", result.test_name);
-            } else {
-                fmt::print(stderr, "{}\n", result.test_name);
-            }
-            if (!result.description.empty()) {
-                if (result.passed) {
-                    fmt::print("  {}\n", result.description);
-                } else {
-                    fmt::print(stderr, "  {}\n", result.description);
-                }
-            }
-            
-            // In quiet mode, still show error details for failed tests
-            if (!result.passed) {
-                if (!result.error_message.empty()) {
-                    fmt::print(stderr, "  Error: {}\n", result.error_message);
-                }
-                
-                // Print failed assertions with detailed information
-                for (const auto& assertion : result.assertions) {
-                    if (!assertion.passed) {
-                        fmt::print(stderr, "  \033[31m✗\033[0m {} at line {}: {}\n",
-                            assertion.assertion_type,
-                            assertion.line,
-                            assertion.message);
-                    }
-                }
-            }
+
+        if (skipped > 0) {
+            std::cout << fmt::format("\n\033[33m\u2298 {} test(s) skipped{}\n", skipped, reset);
         }
     }
-    
-    // Print enhanced summary (skip in quiet mode)
-    if (!Config::quiet_assembly_test) {
-        fmt::print("\033[1m=== Test Summary ===\033[0m\n");
-        
-        // Show filtered statistics if filtering is active
-        if (Config::test_show_mode != TestShowMode::ALL) {
-            std::string mode_name;
-            switch (Config::test_show_mode) {
-                case TestShowMode::FAILS: mode_name = "Failed"; break;
-                case TestShowMode::SUCCESS: mode_name = "Successful"; break;
-                default: mode_name = "Shown"; break;
+
+    // One-line summary (mirrors "Unit Tests: N passed / M")
+    double total_time = 0.0;
+    for (const auto& r : results) total_time += r.execution_time_ms;
+    const char* summary_color = (failed == 0) ? "\033[32m" : "\033[33m";
+    std::cout << fmt::format("\n{}Assembly Tests: {} passed / {}{} \033[90m[{:.1f}ms total, {:.2f}ms avg]\033[0m\n",
+                             summary_color, passed, results.size(), reset,
+                             total_time, results.empty() ? 0.0 : total_time / results.size());
+    if (failed > 0) {
+        std::cout << fmt::format("\033[31m{} test(s) failed\033[0m\n", failed);
+
+        // Failure details under the summary
+        std::cout << "\n\033[31m\u2501\u2501\u2501 Failures \u2501\u2501\u2501" << reset << "\n";
+        for (const auto& r : results) {
+            if (r.skipped || r.passed) continue;
+            std::cout << fmt::format("\033[1m{}\033[0m", r.test_name);
+            if (!r.category.empty()) std::cout << fmt::format(" ({})", r.category);
+            std::cout << "\n";
+            if (!r.error_message.empty()) {
+                std::cout << fmt::format("  Error: {}\n", r.error_message);
             }
-            
-            fmt::print("{} Tests: {} (\033[32mpassed: {}\033[0m, \033[31mfailed: {}\033[0m)\n",
-                mode_name, shown_tests, shown_passed, shown_failed);
-            
-            fmt::print("{} Assertions: {} (\033[32mpassed: {}\033[0m, \033[31mfailed: {}\033[0m)\n",
-                mode_name, shown_assertions, shown_passed_assertions, 
-                shown_assertions - shown_passed_assertions);
-        } else {
-            // Show all statistics
-            fmt::print("Total Tests: {} (\033[32mpassed: {}\033[0m, \033[31mfailed: {}\033[0m, \033[36mskipped: {}\033[0m)\n",
-                total_tests, passed_tests, failed_tests, skipped_tests);
-            
-            fmt::print("Total Assertions: {} (\033[32mpassed: {}\033[0m, \033[31mfailed: {}\033[0m)\n",
-                total_assertions, passed_assertions, total_assertions - passed_assertions);
-        }
-        
-        fmt::print("Total Execution Time: {:.2f}ms\n", total_execution_time);
-        
-        // Category breakdown - show filtered categories if filtering is active
-        auto& category_display = (Config::test_show_mode != TestShowMode::ALL) ? shown_category_totals : category_totals;
-        auto& category_display_passed = (Config::test_show_mode != TestShowMode::ALL) ? shown_category_passed : category_passed;
-        
-        if (!category_display.empty()) {
-            fmt::print("\033[1mBy Category:\033[0m\n");
-            for (const auto& [category, total] : category_display) {
-                size_t cat_passed = category_display_passed[category];
-                size_t cat_failed = total - cat_passed;
-                const char* color = (cat_failed == 0) ? "\033[32m" : "\033[33m";
-                fmt::print("  {}{}: {}/{} passed\033[0m\n", color, category, cat_passed, total);
+            for (const auto& a : r.assertions) {
+                if (a.passed) continue;
+                std::cout << fmt::format("  \033[31m\u2717\033[0m {} at line {}: {}\n",
+                                         a.assertion_type, a.line, a.message);
             }
-        }
-        
-        // Overall result
-        if (Config::test_show_mode != TestShowMode::ALL) {
-            // When filtering, show result based on what was shown
-            if (shown_tests == 0) {
-                std::string mode_name;
-                switch (Config::test_show_mode) {
-                    case TestShowMode::FAILS: mode_name = "failed"; break;
-                    case TestShowMode::SUCCESS: mode_name = "successful"; break;
-                    default: mode_name = "matching"; break;
-                }
-                fmt::print("\033[1;36mNo {} tests found.\033[0m\n", mode_name);
-            } else if (shown_passed == shown_tests) {
-                fmt::print("\033[1;32m✓ All {} shown tests passed!\033[0m\n", shown_tests);
-            } else {
-                fmt::print(stderr, "\033[1;31m✗ {} test(s) failed\033[0m\n", shown_failed);
-            }
-        } else {
-            // Show overall result for all tests
-            if (passed_tests == total_tests) {
-                fmt::print("\033[1;32m✓ All tests passed!\033[0m\n");
-            } else {
-                fmt::print(stderr, "\033[1;31m✗ {} test(s) failed\033[0m\n", failed_tests);
-            }
-        }
-    } else {
-        // In quiet mode, show a simplified summary
-        if (Config::test_show_mode != TestShowMode::ALL) {
-            // Show filtered statistics
-            std::string mode_name;
-            switch (Config::test_show_mode) {
-                case TestShowMode::FAILS: mode_name = "Failed"; break;
-                case TestShowMode::SUCCESS: mode_name = "Successful"; break;
-                default: mode_name = "Shown"; break;
-            }
-            
-            fmt::print("{} Tests: {} (passed: {}, failed: {})\n",
-                mode_name, shown_tests, shown_passed, shown_failed);
-        } else {
-            // Show all statistics
-            fmt::print("Total Tests: {} (passed: {}, failed: {}, skipped: {})\n",
-                total_tests, passed_tests, failed_tests, skipped_tests);
         }
     }
 }

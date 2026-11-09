@@ -75,6 +75,18 @@ std::vector<uint8_t> DemiAssembler::assemble_internal(const std::string& source,
         // Code generation
         AssemblerEngine assembler;
         assembler.set_entry_point_symbol(entry_point_symbol);
+        // Architecture auto-detection temporarily mutates the global
+        // Config::architecture (the engine reads it when constructing the
+        // CPU). Restore it on scope exit so callers that assemble many
+        // files in one process (tests, REPL) don't inherit the last
+        // file's detected architecture.
+        struct ArchRestore {
+            Architecture saved;
+            bool restore;
+            ~ArchRestore() {
+                if (restore) Config::architecture = saved;
+            }
+        } arch_restore{Config::architecture, Config::architecture == Architecture::AUTO};
         if (Config::architecture == Architecture::AUTO) {
             Architecture detected = assembler.detect_architecture(*program);
             Config::architecture = detected;

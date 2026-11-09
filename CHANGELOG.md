@@ -4,6 +4,22 @@ All notable changes to DemiEngine will be documented in this file.
 
 ## [Unreleased] — DASM x86/x64 Cross-Assembler
 
+### 🧪 Unified Test Output & Combined Suites
+- `-t -at` / `-at -t` now run **both** unit and assembly suites in one
+  process (previously the first flag ran and exited); exit status reflects
+  failures across both suites
+- Assembly test output now mirrors the unit-test format: category-grouped
+  `━━━ Category (passed/total) [time] ━━━` headers, aligned `✓/✗` lines
+  with per-test timing, one-line `Assembly Tests: N passed / M` summary,
+  and a Failures section with assertion details
+- Tests without a `.category` directive are grouped by source file name
+- `--test-filter fails|success` works in grouped assembly output
+- Fixed global-state leaks that corrupted combined runs: DemiAssembler's
+  architecture auto-detection no longer permanently mutates
+  `Config::architecture`; the executor applies the detected architecture
+  per test and restores it afterwards; unit tests restore the fusion
+  engine's default state on completion
+
 ### ✨ Multi-Target Assembler Backend
 - Target-neutral assembler IR with lowering pass and pluggable backends
 - CLI: `--assembly-target demi-bytecode|x86-elf32|x86-elf64`

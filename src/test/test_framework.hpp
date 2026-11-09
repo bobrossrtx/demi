@@ -1200,7 +1200,7 @@ public:
     static void test_function_##test_name(TestContext& ctx)
 
 // Function to run all tests (for integration with existing main)
-inline void run_unit_tests() {
+inline std::vector<TestResult> run_unit_tests() {
     auto& framework = TestFramework::instance();
     
     // Test selection: if --test-select is specified, run only those tests
@@ -1227,11 +1227,17 @@ inline void run_unit_tests() {
             }
         }
         framework.print_results(all_results);
-        return;
+        return all_results;
     }
     
     auto results = framework.run_all();
     framework.print_results(results);
+    // Restore global engine state mutated by tests (fusion tests toggle the
+    // shared fusion engine; the engine's default is enabled). Without this,
+    // anything running after the unit tests inherits the last test's state.
+    InstructionFusion::g_fusion_engine.enable();
+    InstructionFusion::g_fusion_engine.reset_stats();
+    return results;
 }
 
 // Function to run specific category

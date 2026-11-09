@@ -94,6 +94,9 @@ struct TestResult {
     std::vector<AssertionResult> assertions;
     std::string error_message;
     double execution_time_ms;
+    // Fallback category when the test has no .category directive; set by the
+    // runner from the source file path so grouped output can still bucket it.
+    std::string source_fallback_category;
     BenchmarkStats benchmark_stats;
     
     explicit TestResult(const std::string& name) 
@@ -175,6 +178,13 @@ private:
 class TestExecutor {
 public:
     TestExecutor() = default;
+
+    /**
+     * Set the source file path used to derive a fallback category for tests
+     * that declare no .category directive (parent directory name).
+     * @param path Source file path for the tests about to be executed
+     */
+    void set_source_path(const std::string& path) { source_path_ = path; }
     
     /**
      * Execute all tests from an assembly source file
@@ -203,6 +213,8 @@ private:
     std::string current_source;     // Store current source for extraction
     std::string current_file_path;  // Store current file path for include resolution
     std::string current_test_name;  // Store current test name for brace tracking
+    std::string source_path_;       // Source path for fallback category derivation
+    Architecture last_detected_architecture_ = Architecture::AUTO;  // Arch from last assemble_test_code
     
     /**
      * Evaluate a single assertion against CPU state

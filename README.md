@@ -112,9 +112,9 @@ Memory:
   --memory                  -mem    Set VM memory size (e.g. 1MB, 16M, 512KB, 50%, auto, max; default: 1MB, max 4GB)
 
 Testing:
-  --test                    -t      Run built-in unit tests or test specific files
+  --test                    -t      Run built-in unit tests or test specific files (combine with -at to run both)
   --unit-test               -ut     Run built-in unit tests only or specific test by name
-  --assembly-test           -at     Run in-assembly tests (supports files and folders)
+  --assembly-test           -at     Run in-assembly tests, unit-test style output (combine with -t to run both)
   --assembly-test-quiet     -atq    Run in-assembly tests in quiet mode
   --test-filter                     Filter test output (all|fails|success)
   --test-select             -ts     Run specific test(s) by name
@@ -347,7 +347,7 @@ The runners print current totals; counts change as tests are added.
 
 - `--test` / `-t` - Run built-in unit tests, or test a specific file if a path is provided
 - `--unit-test` / `-ut` - Run unit tests only, or test a specific file
-- `--assembly-test` / `-at` - Run assembly tests, supports files and folders
+- `--assembly-test` / `-at` - Run assembly tests (unit-test style grouped output), supports files and folders
 - `--quiet` / `-q` - Suppress logs, show only results and timing
 
 **Argument Linking**: Combine flags for faster workflows:

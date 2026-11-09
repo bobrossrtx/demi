@@ -89,8 +89,14 @@ public:
     inline static bool interactive = false; // Interactive REPL mode
     inline static bool debug_step = false; // Step-through debugger mode
     inline static bool quiet_assembly_test = false;  // Quiet mode for assembly tests
+    inline static bool grouped_assembly_output = false;  // Unit-test style grouped output for assembly tests
     inline static bool quiet = false;  // Global quiet mode - suppress logs and only show results
     inline static bool test_mode = false;  // Test mode - suppress verbose logs during testing
+    inline static bool run_unit_tests_requested = false;   // -t/-ut seen (deferred dispatch)
+    inline static bool run_asm_tests_requested = false;    // -at/-atq seen (deferred dispatch)
+    inline static std::vector<std::string> unit_test_inputs;   // paths/tests for -t/-ut
+    inline static std::vector<std::string> asm_test_inputs;    // paths for -at/-atq
+    inline static bool asm_tests_quiet_requested = false;  // -atq seen
     inline static bool test_debug = false;  // Test debug mode - verbose output for test diagnostics
     inline static bool sandbox_enabled = false;  // --sandbox: enable sandbox mode
     inline static bool allow_read  = false;     // --allow-read: allow host file reads in sandbox

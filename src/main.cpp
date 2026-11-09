@@ -299,7 +299,7 @@ private:
     }
 };
 
-void run_in_assembly_tests() {
+int run_in_assembly_tests() {
     // Scan tests/ directory recursively for .asm files
     std::vector<std::string> test_files;
     
@@ -318,21 +318,19 @@ void run_in_assembly_tests() {
     
     if (test_files.empty()) {
         fmt::print("\nNo in-assembly test files found in tests/.\n");
-        return;
+        return 0;
     }
     
     // Sort files for consistent ordering
     std::sort(test_files.begin(), test_files.end());
-    
-    // Create test executor
+
+    // Create test executor. Grouped (unit-test style) output: results are
+    // collected from every file, then printed once, grouped by category.
+    Config::grouped_assembly_output = true;
     Testing::TestExecutor executor;
     std::vector<Testing::TestResult> all_results;
     int total_files = 0;
-    int total_tests = 0;
-    int total_passed = 0;
-    int total_failed = 0;
-    int total_skipped = 0;
-    
+
     for (const auto& file : test_files) {
         // Check if file exists
         std::ifstream check(file);
@@ -340,71 +338,41 @@ void run_in_assembly_tests() {
             continue; // Skip if file doesn't exist
         }
         
-        // Print file header
-        if (!Config::quiet_assembly_test) {
-            fmt::print("\n\033[1;34m📁 Testing file: {}\033[0m\n", file);
-        }
-        
-        // Execute tests from this file
+        // Set fallback-category source path before executing this file's tests
+        executor.set_source_path(file);
+
+        // Execute tests from this file (streaming suppressed in grouped mode)
         auto results = executor.execute_tests_from_file(file);
-        
+
         if (!results.empty()) {
             total_files++;
-            int file_tests = results.size();
-            int file_passed = 0;
-            int file_failed = 0;
-            int file_skipped = 0;
-            
-            for (const auto& result : results) {
-                if (result.skipped) {
-                    file_skipped++;
-                } else if (result.passed) {
-                    file_passed++;
-                } else {
-                    file_failed++;
-                }
-            }
-            
-            total_tests += file_tests;
-            total_passed += file_passed;
-            total_failed += file_failed;
-            total_skipped += file_skipped;
-            
-            if (!Config::quiet_assembly_test) {
-                fmt::print("   {} tests: {} passed, {} failed, {} skipped\n", 
-                          file_tests, file_passed, file_failed, file_skipped);
-            }
         }
-        
+
         all_results.insert(all_results.end(), results.begin(), results.end());
     }
-    
-    // Print consolidated results
+
+    // Print grouped (unit-test style) results once for all files
     if (all_results.empty()) {
         fmt::print("\nNo in-assembly tests found in tests/.\n");
     } else {
-        // Print summary if not in quiet mode
         if (!Config::quiet_assembly_test) {
-            fmt::print("\n\033[1;36m📊 Overall Summary\033[0m\n");
-            fmt::print("Files tested: {}\n", total_files);
-            fmt::print("Total tests: {}\n", total_tests);
-            fmt::print("Passed: \033[32m{}\033[0m\n", total_passed);
-            if (total_failed > 0) {
-                fmt::print("Failed: \033[31m{}\033[0m\n", total_failed);
-            } else {
-                fmt::print("Failed: {}\n", total_failed);
-            }
-            fmt::print("Skipped: \033[36m{}\033[0m\n", total_skipped);
-            
-            if (total_failed == 0) {
-                fmt::print("\n\033[1;32m🎉 All tests passed!\033[0m\n");
-            } else {
-                fmt::print("\n\033[1;31m❌ {} test(s) failed\033[0m\n", total_failed);
-            }
+            fmt::print("\n{}\u250c\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2510\n",
+                       Config::debug ? "\033[38;5;208m" : "\033[36m");
+            fmt::print("{}\u2502     Assembly Test Results                              \u2502\n",
+                       Config::debug ? "\033[38;5;208m" : "\033[36m");
+            fmt::print("{}\u2514\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2518\n",
+                       Config::debug ? "\033[38;5;208m" : "\033[36m");
         }
-        
+
         executor.print_results(all_results);
     }
+    Config::grouped_assembly_output = false;
+
+    int failed = 0;
+    for (const auto& r : all_results) {
+        if (!r.skipped && !r.passed) failed++;
+    }
+    return failed;
 }
 
 void run_unit_tests_only() {
@@ -860,59 +828,48 @@ public:
             [this](const std::string& value) { Config::program_file = value; });
 
         // Run tests argument (with optional file path)
-        parser.add_multi_value_arg("test", "--test", "-t", "Run built-in unit tests, or test specific files if paths provided", "Testing",
+        parser.add_multi_value_arg("test", "--test", "-t", "Run built-in unit tests, or test specific files if paths provided (combine with -at to run both)", "Testing",
             [this](const std::vector<std::string>& values) {
-                if (values.empty() || (values.size() == 1 && (values[0].empty() || values[0] == "true"))) {
-                    // No file specified, run unit tests only
-                    run_unit_tests_only();
-                } else {
-                    // Files specified, run tests from those files
-                    run_file_tests(values);
+                // Deferred: dispatched in run() so -t -at / -at -t can run both suites
+                Config::run_unit_tests_requested = true;
+                if (!(values.empty() || (values.size() == 1 && (values[0].empty() || values[0] == "true")))) {
+                    Config::unit_test_inputs = values;
                 }
             });
-        
+
         // Run unit tests only (or specific file)
         parser.add_multi_value_arg("unit_test", "--unit-test", "-ut", "Run built-in unit tests only, specific test by name, or test file", "Testing",
             [this](const std::vector<std::string>& values) {
-                if (values.empty()) {
-                    run_unit_tests_only();
-                } else {
-                    run_unit_tests_with_inputs(values);
+                Config::run_unit_tests_requested = true;
+                if (!values.empty()) {
+                    Config::unit_test_inputs = values;
                 }
             });
-        
+
         // Run assembly tests only (or specific file/folder)
-        parser.add_multi_value_arg("assembly_test", "--assembly-test", "-at", "Run in-assembly tests only (supports files and folders)", "Testing",
+        parser.add_multi_value_arg("assembly_test", "--assembly-test", "-at", "Run in-assembly tests (supports files and folders; combine with -t to run both)", "Testing",
             [this](const std::vector<std::string>& values) {
                 Config::test_mode = true;  // Enable test mode to suppress verbose logs
+                Config::run_asm_tests_requested = true;
                 if (values.empty()) {
-                    // Check positional args for backward compatibility or if no values provided
                     auto positional = parser.get_positional_args();
-                    if (positional.empty()) {
-                        run_assembly_tests_only();
-                    } else {
-                        run_file_tests(positional);
-                    }
+                    Config::asm_test_inputs = positional;
                 } else {
-                    // Run tests on specified files
-                    run_file_tests(values);
+                    Config::asm_test_inputs = values;
                 }
             });
-        
+
         // Run assembly tests in quiet mode (only show title and description)
         parser.add_multi_value_arg("assembly_test_quiet", "--assembly-test-quiet", "-atq", "Run in-assembly tests in quiet mode (supports files and folders)", "Testing",
             [this](const std::vector<std::string>& values) {
                 Config::test_mode = true;  // Enable test mode to suppress verbose logs
                 Config::quiet_assembly_test = true;
+                Config::run_asm_tests_requested = true;
                 if (values.empty()) {
                     auto positional = parser.get_positional_args();
-                    if (positional.empty()) {
-                        run_assembly_tests_only();
-                    } else {
-                        run_file_tests(positional);
-                    }
+                    Config::asm_test_inputs = positional;
                 } else {
-                    run_file_tests(values);
+                    Config::asm_test_inputs = values;
                 }
             });
 
@@ -1356,21 +1313,47 @@ public:
         if (show_help) return;
         if (show_version) return;
         had_failure_ = false;
-        // Handle test mode first
-        // Config::running_tests is a runtime toggle (--test flag).
-        // When disabled, test-mode code paths are skipped — intentional.
-        if (Config::running_tests) {
-            // Validate conflicting flags for test mode
+
+        // Dispatch deferred test suites: -t/-ut and/or -at/-atq recorded their
+        // intent during parsing; run them now (combined flags run both suites).
+        if (Config::run_unit_tests_requested || Config::run_asm_tests_requested) {
+            // Validate conflicting modes
             if (Config::assembly_mode) {
-                std::cerr << "Error: Test mode (-t/--test) cannot be used with assembly mode (-A/--assembly)" << std::endl;
+                std::cerr << "Error: Test flags (-t/--test, -at/--assembly-test) cannot be used with assembly mode (-A/--assembly)" << std::endl;
                 return;
             }
             if (!Config::program_file.empty()) {
-                std::cerr << "Error: Test mode (-t/--test) cannot be used with hex file (-H/--hex)" << std::endl;
+                std::cerr << "Error: Test flags (-t/--test, -at/--assembly-test) cannot be used with hex file (-H/--hex)" << std::endl;
                 return;
             }
-            run_tests();
-            return;
+
+            const bool want_unit = Config::run_unit_tests_requested;
+            const bool want_asm = Config::run_asm_tests_requested;
+
+            if (want_unit && !Config::unit_test_inputs.empty()) {
+                // Specific tests/files requested with -t/-ut
+                run_unit_tests_with_inputs(Config::unit_test_inputs); // exits
+            }
+
+            int total_failures = 0;
+            if (want_unit) {
+                auto unit_results = run_unit_tests(); // prints banner + summary
+                for (const auto& r : unit_results) {
+                    if (!r.passed) total_failures++;
+                }
+            }
+
+            if (want_asm) {
+                if (Config::asm_test_inputs.empty()) {
+                    total_failures += run_in_assembly_tests();
+                } else {
+                    run_file_tests(Config::asm_test_inputs); // exits
+                }
+            }
+
+            std::flush(std::cout);
+            std::flush(std::cerr);
+            _exit(total_failures > 0 ? 1 : 0);
         }
 
         // Validate conflicting flags for assembly mode
