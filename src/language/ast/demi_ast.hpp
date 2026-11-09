@@ -61,7 +61,7 @@ enum class UnaryOp { Neg, Not, Ref, Deref, Intrinsic };
 struct DemiExpr {
     enum class Kind {
         LiteralInt, LiteralFloat, LiteralString, LiteralChar,
-        LiteralBool, LiteralNull,
+        LiteralBool, LiteralNull, LiteralArray,
         Identifier, Binary, Unary, Call, Index,
         Member, StructLiteral, FieldInit, Cast,
         RegisterRead

@@ -1,37 +1,50 @@
-// arrays.dem — Dynamic arrays in Demi
-// Demonstrates array.new, array.len, array.get, array.set and a for-in loop
+// arrays.dem — Arrays in Demi
+// Demonstrates array literals, indexed assignment/read, array.len and a
+// for-in loop. `[]` starts empty and grows on indexed writes.
 //
 // Expected Output:
-//   len = 5
-//   10 20 30 0 0
-//   60
+//   len = 3
+//   10 20 30
+//   sum = 60
+//   99 2 3
+
+import "array";
+import "console";
 
 pub fn main() -> i32 {
-    // allocate a 5-element array (zero-initialized)
-    let a = array.new(5);
+    // empty array literal — grows on indexed writes
+    let mut a = [];
+
+    // append-style indexed assignment
+    a[0] = 10;
+    a[1] = 20;
+    a[2] = 30;
 
     // length
     console.print("len = ");
     console.print_int(array.len(a));
     console.print_i32(10);  // newline
 
-    // store values 10, 20, 30 at indices 0-2
-    array.set(a, 0, 10);
-    array.set(a, 1, 20);
-    array.set(a, 2, 30);
-
-    // sum the first three elements: 10+20+30 = 60
-    let mut total = 0;
-    let mut i = 0;
-    while i < 3 {
-        total = total + array.get(a, i);
-        i = i + 1;
+    // read elements back with the index operator
+    for let v in a {
+        console.print_int(v);
+        console.print_i32(32);  // space
     }
+    console.print_i32(10);  // newline
+
+    // sum all elements: 10+20+30 = 60
+    let mut total = 0;
+    for let v in a {
+        total = total + v;
+    }
+    console.print("sum = ");
     console.print_int(total);
     console.print_i32(10);  // newline
 
-    // read all 5 elements back (indices 3-4 are zero from allocation)
-    for let v in a {
+    // pre-filled array literal + indexed write into an existing slot
+    let b = [1, 2, 3];
+    b[0] = 99;
+    for let v in b {
         console.print_int(v);
         console.print_i32(32);  // space
     }

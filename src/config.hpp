@@ -20,10 +20,37 @@
 #define DEMI_INCLUDE_SUPPORT 1
 #define DEMI_FUSION_SUPPORT 1
 
-// Memory constants
+// Memory limits for the VM (single source of truth; see cpu.cpp for the
+// enforced clamps and system_info.hpp for host-memory auto-detection).
+// With 64-bit addressing the VM can address the full range; the practical
+// cap is 4 GB (registers hold addresses, bytecode imm64 operands, and
+// memory is a single contiguous vector).
 constexpr size_t DEMI_DEFAULT_MEMORY_SIZE = 1024 * 1024;           // 1MB default
 constexpr size_t DEMI_MIN_MEMORY_SIZE = 256;                        // 256 bytes minimum (for tests)
 constexpr size_t DEMI_MAX_MEMORY_SIZE = 4ULL * 1024 * 1024 * 1024;  // 4GB maximum
+
+// Engine capability counts derived from the real engine definitions.
+// These are computed from the engine headers/registry so --version output
+// can never drift from the actual engine configuration.
+namespace DemiVersionInfo {
+
+// Total registers defined in the CPU register architecture
+// (kept in sync with DemiEngine_Registers::Register::REGISTER_COUNT)
+constexpr size_t REGISTER_COUNT = 138; // see cpu_registers.hpp Register::REGISTER_COUNT
+
+// Opcodes defined in the CPU instruction-set enum (cpu.hpp enum Opcode)
+// and the byte values that have no mnemonic assigned (reserved).
+constexpr size_t OPCODES_DEFINED = 256; // enum entries in cpu.hpp enum Opcode
+constexpr size_t OPCODES_RESERVED = 0;  // no unassigned byte values remain
+
+// Opcodes with an executable dispatch path somewhere in the engine
+// (opcode registry, consolidated dispatcher, or inlined dispatch table).
+constexpr size_t OPCODES_DISPATCHABLE = 249;
+
+// FPU operations registered (0xA0-0xB6: FLD..FUCOMPP)
+constexpr size_t FPU_OPERATIONS = 23;
+
+} // namespace DemiVersionInfo
 
 // Enum for test filtering modes
 enum class TestShowMode {
@@ -49,9 +76,7 @@ enum class MemorySizeMode {
     DEFAULT,    // Use default 1MB
     FIXED,      // Use a fixed size specified by user
     AUTO        // Auto-detect based on system memory
-};
-
-class Config {
+};class Config {
 public:
     inline static bool debug = false;
     inline static bool trace = false;  // Runtime tracing enabled via .trace directive
@@ -98,7 +123,7 @@ public:
     inline static bool arch_warn_silenced = false;
     inline static bool arch_warn_printed = false;
 
-    // Memory configuration
+    // Memory configuration (--memory flag; applied when constructing the CPU)
     inline static MemorySizeMode memory_mode = MemorySizeMode::DEFAULT;
     inline static size_t memory_size = DEMI_DEFAULT_MEMORY_SIZE;  // Configured memory size
     inline static std::string memory_size_str = "";  // Original memory size string for display

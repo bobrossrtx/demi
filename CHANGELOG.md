@@ -9,6 +9,28 @@ All notable changes to DemiEngine will be documented in this file.
 - CLI: `--assembly-target demi-bytecode|x86-elf32|x86-elf64`
 - Demi bytecode path preserved unchanged (284 unit tests)
 
+### 🧠 Configurable VM Memory
+- New `--memory` / `-mem` flag: `1MB`, `16M`, `512KB`, `50%`, `auto`, `max`
+- `auto`/`max` size from host RAM via `SystemInfo` (previously dead code, now wired)
+- **64-bit addressing refactor**: all VM memory addresses are `uint64_t`
+  (memory API, heap allocator, syscall args, LOADR/STORER/OUTSTR handlers).
+  Syscall arguments are now read mode-aware — full 64-bit registers in
+  64-bit mode (previously truncated to 32 bits via `get_register_32`)
+- Memory cap raised **64 MB → 4 GB** (`DEMI_MAX_MEMORY_SIZE`, `.memory`
+  directive, `--memory`); verified: `--memory 4G` allocates, `5G` clamps
+- New `read_mem64`/`write_mem64` qword accessors; `last_accessed/modified`
+  addresses widened to 64-bit
+- Native backend: the `_start` stub's VM memory region now honors
+  `--memory` at compile time (was hardcoded 64 KB; the native mmap'd heap
+  arena remains independently 1 MB)
+- Standalone compiled executables honor the compile-time memory size
+- Removed dead `compute_valid_instruction_starts` (wrong instruction
+  lengths, never called)
+- Removed dead `DEMI_MAX_MEMORY_SIZE = 4 GB` constant mismatch — single
+  source of truth now lives in `config.hpp` and is consumed by `cpu.cpp`
+- `--version` reports the real cap and notes configurability
+- New unit tests: `memory_64bit_addressing`, `memory_size_clamps`
+
 ### x86-32 Backend (23 instructions)
 - Data: MOV (reg/imm/mem/symbol/indexed)
 - Stack: PUSH, POP

@@ -12,16 +12,27 @@ class ELFEmitter {
 public:
     ELFEmitter() = default;
 
+    // VM memory size baked into the _start stub (VM low memory region).
+    // The native backend also maps a separate native heap arena; its size
+    // is set independently below.
+    void set_vm_memory_size(uint64_t bytes) { vm_memory_size_ = bytes; }
+
+    // Native heap arena size (mmap'd by the _start stub; heap_ptr_-style
+    // allocations from compiled code live here).
+    void set_native_arena_size(uint64_t bytes) { native_arena_size_ = bytes; }
+
     // Generate a complete ELF64 executable binary
     // compiled_code: native x86-64 machine code (from DISAToX86Compiler)
     // entry_name: entry point symbol name (default: _start)
+    // rodata_size: bytes appended after the code belonging to .rodata
     // Returns the complete ELF binary data ready to write to a file
     std::vector<uint8_t> generate_executable(
         const std::vector<uint8_t>& compiled_code,
         const std::string& entry_name = "_start",
         bool include_debug_info = false,
         const std::string& source_file = "",
-        const std::vector<std::pair<uint64_t, uint32_t>>* line_entries = nullptr);
+        const std::vector<std::pair<uint64_t, uint32_t>>* line_entries = nullptr,
+        size_t rodata_size = 0);
 
     // Write the generated ELF to a file
     bool write_to_file(const std::vector<uint8_t>& elf_data,
@@ -33,6 +44,10 @@ public:
         const std::string& entry_name = "_start");
 
 private:
+    // VM memory (low region) and native heap arena sizes for the _start stub
+    uint64_t vm_memory_size_ = 64ULL * 1024;          // 64KB VM low memory
+    uint64_t native_arena_size_ = 1024ULL * 1024;     // 1MB native heap arena
+
     // Build the _start runtime stub that sets up VM state and calls compiled code
     // Returns the stub machine code bytes
     // stub_size_out: receives the stub size in bytes
@@ -51,7 +66,8 @@ private:
     void add_debug_sections(std::vector<uint8_t>& elf,
         uint64_t code_start, size_t stub_size, size_t code_size,
         const std::string& source_file,
-        const std::vector<std::pair<uint64_t, uint32_t>>* line_entries);
+        const std::vector<std::pair<uint64_t, uint32_t>>* line_entries,
+        size_t rodata_size = 0, size_t comment_size = 0);
 };
 
 } // namespace CodeGen

@@ -144,3 +144,4 @@ graphify-out/
 # Assembly listing output
 *.lst
 scratch/nolen.dem
+scratch/

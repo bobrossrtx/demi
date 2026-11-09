@@ -876,7 +876,7 @@ bool FusionEngine::fuse_push_push_call(CPU& cpu, const std::vector<uint8_t>& pro
 
     // Execute CALL
     cpu.set_arg_offset(8);
-    uint32_t sp = cpu.get_sp() - 4;
+    uint64_t sp = cpu.get_sp() - 4;
     cpu.set_sp(sp);
     cpu.get_registers()[4] = sp;
     cpu.write_mem32(sp, cpu.get_fp());

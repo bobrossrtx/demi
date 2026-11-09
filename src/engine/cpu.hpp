@@ -237,6 +237,10 @@ enum class Opcode : uint8_t {
     PACKB = 0xDA,       // Pack Bytes (R0-R3 → R4 as 32-bit)
     UNPACKB = 0xDB,     // Unpack Bytes (R4 → R0-R3)
 
+    // Native image support (0xDE-0xDF — free slots; no-ops on the VM)
+    LEA_RODATA = 0xDE,  // reg ← address of rodata blob at imm32 (native only; VM: reg=0)
+    WIDE = 0xDF,        // Prefix: next LOAD/STORE/SWAP accesses a 4-byte LE dword
+
     // MMX Operations (0xE0-0xEF range)
     MOVQ = 0xE0,        // Move Quadword
     PADDB = 0xE1,       // Add Packed Bytes
@@ -263,7 +267,21 @@ public:
     // Constants
     static constexpr size_t MAX_CALL_DEPTH = 256; // Maximum call stack depth
     static constexpr uint32_t DEFAULT_STACK_LIMIT = 64; // Default minimum SP (enough for 16 pushes) before overflow detection
-    
+
+    // ── Addressing model ─────────────────────────────────────────────
+    // All VM memory addresses are 64-bit (uint64_t) end to end. The memory
+    // map for a program with size N bytes:
+    //   [0 .. code_end)        bytecode + data, entry at address 0
+    //   [0x10000 .. heap_top)  heap (bump allocator; SYS_ALLOC, arrays,
+    //                          struct literals). Heap base stays 0x10000.
+    //   [N-4 .. N)             stack top — RSP/RBP start at N and grow down.
+    // Addresses come from bytecode operands (read_address_from_program,
+    // 4 or 8 bytes per CPU mode) or registers; both are 64-bit. The only
+    // allocation ceiling is DEMI_MAX_MEMORY_SIZE (config.hpp).
+    // NOTE: the Program Counter (RIP) remains uint32_t — bytecode offsets,
+    // not memory addresses. Program size is bounded by memory size but the
+    // executable image itself is expected to stay well under 4 GB.
+
     explicit CPU(size_t memory_size = 0); // 0 means use default size
     static CPU create_test_cpu(); // Factory method for test compatibility
     ~CPU();
@@ -484,8 +502,10 @@ public:
     uint32_t get_flags() const { return static_cast<uint32_t>(registers[static_cast<size_t>(Register::RFLAGS)]); }
     void set_flags(uint32_t value) { registers[static_cast<size_t>(Register::RFLAGS)] = value; }
     uint32_t get_pc() const { return static_cast<uint32_t>(registers[static_cast<size_t>(Register::RIP)]); }
-    uint32_t get_sp() const { return static_cast<uint32_t>(registers[static_cast<size_t>(Register::RSP)]); }
-    uint32_t get_fp() const { return static_cast<uint32_t>(registers[static_cast<size_t>(Register::RBP)]); }
+    // Stack pointers are 64-bit (RSP starts at memory.size(); see the
+    // addressing model note above). PC remains uint32 (bytecode offsets).
+    uint64_t get_sp() const { return registers[static_cast<size_t>(Register::RSP)]; }
+    uint64_t get_fp() const { return registers[static_cast<size_t>(Register::RBP)]; }
     int get_arg_offset() const { return arg_offset; }
     void set_arg_offset(int value) { arg_offset = value; }
     
@@ -502,17 +522,19 @@ public:
     }
 
     void set_pc(uint32_t value) { registers[static_cast<size_t>(Register::RIP)] = value; }
-    void set_sp(uint32_t value) { registers[static_cast<size_t>(Register::RSP)] = value; }
-    void set_fp(uint32_t value) { registers[static_cast<size_t>(Register::RBP)] = value; }
+    void set_sp(uint64_t value) { registers[static_cast<size_t>(Register::RSP)] = value; }
+    void set_fp(uint64_t value) { registers[static_cast<size_t>(Register::RBP)] = value; }
 
     uint8_t fetch_operand();
-    void write_mem32(uint32_t addr, uint32_t value);
-    uint32_t read_mem32(uint32_t addr) const;
+    void write_mem32(uint64_t addr, uint32_t value);
+    uint32_t read_mem32(uint64_t addr) const;
+    void write_mem64(uint64_t addr, uint64_t value);
+    uint64_t read_mem64(uint64_t addr) const;
 
     // Debug-only memory access validation (no-op in release builds)
     // Returns true if access is valid, false if out-of-bounds
-    bool validate_memory_read(uint32_t addr, size_t size = 1) const;
-    bool validate_memory_write(uint32_t addr, size_t size = 1) const;
+    bool validate_memory_read(uint64_t addr, size_t size = 1) const;
+    bool validate_memory_write(uint64_t addr, size_t size = 1) const;
 
     // Stack limit for overflow detection (configurable minimum SP value)
     uint32_t get_stack_limit() const { return stack_limit_; }
@@ -526,8 +548,8 @@ public:
 
     void print_stack_frame(const std::string& label) const;
 
-    uint32_t get_last_accessed_addr() const { return last_accessed_addr; }
-    uint32_t get_last_modified_addr() const { return last_modified_addr; }
+    uint64_t get_last_accessed_addr() const { return last_accessed_addr; }
+    uint64_t get_last_modified_addr() const { return last_modified_addr; }
 
     // I/O operations for opcode handlers
     uint8_t read_port(uint8_t port) { return readPort(port); }
@@ -566,8 +588,14 @@ public:
     bool has_timer_device() const { return timer_device_ != nullptr; }
 
     // Heap allocator
-    uint32_t get_heap_ptr() const { return heap_ptr_; }
-    void set_heap_ptr(uint32_t p) { heap_ptr_ = p; }
+    uint64_t get_heap_ptr() const { return heap_ptr_; }
+    void set_heap_ptr(uint64_t p) { heap_ptr_ = p; }
+
+    // WIDE prefix state (item 6): WIDE (0xDF) makes the next LOAD/STORE/
+    // SWAP access a 4-byte little-endian dword. The prefix self-clears
+    // after one memory instruction.
+    bool is_wide_pending() const { return wide_pending_; }
+    void set_wide_pending(bool v) { wide_pending_ = v; }
     
     /**
      * @brief Trigger an interrupt
@@ -653,8 +681,8 @@ private:
     size_t call_depth = 0; // Track CALL stack depth to prevent overflow
     size_t max_call_depth_override = 0; // Override for testing (0 = use MAX_CALL_DEPTH)
     uint32_t stack_limit_ = DEFAULT_STACK_LIMIT; // Minimum SP threshold for overflow detection
-    mutable uint32_t last_accessed_addr = static_cast<uint32_t>(-1);
-    uint32_t last_modified_addr = static_cast<uint32_t>(-1);
+    mutable uint64_t last_accessed_addr = static_cast<uint64_t>(-1);
+    uint64_t last_modified_addr = static_cast<uint64_t>(-1);
 
     // FPU Stack Management
     uint8_t fpu_stack_top = 0;        // Points to the top of the FPU stack (0-7)
@@ -671,8 +699,11 @@ private:
     // Timer device for periodic interrupts
     std::shared_ptr<vhw::TimerDevice> timer_device_;
 
-    // Heap bump allocator pointer
-    uint32_t heap_ptr_ = 0x10000;  // start after code+stack
+    // Heap bump allocator pointer (64-bit; starts after code+stack at 0x10000)
+    uint64_t heap_ptr_ = 0x10000;
+
+    // WIDE prefix latch (cleared by the next memory instruction)
+    bool wide_pending_ = false;
 
     // Speculative Execution Engine (temporarily disabled)
     // SpeculativeExecution::SpeculativeExecutor speculative_executor;

@@ -12,7 +12,7 @@ _Complete custom toolchain for the future Demi programming language - the Vim of
 
 **Demi will be the Vim of programming languages** - infinitely customizable, with every aspect configurable to match your exact needs. Just as Vim lets you tailor your editor to perfection, Demi will let you customize syntax, semantics, behavior, and tooling on a per-project basis.
 
-DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 134 registers, 157 defined opcodes (133 implemented, including SIMD, SSE, and FPU — see `./bin/demi-engine-debug --version`), and a combined suite of 400+ unit tests and 500+ assembly tests with 0 failures, DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
+DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 138 registers, 256 defined opcodes (249 dispatchable — see `./bin/demi-engine-debug --version`), and a combined suite of 400+ unit tests and 500+ assembly tests with 0 failures, DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
 
 ---
 
@@ -32,7 +32,7 @@ DemiEngine serves as the foundation for the upcoming **Demi programming language
 
 | Stage       | Status        | Target  | Description                                  |
 | ----------- | ------------- | ------- | -------------------------------------------- |
-| **Stage 1** | ✅ Complete   | Q4 2025 | Core VM Backend (opcodes, 134 registers)     |
+| **Stage 1** | ✅ Complete   | Q4 2025 | Core VM Backend (opcodes, 138 registers)     |
 | **Stage 2** | ✅ Complete   | Q1 2026 | Assembly Language Expansion (SIMD, FPU, SSE) |
 | **Stage 3** | ✅ Working    | Q2 2026 | DASM x86/x64 Cross-Assembler + ELF Output    |
 | **Stage 4** | 🚧 Ongoing    | Q3 2026 | Demi Language Frontend (high-level syntax)   |
@@ -107,6 +107,9 @@ Architecture:
   --architecture            -arch   Set architecture (x86, x64, auto)
   -x86                              Shortcut for --architecture=x86
   -x64                              Shortcut for --architecture=x64
+
+Memory:
+  --memory                  -mem    Set VM memory size (e.g. 1MB, 16M, 512KB, 50%, auto, max; default: 1MB, max 4GB)
 
 Testing:
   --test                    -t      Run built-in unit tests or test specific files
@@ -223,13 +226,13 @@ DB, `.dw`, `.dd`, `.dq`, `.string`/`.asciz`, `.resb`/`.zero`/`.bss`, `.align`
 
 ### 🖥️ **Advanced Virtual Machine**
 
-- **134-Register Architecture**: Comprehensive register set with x86-64 style registers
-- **Opcode Instruction Set**: Arithmetic, logic, memory, I/O, control flow, SIMD, SSE, FPU, and 64-bit extensions (133 implemented of 157 defined; see `--version`)
+- **138-Register Architecture**: Comprehensive register set with x86-64 style registers
+- **Opcode Instruction Set**: Arithmetic, logic, memory, I/O, control flow, SIMD, SSE, FPU, and 64-bit extensions (256 defined, 249 dispatchable; see `--version`)
 - **Custom SIMD Operations**: 8 fundamental vector instructions for parallel computation (VADD, VMUL, VDOT, VMAX, etc.)
-- **SSE/SSE2 Operations**: 26 packed single/double floating-point operations (ADDPS-SQRTPD)
+- **SSE/SSE2 Operations**: 26 packed single/double floating-point operations (MOVAPS-CMPPD)
 - **FPU Arithmetic Operations**: 23 floating-point instructions (FADD, FSIN, FSQRT, etc.) with full mathematical support
 - **64-bit Extensions**: 16 extended-width ALU and logic operations (ADD64-MOD64)
-- **Dynamic Memory System**: 1MB default in the VM, up to 64MB per process; the embedding C API defaults to 16MB
+- **Dynamic Memory System**: 1MB default in the VM, up to 4GB per process (64-bit addressing); configurable via `--memory`
 - **Device I/O System**: Modular devices (console, counter, serial port, file storage, RAM disk, timer) with port-based communication
 - **Step Debugger**: Interactive instruction-level stepping with register inspection
 
@@ -292,8 +295,8 @@ DB, `.dw`, `.dd`, `.dq`, `.string`/`.asciz`, `.resb`/`.zero`/`.bss`, `.align`
 │  DemiEngine Backend                                         │
 │  ┌─────────────────┐  ┌─────────────────┐  ┌─────────────┐  │
 │  │ Assembly        │  │ Virtual Machine │  │ Device      │  │
-│  │ Toolchain       │→ │ CPU (134 regs)  │↔ │ I/O System  │  │
-│  │ (.asm → bytes)  │  │ 133 opcodes     │  │ (6 devices) │  │
+│  │ Toolchain       │→ │ CPU (138 regs)  │↔ │ I/O System  │  │
+│  │ (.asm → bytes)  │  │ 256 opcodes     │  │ (6 devices) │  │
 │  └─────────────────┘  └─────────────────┘  └─────────────┘  │
 │                              ↓                              │
 │  ┌─────────────────┐  ┌─────────────────┐                   │
@@ -307,8 +310,8 @@ DB, `.dw`, `.dd`, `.dq`, `.string`/`.asciz`, `.resb`/`.zero`/`.bss`, `.align`
 
 | Component           | Status      | Description                                      |
 | ------------------- | ----------- | ------------------------------------------------ |
-| **CPU Engine**      | ✅ Complete | 134 registers, 133 implemented opcodes           |
-| **Memory System**   | ✅ Complete | 1MB default, up to 64MB per process              |
+| **CPU Engine**      | ✅ Complete | 138 registers, 256 defined opcodes (249 dispatchable) |
+| **Memory System**   | ✅ Complete | 1MB default, up to 4GB per process (64-bit addressing) |
 | **Device Manager**  | ✅ Complete | Console, Counter, Serial, File, RAM Disk, Timer  |
 | **Assembly Tools**  | ✅ Complete | Full lexer → parser → assembler pipeline         |
 | **Native Codegen**  | ✅ Working  | x86/x64 ELF output through DASM                  |
@@ -359,7 +362,7 @@ The runners print current totals; counts change as tests are added.
 - **Assembly Tests** - In-assembly test execution and validation
 - **Memory Tests** - Bounds checking and safety validation
 - **Device Tests** - I/O system functionality
-- **Register Tests** - Extended register system (134 registers)
+- **Register Tests** - Extended register system (138 registers)
 - **Performance Tests** - Benchmark directives and timing
 
 ### Test Output Features
@@ -388,7 +391,7 @@ benchmarks/      # Performance testing and stress tests
 
 ### Current Capabilities and Limitations
 
-**Fully Implemented** (133 opcodes per `--version`):
+**Fully Implemented** (249 dispatchable opcodes per `--version`):
 
 - ✅ Core arithmetic: ADD, SUB, MUL, DIV, INC, DEC, MOD
 - ✅ Bitwise logic: AND, OR, XOR, NOT, SHL, SHR
@@ -399,19 +402,16 @@ benchmarks/      # Performance testing and stress tests
 - ✅ 64-bit ALU: ADD64, SUB64, MOV64, LOAD_IMM64, MUL64, DIV64, AND64, OR64, XOR64, NOT64, SHL64, SHR64, CMP64, INC64, DEC64, MOD64
 - ✅ Extended Regs: MOVEX, ADDEX, SUBEX, LOADEX, STOREX
 - ✅ Modes: MODE32, MODE64, MODECMP
-- ✅ SSE2 Float: 26 packed single/double ops (ADDPS through CMPPD)
+- ✅ SSE2 Float: 26 packed single/double ops (MOVAPS through CMPPD)
 - ✅ FPU: 23 floating-point ops (FLD through FUCOMPP)
 - ✅ Custom SIMD: VADD, VMUL, VDOT, VMAX, VBROADCAST, VCMPGT, PACKB, UNPACKB
 - ✅ Interrupts: INT, IRET, CLI, STI
 - ✅ DB, HALT, NOP
 
-**Not Yet Implemented** (24 reserved opcodes):
+**Not Yet Implemented** (7 defined opcodes without VM handlers):
 
-- ⚠️ DEBUG (0x42) — Debug directive, pending VM integration
-- ⚠️ MODEFLAG (0x73) — Mode flag setter
-- ⚠️ MULEX, DIVEX, CMPEX, PUSHEX, POPEX — defined, no VM handler
-- ⚠️ AVX reg-reg ops (20 ops from VADDPS-VXORPD): Defined but no VM handler
-- ⚠️ MMX operations (11 ops MOVQ-EMMS): Defined but no VM handler
+- ⚠️ VORPD, VXORPD (0xD2–0xD3) — defined, no VM handler
+- ⚠️ MMX compare/state ops (PSUBD, PCMPEQB/W/D, EMMS): Defined but no VM handler
 
 ---
 
@@ -590,7 +590,7 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 | Metric                 | Current Status       | Target                |
 | ---------------------- | -------------------- | --------------------- |
 | **Core Backend**       | ✅ Complete          | ✅ Complete           |
-| **Opcode Implementation** | 🚧 133/157 (85%)  | 157/157               |
+| **Opcode Implementation** | 🚧 249/256 (97%)  | 256/256               |
 | **Tests**              | ✅ 0 failing         | Full coverage         |
 | **Native Codegen**     | ✅ Working (x86/x64 ELF) | Broader coverage  |
 | **Demi Language**      | 🚧 Frontend working  | Full language         |

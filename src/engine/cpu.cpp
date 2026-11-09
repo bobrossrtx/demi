@@ -45,123 +45,15 @@ using namespace DemiEngine_Registers;
 using namespace DemiEngine;
 
 constexpr size_t CPU_LEGACY_REGISTER_COUNT = 8;
-constexpr size_t CPU_DEFAULT_MEMORY_SIZE = 1024 * 1024;
 constexpr size_t CPU_TEST_MEMORY_SIZE = 256;
-constexpr size_t CPU_MIN_MEMORY_SIZE = 256;
-constexpr size_t CPU_MAX_MEMORY_SIZE = 64 * 1024 * 1024;
+// Memory limits come from config.hpp so the whole engine agrees
+constexpr size_t CPU_DEFAULT_MEMORY_SIZE = DEMI_DEFAULT_MEMORY_SIZE;
+constexpr size_t CPU_MIN_MEMORY_SIZE = DEMI_MIN_MEMORY_SIZE;
+constexpr size_t CPU_MAX_MEMORY_SIZE = DEMI_MAX_MEMORY_SIZE;
 const uint32_t INVALID_ADDR = static_cast<uint32_t>(-1);
-
-std::unordered_set<size_t> compute_valid_instruction_starts(const std::vector<uint8_t>& program) {
-    std::unordered_set<size_t> starts;
-    size_t pc = 0;
-    while (pc < program.size()) {
-        starts.insert(static_cast<size_t>(pc));
-        Opcode opcode = static_cast<Opcode>(program[pc]);
-        switch (opcode) {
-            case Opcode::LOAD_IMM:
-                pc += 6;  // opcode(1) + reg(1) + imm32(4) = 6 bytes (see handle_load_imm)
-                break;
-            case Opcode::ADD:
-            case Opcode::SUB:
-            case Opcode::MOV:
-            case Opcode::LOAD:
-            case Opcode::STORE:
-            case Opcode::CMP:
-            case Opcode::MUL:
-            case Opcode::DIV:
-            case Opcode::AND:
-            case Opcode::OR:
-            case Opcode::XOR:
-            case Opcode::SHL:
-            case Opcode::SHR:
-            case Opcode::IN:
-            case Opcode::OUT:
-            case Opcode::INB:
-            case Opcode::OUTB:
-            case Opcode::INW:
-            case Opcode::OUTW:
-            case Opcode::INL:
-            case Opcode::OUTL:
-            case Opcode::INSTR:
-            case Opcode::OUTSTR:
-            case Opcode::ADD64:
-            case Opcode::SUB64:
-            case Opcode::MOV64:
-            case Opcode::MUL64:
-            case Opcode::DIV64:
-            case Opcode::AND64:
-            case Opcode::OR64:
-            case Opcode::XOR64:
-            case Opcode::SHL64:
-            case Opcode::SHR64:
-            case Opcode::CMP64:
-            case Opcode::MOVEX:
-            case Opcode::ADDEX:
-            case Opcode::SUBEX:
-            case Opcode::MULEX:
-            case Opcode::DIVEX:
-            case Opcode::CMPEX:
-            case Opcode::LOADEX:
-            case Opcode::STOREX:
-            case Opcode::PUSHEX:
-            case Opcode::POPEX:
-                pc += 3;
-                break;
-            case Opcode::JMP:
-            case Opcode::JZ:
-            case Opcode::JNZ:
-            case Opcode::JS:
-            case Opcode::JNS:
-            case Opcode::JC:
-            case Opcode::JNC:
-            case Opcode::JO:
-            case Opcode::JNO:
-            case Opcode::JG:
-            case Opcode::JL:
-            case Opcode::JGE:
-            case Opcode::JLE:
-            case Opcode::CALL:
-                pc += 5;
-                break;
-            case Opcode::PUSH:
-            case Opcode::POP:
-            case Opcode::INC:
-            case Opcode::DEC:
-            case Opcode::NOT:
-            case Opcode::PUSH_ARG:
-            case Opcode::POP_ARG:
-                pc += 2;
-                break;
-            case Opcode::HALT:
-            case Opcode::NOP:
-            case Opcode::RET:
-            case Opcode::PUSH_FLAG:
-            case Opcode::POP_FLAG:
-            case Opcode::MODE32:
-            case Opcode::MODE64:
-                pc += 1;
-                break;
-            case Opcode::LOAD_IMM64:
-                pc += 10; // opcode + reg + 8-byte immediate
-                break;
-            case Opcode::MODECMP:
-                pc += 2; // opcode + mode value
-                break;
-            case Opcode::DB:
-                if (pc + 2 < program.size()) {
-                    uint8_t length = program[pc + 2];
-                    pc += 3 + length;
-                } else {
-                    pc += 1;
-                }
-                break;
-            default:
-                pc += 1;
-                break;
-        }
-    }
-    return starts;
-}
+// Cap for grow-on-null array writes ([] then a[i]=v): prevents a runaway
+// index from demanding the whole heap in one allocation.
+constexpr uint32_t MAX_GROW_SIZE = 1024 * 1024;
 
 CPU::CPU(size_t memory_size)
     : cpu_mode(CPUMode::MODE_32BIT),
@@ -412,11 +304,11 @@ uint64_t CPU::read_address_from_program(const std::vector<uint8_t>& program, uin
 
 // Memory access validation — always active.
 // Reports errors via ErrorHandler and returns false on bounds violation.
-bool CPU::validate_memory_read(uint32_t addr, size_t size) const {
+bool CPU::validate_memory_read(uint64_t addr, size_t size) const {
     if (addr + size > memory.size()) {
         Logging::ErrorHandler::instance().report_runtime(
             Logging::ErrorCode::CPU_MEMORY_OUT_OF_BOUNDS,
-            fmt::format("Memory read out of bounds at address=0x{:08X}, size={}, memory size={}", addr, size, memory.size()),
+            fmt::format("Memory read out of bounds at address=0x{:X}, size={}, memory size={}", addr, size, memory.size()),
             get_pc(),
             "Memory bounds violation (read)");
         return false;
@@ -424,11 +316,11 @@ bool CPU::validate_memory_read(uint32_t addr, size_t size) const {
     return true;
 }
 
-bool CPU::validate_memory_write(uint32_t addr, size_t size) const {
+bool CPU::validate_memory_write(uint64_t addr, size_t size) const {
     if (addr + size > memory.size()) {
         Logging::ErrorHandler::instance().report_runtime(
             Logging::ErrorCode::CPU_MEMORY_OUT_OF_BOUNDS,
-            fmt::format("Memory write out of bounds at address=0x{:08X}, size={}, memory size={}", addr, size, memory.size()),
+            fmt::format("Memory write out of bounds at address=0x{:X}, size={}, memory size={}", addr, size, memory.size()),
             get_pc(),
             "Memory bounds violation (write)");
         return false;
@@ -437,7 +329,7 @@ bool CPU::validate_memory_write(uint32_t addr, size_t size) const {
 }
 
 bool CPU::validate_stack_push(size_t bytes) const {
-    uint32_t sp = get_sp();
+    uint64_t sp = get_sp();
     if (sp < stack_limit_ + bytes) {
         Logging::ErrorHandler::instance().report_runtime(
             Logging::ErrorCode::CPU_STACK_OVERFLOW,
@@ -450,7 +342,7 @@ bool CPU::validate_stack_push(size_t bytes) const {
 }
 
 bool CPU::validate_stack_pop(size_t bytes) const {
-    uint32_t sp = get_sp();
+    uint64_t sp = get_sp();
     if (sp + bytes > memory.size()) {
         Logging::ErrorHandler::instance().report_runtime(
             Logging::ErrorCode::CPU_STACK_UNDERFLOW,
@@ -470,7 +362,7 @@ bool CPU::validate_stack_pop(size_t bytes) const {
     return true;
 }
 
-uint32_t CPU::read_mem32(uint32_t addr) const {
+uint32_t CPU::read_mem32(uint64_t addr) const {
     if (!validate_memory_read(addr, 4)) {
         return 0;
     }
@@ -481,7 +373,7 @@ uint32_t CPU::read_mem32(uint32_t addr) const {
            (static_cast<uint32_t>(memory[addr + 3]) << 24);
 }
 
-void CPU::write_mem32(uint32_t addr, uint32_t value) {
+void CPU::write_mem32(uint64_t addr, uint32_t value) {
     if (!validate_memory_write(addr, 4)) {
         return;
     }
@@ -490,6 +382,24 @@ void CPU::write_mem32(uint32_t addr, uint32_t value) {
     memory[addr + 1] = static_cast<uint8_t>(value >> 8 );
     memory[addr + 2] = static_cast<uint8_t>(value >> 16);
     memory[addr + 3] = static_cast<uint8_t>(value >> 24);
+}
+
+uint64_t CPU::read_mem64(uint64_t addr) const {
+    if (!validate_memory_read(addr, 8)) {
+        return 0;
+    }
+    last_accessed_addr = addr;
+    return static_cast<uint64_t>(read_mem32(addr)) |
+           (static_cast<uint64_t>(read_mem32(addr + 4)) << 32);
+}
+
+void CPU::write_mem64(uint64_t addr, uint64_t value) {
+    if (!validate_memory_write(addr, 8)) {
+        return;
+    }
+    last_modified_addr = addr;
+    write_mem32(addr, static_cast<uint32_t>(value));
+    write_mem32(addr + 4, static_cast<uint32_t>(value >> 32));
 }
 
 void CPU::execute(const std::vector<uint8_t>& program, uint32_t entry_address, size_t max_steps) {
@@ -921,7 +831,7 @@ void CPU::save_interrupt_state() {
     // 2. CS (we don't have segmentation, so we'll skip this or use 0)
     // 3. EIP/RIP (program counter)
     
-    uint32_t sp = get_sp();
+    uint64_t sp = get_sp();
 
     // Validate stack space for interrupt state save (4 bytes FLAGS + 4 CS + 4 PC + 16*8 registers)
     if (!validate_stack_push(4 + 4 + 4 + 16 * 8)) {
@@ -969,7 +879,7 @@ void CPU::save_interrupt_state() {
 }
 
 void CPU::restore_interrupt_state() {
-    uint32_t sp = get_sp();
+    uint64_t sp = get_sp();
 
     // Validate stack before restoring interrupt state
     if (!validate_stack_pop(4 + 4 + 4 + 16 * 8)) {
@@ -1031,12 +941,15 @@ void CPU::handle_syscall(bool& running) {
     // EDI (RDI/R7) = arg5
     // Return value in EAX (RAX/R0)
     
-    uint32_t syscall_num = get_register_32(Register::RAX);
-    uint32_t arg1 = get_register_32(Register::RBX);
-    uint32_t arg2 = get_register_32(Register::RCX);
-    uint32_t arg3 = get_register_32(Register::RDX);
-    uint32_t arg4 = get_register_32(Register::RSI);  // arg4
-    uint32_t arg5 = get_register_32(Register::RDI);  // arg5
+    // Syscall args are read mode-aware: full 64-bit registers in 64-bit
+    // mode (addresses are 64-bit; see CPU addressing model in cpu.hpp),
+    // lower 32 bits in 32-bit mode.
+    uint32_t syscall_num = static_cast<uint32_t>(get_register_mode_aware(Register::RAX));
+    uint64_t arg1 = get_register_mode_aware(Register::RBX);
+    uint64_t arg2 = get_register_mode_aware(Register::RCX);
+    uint64_t arg3 = get_register_mode_aware(Register::RDX);
+    uint64_t arg4 = get_register_mode_aware(Register::RSI);  // arg4
+    uint64_t arg5 = get_register_mode_aware(Register::RDI);  // arg5
     
     Syscall sc = to_syscall(syscall_num);
     const char* sc_name = syscall_name(sc);
@@ -1491,10 +1404,11 @@ void CPU::handle_syscall(bool& running) {
 
         case Syscall::SYS_ALLOC: {
             // Bump allocate arg1 bytes from heap. Returns address or -1 if OOM.
-            uint32_t size = arg1;
-            uint32_t addr = heap_ptr_;
+            // Addresses are 64-bit (see CPU addressing model in cpu.hpp).
+            uint64_t size = arg1;
+            uint64_t addr = heap_ptr_;
             // Align to 4 bytes
-            uint32_t aligned_size = (size + 3) & ~3u;
+            uint64_t aligned_size = (size + 3) & ~3ULL;
             if (addr + aligned_size <= memory.size()) {
                 heap_ptr_ = addr + aligned_size;
                 result = addr;
@@ -1535,7 +1449,9 @@ void CPU::handle_syscall(bool& running) {
         }
         case Syscall::SYS_MEMSET: {
             // mem.set(addr=R3, val=R1, n=R2)
-            uint32_t addr = arg1, val = arg2, n = arg3;
+            // Addresses are 64-bit (see CPU addressing model in cpu.hpp).
+            uint64_t addr = arg1, n = arg3;
+            uint32_t val = arg2;
             if (addr + n <= memory.size()) {
                 std::memset(&memory[addr], static_cast<int>(val & 0xFF), n);
                 result = addr;
@@ -1546,8 +1462,8 @@ void CPU::handle_syscall(bool& running) {
         }
         case Syscall::SYS_STRLEN: {
             // str.len(addr=R3) — count bytes until null
-            uint32_t addr = arg1;
-            uint32_t len = 0;
+            uint64_t addr = arg1;
+            uint64_t len = 0;
             while (addr + len < memory.size() && memory[addr + len] != 0) {
                 len++;
             }
@@ -1582,9 +1498,10 @@ void CPU::handle_syscall(bool& running) {
 
         case Syscall::SYS_ARRAY_NEW: {
             // Allocate (size+1)*4 bytes, store size at offset 0, return addr+4
-            uint32_t size = arg1;
-            uint32_t bytes = (size + 1) * 4;
-            uint32_t addr = heap_ptr_;
+            // Addresses are 64-bit (see CPU addressing model in cpu.hpp).
+            uint64_t size = arg1;
+            uint64_t bytes = (size + 1) * 4;
+            uint64_t addr = heap_ptr_;
             if (addr + bytes <= memory.size()) {
                 heap_ptr_ = addr + bytes;
                 // Store element count at offset 0
@@ -1601,8 +1518,10 @@ void CPU::handle_syscall(bool& running) {
         }
         case Syscall::SYS_ARRAY_GET: {
             // Get element i from array at arr (R3=arr, R1=i). arr points to data, header at arr-4.
+            // Bounds use subtraction (no unsigned wrap): arr may be -1 on error handles.
             uint32_t arr = arg1, i = arg2;
-            if (arr >= 4 && arr + (i+1)*4 <= memory.size()) {
+            if (arr >= 4 && arr <= memory.size() && i < MAX_GROW_SIZE &&
+                (i + 1) * 4 <= memory.size() - arr) {
                 uint32_t* hdr = reinterpret_cast<uint32_t*>(&memory[arr - 4]);
                 if (i < hdr[0]) {
                     uint32_t* data = reinterpret_cast<uint32_t*>(&memory[arr]);
@@ -1617,15 +1536,55 @@ void CPU::handle_syscall(bool& running) {
         }
         case Syscall::SYS_ARRAY_SET: {
             // Set element i to val (R3=arr, R1=i, R2=val)
+            // Dynamic growth: writing at or past the end allocates (i+1)
+            // slots, copies the old elements, and returns the new data
+            // address in R0 (codegen writes it back to the variable). This
+            // makes `let a = []; a[0] = v; a[1] = v; ...` behave like appends.
+            // If the array is the last heap allocation it grows IN PLACE and
+            // returns 0 — no address change, no adoption needed (keeps the
+            // native backend, which lacks address writeback, correct too).
+            // In-bounds writes return 0; failures return -1.
             uint32_t arr = arg1, i = arg2, val = arg3;
-            if (arr >= 4 && arr + (i+1)*4 <= memory.size()) {
+            if (arr >= 4 && arr <= memory.size() && i < MAX_GROW_SIZE &&
+                (i + 1) * 4 <= memory.size() - arr) {
                 uint32_t* hdr = reinterpret_cast<uint32_t*>(&memory[arr - 4]);
                 if (i < hdr[0]) {
                     uint32_t* data = reinterpret_cast<uint32_t*>(&memory[arr]);
                     data[i] = val;
                     result = 0;
+                } else if (arr + hdr[0] * 4 == heap_ptr_) {
+                    // Last allocation → extend in place
+                    uint32_t old_len = hdr[0];
+                    uint64_t bytes = static_cast<uint64_t>(i + 1 - old_len) * 4;
+                    if (heap_ptr_ + bytes <= memory.size()) {
+                        hdr[0] = i + 1;
+                        std::memset(&memory[heap_ptr_], 0, bytes);
+                        heap_ptr_ += bytes;
+                        uint32_t* data = reinterpret_cast<uint32_t*>(&memory[arr]);
+                        data[i] = val;
+                        result = 0;
+                    } else {
+                        result = -1; // OOM
+                    }
                 } else {
-                    result = -1;
+                    // Grow: allocate (i+1) slots, copy old data, append val
+                    uint32_t old_len = hdr[0];
+                    uint64_t bytes = static_cast<uint64_t>(i + 1) * 4 + 4;
+                    uint64_t addr = heap_ptr_;
+                    if (addr + bytes <= memory.size() && addr + bytes > addr) {
+                        heap_ptr_ = addr + bytes;
+                        uint32_t* nh = reinterpret_cast<uint32_t*>(&memory[addr]);
+                        nh[0] = i + 1;
+                        if (old_len > 0) {
+                            std::memmove(&memory[addr + 4], &memory[arr], old_len * 4);
+                        }
+                        std::memset(&memory[addr + 4 + old_len * 4], 0, (i + 1 - old_len) * 4);
+                        uint32_t* nd = reinterpret_cast<uint32_t*>(&memory[addr + 4]);
+                        nd[i] = val;
+                        result = addr + 4; // caller must adopt the new address
+                    } else {
+                        result = -1; // OOM
+                    }
                 }
             } else {
                 result = -1;

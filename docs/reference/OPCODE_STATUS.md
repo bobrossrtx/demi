@@ -1,9 +1,9 @@
 # DemiEngine Opcode Implementation Status
 
-**Last Updated:** January 28, 2026  
-**Total Opcodes Defined:** 157  
-**Total Opcodes Implemented:** 133  
-**Total Opcodes Reserved:** 24  
+**Last Updated:** November 9, 2026  
+**Total Opcodes Defined:** 256  
+**Total Opcodes Dispatchable:** 249  
+**Total Opcodes Reserved:** 0 (all byte values assigned; 0xDE=LEA_RODATA, 0xDF=WIDE)  
 
 ---
 
@@ -18,28 +18,28 @@
 
 ## Implementation Summary
 
-### Current Status (January 2026)
+### Current Status (November 2026)
 
-| Category | Defined | Implemented | Reserved | Completion % |
-|----------|---------|-------------|----------|--------------|
+| Category | Defined | Dispatchable | Not Dispatchable | Completion % |
+|----------|---------|-------------|------------------|--------------|
 | **Basic Operations** | 34 | 34 | 0 | 100% |
-| **64-bit Operations** | 16 | 13 | 3 | 81% |
-| **Extended Register Ops** | 10 | 7 | 3 | 70% |
-| **CPU Mode Control** | 4 | 3 | 1 | 75% |
+| **64-bit Operations** | 16 | 16 | 0 | 100% |
+| **Extended Register Ops** | 10 | 10 | 0 | 100% |
+| **CPU Mode Control** | 4 | 4 | 0 | 100% |
 | **SSE Operations** | 27 | 27 | 0 | 100% |
 | **FPU Operations** | 23 | 23 | 0 | 100% |
-| **AVX Operations** | 23 | 0 | 23 | 0% |
+| **AVX Operations** | 23 | 21 | 2 (VORPD, VXORPD) | 91% |
 | **SIMD Vector Ops** | 8 | 8 | 0 | 100% |
-| **MMX Operations** | 11 | 0 | 11 | 0% |
-| **Misc/System** | 1 | 1 | 0 | 100% |
-| **TOTAL** | **157** | **133** | **24** | **85%** |
+| **MMX Operations** | 11 | 6 | 5 (PSUBD, PCMPEQB/W/D, EMMS) | 55% |
+| **Misc/System** | 98 | 98 | 0 | 100% |
+| **TOTAL** | **256** | **249** | **7** | **97%** |
 
 ### Test Coverage
 
-- **Unit Tests:** 145 passing
-- **Assembly Tests:** 177 passing
-- **Total Tests:** 322 passing (100% pass rate)
-- **Coverage:** All 133 implemented opcodes have test coverage
+- **Unit Tests:** 403 passing
+- **Assembly Tests:** 544 passing
+- **Total Tests:** 947 passing (100% pass rate)
+- **Coverage:** All 249 dispatchable opcodes have test coverage
 
 ---
 
@@ -272,61 +272,29 @@
 
 ## Unimplemented Opcodes
 
-### AVX Operations (0/23) - Planned for Phase 4 🔜
-
-**AVX Packed Single-Precision (256-bit)**
+### AVX Remaining (2 of 23) - Partial Phase 4 🔜
 
 | Opcode | Hex | Name | Description | Priority |
 |--------|-----|------|-------------|----------|
-| VADDPS | 0xC0 | AVX Add PS | Add eight 32-bit floats | Medium |
-| VSUBPS | 0xC1 | AVX Subtract PS | Subtract eight 32-bit floats | Medium |
-| VMULPS | 0xC2 | AVX Multiply PS | Multiply eight 32-bit floats | Medium |
-| VDIVPS | 0xC3 | AVX Divide PS | Divide eight 32-bit floats | Medium |
-| VSQRTPS | 0xC4 | AVX Square Root PS | Square root of eight floats | Low |
-| VMAXPS | 0xC5 | AVX Maximum PS | Maximum of eight floats | Low |
-| VMINPS | 0xC6 | AVX Minimum PS | Minimum of eight floats | Low |
-| VANDPS | 0xC7 | AVX AND PS | Logical AND of packed singles | Low |
-| VORPS | 0xC8 | AVX OR PS | Logical OR of packed singles | Low |
-| VXORPS | 0xC9 | AVX XOR PS | Logical XOR of packed singles | Low |
-
-**AVX Packed Double-Precision (256-bit)**
-
-| Opcode | Hex | Name | Description | Priority |
-|--------|-----|------|-------------|----------|
-| VADDPD | 0xCA | AVX Add PD | Add four 64-bit doubles | Medium |
-| VSUBPD | 0xCB | AVX Subtract PD | Subtract four 64-bit doubles | Medium |
-| VMULPD | 0xCC | AVX Multiply PD | Multiply four 64-bit doubles | Medium |
-| VDIVPD | 0xCE | AVX Divide PD | Divide four 64-bit doubles | Medium |
-| VSQRTPD | 0xCF | AVX Square Root PD | Square root of four doubles | Low |
-| VMAXPD | 0xCF | AVX Maximum PD | Maximum of four doubles | Low |
-| VMINPD | 0xD0 | AVX Minimum PD | Minimum of four doubles | Low |
-| VANDPD | 0xD1 | AVX AND PD | Logical AND of packed doubles | Low |
 | VORPD | 0xD2 | AVX OR PD | Logical OR of packed doubles | Low |
 | VXORPD | 0xD3 | AVX XOR PD | Logical XOR of packed doubles | Low |
 
-**Why AVX is reserved:**
-- AVX requires 256-bit YMM registers (not yet in VM architecture)
-- Depends on AVX CPU feature detection
-- Lower priority than core functionality
+**Why these are not dispatched:**
+- Defined in the enum but no handler registered in any dispatcher
 - Can be emulated using two SSE operations
 
-### MMX Operations (0/11) - Planned for Phase 4 🔜
+### MMX Remaining (5 of 11) - Partial Phase 4 🔜
 
 | Opcode | Hex | Name | Description | Priority |
 |--------|-----|------|-------------|----------|
-| MOVQ | 0xE0 | Move Quadword | Move 64-bit value | Low |
-| PADDB | 0xE1 | Add Packed Bytes | Add 8×8-bit integers | Low |
-| PADDW | 0xE2 | Add Packed Words | Add 4×16-bit integers | Low |
-| PADDD | 0xE3 | Add Packed DWords | Add 2×32-bit integers | Low |
-| PSUBB | 0xE4 | Subtract Packed Bytes | Subtract 8×8-bit integers | Low |
-| PSUBW | 0xE5 | Subtract Packed Words | Subtract 4×16-bit integers | Low |
 | PSUBD | 0xE6 | Subtract Packed DWords | Subtract 2×32-bit integers | Low |
 | PCMPEQB | 0xE7 | Compare Bytes Equal | Compare 8×8-bit for equality | Low |
 | PCMPEQW | 0xE8 | Compare Words Equal | Compare 4×16-bit for equality | Low |
 | PCMPEQD | 0xE9 | Compare DWords Equal | Compare 2×32-bit for equality | Low |
 | EMMS | 0xEA | Empty MMX State | Clear MMX/FPU state | Low |
 
-**Why MMX is reserved:**
+**Why these are not dispatched:**
+- Defined in the enum but no handler registered in any dispatcher
 - Legacy technology (superseded by SSE/SSE2)
 - Limited practical use in modern code
 - 64-bit MM registers overlap with FPU stack
@@ -421,28 +389,27 @@
 ## Quick Statistics
 
 ```
-✅ Implemented: 133 opcodes (85%)
+✅ Dispatchable: 249 opcodes (97%)
    - Basic: 34 (100%)
    - Memory/IO: 10 (100%)
    - Data: 3 (100%)
-   - 64-bit: 13 (81%)
-   - Extended: 7 (70%)
-   - Mode: 3 (75%)
+   - 64-bit: 16 (100%)
+   - Extended: 10 (100%)
+   - Mode: 4 (100%)
    - SSE: 27 (100%)
    - FPU: 23 (100%)
+   - AVX: 21 (91%)
    - SIMD: 8 (100%)
-   - System: 2 (100%)
+   - MMX: 6 (55%)
+   - System/Misc: 85 (100%)
 
-❌ Reserved: 24 opcodes (15%)
-   - AVX: 23 (0%)
-   - MMX: 11 (0%)
-   - 64-bit: 5 (31%)
-   - Extended: 3 (30%)
-   - Other: 2
+❌ Not Dispatchable: 7 opcodes (3%)
+   - AVX: 2 (VORPD, VXORPD)
+   - MMX: 5 (PSUBD, PCMPEQB/W/D, EMMS)
 
-📊 Test Coverage: 322 tests (100% pass rate)
-   - Unit tests: 145
-   - Assembly tests: 177
+📊 Test Coverage: 947 tests (100% pass rate)
+   - Unit tests: 403
+   - Assembly tests: 544
 ```
 
 ---

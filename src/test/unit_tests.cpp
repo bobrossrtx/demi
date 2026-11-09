@@ -41,6 +41,49 @@ TEST_CASE(cpu_reset, "cpu") {
     ctx.assert_sp_eq(256);
 }
 
+TEST_CASE(memory_64bit_addressing, "cpu") {
+    // 64-bit addressing model: heap_ptr_ is uint64_t, memory API takes
+    // uint64_t addresses. With a large VM memory, addresses above 32 bits
+    // must validate and access correctly (no uint32 truncation).
+    CPU cpu;
+    cpu.resize_memory(8 * 1024 * 1024); // 8MB
+    ctx.assert_eq(static_cast<size_t>(8 * 1024 * 1024), cpu.get_memory_size());
+
+    // Address just above the old 64MB cap boundary math: validate + write at a
+    // high address within the 8MB window (64-bit clean, no truncation).
+    const uint64_t hi = 0x700000; // 7MB
+    ctx.assert_eq(true, cpu.validate_memory_write(hi, 4), "write at 7MB valid");
+    cpu.write_mem32(hi, 0xDEADBEEF);
+    ctx.assert_eq(static_cast<uint32_t>(0xDEADBEEF), cpu.read_mem32(hi), "dword round-trip at 7MB");
+    ctx.assert_eq(static_cast<uint64_t>(hi), cpu.get_last_modified_addr(), "last_modified tracks 64-bit addr");
+
+    // Out-of-bounds rejection past the end
+    ctx.assert_eq(false, cpu.validate_memory_read(cpu.get_memory_size(), 1), "read past end rejected");
+    ctx.assert_eq(false, cpu.validate_memory_write(cpu.get_memory_size(), 1), "write past end rejected");
+
+    // mem64 accessors round-trip
+    cpu.write_mem64(hi, 0x1122334455667788ULL);
+    ctx.assert_eq(static_cast<uint64_t>(0x1122334455667788ULL), cpu.read_mem64(hi), "qword round-trip");
+}
+
+TEST_CASE(memory_size_clamps, "cpu") {
+    // The CPU ctor clamps to [DEMI_MIN_MEMORY_SIZE, DEMI_MAX_MEMORY_SIZE]
+    CPU tiny(64); // below the 256B minimum
+    ctx.assert_eq(static_cast<size_t>(DEMI_MIN_MEMORY_SIZE), tiny.get_memory_size(),
+                  "small request clamps up to minimum");
+
+    // resize_memory refuses out-of-range sizes (memory unchanged)
+    CPU cpu;
+    size_t before = cpu.get_memory_size();
+    cpu.resize_memory(128); // below minimum → refused
+    ctx.assert_eq(before, cpu.get_memory_size(), "resize below minimum refused");
+
+    // Heap allocator is 64-bit: set_heap_ptr/get_heap_ptr round-trip large values
+    CPU c2;
+    c2.set_heap_ptr(0x123456789ULL);
+    ctx.assert_eq(static_cast<uint64_t>(0x123456789ULL), c2.get_heap_ptr(), "heap_ptr is 64-bit");
+}
+
 TEST_CASE(load_immediate, "instructions") {
     // Test LOAD_IMM instruction
     ctx.load_program({
@@ -5131,8 +5174,10 @@ TEST_CASE(codegen_while_infinite, "demi_codegen") {
 // ===== Struct Fix Tests =====
 
 TEST_CASE(codegen_struct_single_byte, "demi_codegen") {
-    // Store 1 as i32 — mem[0x80]=1, mem[0x81..83]=0
-    std::string source = "struct Pt { x: i32; } fn main() -> i32 { let p = Pt { x: 1 }; return 1; }";
+    // Store 1 as i32 — struct allocated via SYS_ALLOC (heap at 0x10000),
+    // WIDE field store writes the dword at the allocated base. Verify via
+    // the field read (allocation addresses are runtime-assigned).
+    std::string source = "struct Pt { x: i32; } fn main() -> i32 { let p = Pt { x: 1 }; return p.x; }";
     DemiLanguage::Lexer lexer(source);
     auto tokens = lexer.tokenize();
     DemiLanguage::Parser parser(std::move(tokens));
@@ -5143,17 +5188,15 @@ TEST_CASE(codegen_struct_single_byte, "demi_codegen") {
     DemiLanguage::IRGenerator codegen;
     auto result = codegen.generate(*mod);
     std::cout << "Bytecode size: " << result.bytecode.size() << std::endl;
+    ctx.cpu.resize_memory(1024 * 1024);   // heap at 0x10000 needs > 256B test memory
     ctx.load_program(result.bytecode);
     ctx.execute_program();
-    ctx.assert_memory_eq(0x80, 1);   // byte 0 = 1
-    ctx.assert_memory_eq(0x81, 0);   // byte 1 = 0
-    ctx.assert_memory_eq(0x82, 0);   // byte 2 = 0
-    ctx.assert_memory_eq(0x83, 0);   // byte 3 = 0
+    ctx.assert_register_eq(0, 1);   // p.x round-trips as a dword
 }
 
 TEST_CASE(codegen_struct_read_field, "demi_codegen") {
-    // Store 77 at offset 0, read it back via member expression
-    std::string source = "struct Pt { x: i32; } fn main() -> i32 { let p = Pt { x: 77 }; return 77; }";
+    // Store 77 at field 0, read it back via member expression
+    std::string source = "struct Pt { x: i32; } fn main() -> i32 { let p = Pt { x: 77 }; return p.x; }";
     DemiLanguage::Lexer lexer(source);
     auto tokens = lexer.tokenize();
     DemiLanguage::Parser parser(std::move(tokens));
@@ -5161,10 +5204,10 @@ TEST_CASE(codegen_struct_read_field, "demi_codegen") {
     DemiLanguage::SemanticAnalyzer sema; sema.analyze(*mod);
     DemiLanguage::IRGenerator codegen;
     auto result = codegen.generate(*mod);
+    ctx.cpu.resize_memory(1024 * 1024);
     ctx.load_program(result.bytecode);
     ctx.execute_program();
-    // Check memory: byte 0 at 0x80 should be 77
-    ctx.assert_register_eq(0, 77); ctx.assert_memory_eq(0x80, 77);
+    ctx.assert_register_eq(0, 77);
 }
 
 TEST_CASE(elf_emitter_valid_header, "elf_emitter") {

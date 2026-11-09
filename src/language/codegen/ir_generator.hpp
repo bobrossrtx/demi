@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace DemiLanguage {
 
@@ -15,15 +16,22 @@ struct CodegenResult {
     std::vector<uint8_t> bytecode;        // raw Demi VM bytecode
     std::string entry_label;              // entry point label name
     std::unordered_map<std::string, uint32_t> symbol_offsets; // label → bytecode offset
+    std::vector<uint8_t> rodata;          // string pool appended to the native image
 };
 
 class IRGenerator {
 public:
     IRGenerator();
-    
+
     // Generate code from a verified module (call SemanticAnalyzer first)
     CodegenResult generate(const DemiModule& module);
     const std::vector<std::string>& get_errors() const { return errors_; }
+
+    // Target selection: native binaries keep string literals in a .rodata
+    // blob (LEA_RODATA); the VM has no rodata section and keeps the
+    // byte-store lowering. Call before generate().
+    void set_native_target(bool native) { native_target_ = native; }
+    bool is_native_target() const { return native_target_; }
 
 private:
     std::vector<uint8_t> code_;
@@ -32,10 +40,37 @@ private:
     
     // Register allocator state
     int next_local_reg_ = 8;  // R8+ for local variables
+    int locals_watermark_ = 8;  // highest register handed out as a named local
     std::unordered_map<std::string, int> var_regs_;  // variable name → register index
 
     // String literal pool: index → (offset_in_code, string_data)
     std::vector<std::pair<uint32_t, std::string>> string_pool_;
+
+    // .rodata pool (native image): deduplicated, length-prefixed strings;
+    // offset map for LEA_RODATA emission. The pool ships in CodegenResult.
+    std::vector<uint8_t> rodata_pool_;
+    std::unordered_map<std::string, uint32_t> string_pool_offsets_;
+
+    // Struct layouts: struct name → ordered field names. Field i lives at
+    // byte offset i*4. Populated from the module before function codegen;
+    // used by Member read/write lowering.
+    std::unordered_map<std::string, std::vector<std::string>> struct_fields_;
+
+    // Boxed locals (item 8): variables whose home register holds a VM-space
+    // pointer to a heap cell (from &x). Reads/writes of boxed variables go
+    // through the cell so *p and x observe each other. Cleared per function.
+    std::unordered_set<std::string> var_boxes_;
+
+    // Emit a load of `name`'s value into dest (deref the box when boxed).
+    void emit_var_load(const std::string& name, int dest_reg);
+    // Emit a store of src into `name`'s home (through the box when boxed).
+    void emit_var_store(const std::string& name, int src_reg);
+
+    // Byte offset of `field` in struct `type_name`, or -1 if unknown.
+    int struct_field_offset(const DemiExpr& member) const;
+
+    // Target flag: native → strings in .rodata via LEA_RODATA; VM → byte stores
+    bool native_target_ = false;
 
     // String heap counter — advances per string literal (starts at 0xC0)
     int string_heap_ = 0xC0;
@@ -43,6 +78,14 @@ private:
     // Current function context
     std::string current_func_;
     uint32_t func_start_offset_ = 0;
+
+    // Statement-stream cursor for cross-statement peephole optimizations:
+    // points at the sibling statement that follows the one being generated
+    // (null at block end).
+    const DemiStmt* stmt_next_ = nullptr;
+    // Statements already emitted by a preceding coalesced run — the block
+    // walker skips them. Pointers are to the enclosing block's statements.
+    std::unordered_set<const DemiStmt*> stmt_emitted_ahead_;
 
     // Forward-declared calls: (bytecode offset of CALL operand, function name)
     // Patched after all functions are generated — enables calling functions
@@ -60,7 +103,12 @@ private:
     // Sub-generators
     void generate_function(const DemiFunction& func);
     void generate_stmt(const DemiStmt& stmt);
+    void generate_block(const std::vector<std::unique_ptr<DemiStmt>>& stmts);
     void generate_expr(const DemiExpr& expr, int dest_reg);
+    void emit_array_set(int arr_reg, int idx_reg, int val_reg);
+    void emit_array_get(int dest_reg, int arr_reg, int idx_reg);
+    void emit_array_new(int dest_reg, int size_reg);
+    bool is_string_expr(const DemiExpr& expr) const;
     
     // Allocate a register for a local variable
     int alloc_local(const std::string& name);

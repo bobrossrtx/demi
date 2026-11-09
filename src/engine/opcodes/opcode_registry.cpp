@@ -31,6 +31,8 @@ extern void handle_load(CPU& cpu, const std::vector<uint8_t>& program, bool& run
 extern void handle_loadr(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_storer(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_lea(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_lea_rodata(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_wide(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_store(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_swap(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_push(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
@@ -305,6 +307,8 @@ void OpcodeRegistry::initialize_handlers() {
     REGISTER_OPCODE(static_cast<uint8_t>(Opcode::PUSH_FLAG), handle_push_flag);
     REGISTER_OPCODE(static_cast<uint8_t>(Opcode::POP_FLAG), handle_pop_flag);
     REGISTER_OPCODE(static_cast<uint8_t>(Opcode::LEA), handle_lea);
+    REGISTER_OPCODE(static_cast<uint8_t>(Opcode::LEA_RODATA), handle_lea_rodata);
+    REGISTER_OPCODE(static_cast<uint8_t>(Opcode::WIDE), handle_wide);
     REGISTER_OPCODE(static_cast<uint8_t>(Opcode::SWAP), handle_swap);
     REGISTER_OPCODE(static_cast<uint8_t>(Opcode::IN), handle_in);
     REGISTER_OPCODE(static_cast<uint8_t>(Opcode::INB), handle_inb);

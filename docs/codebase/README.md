@@ -30,7 +30,7 @@ DemiEngine is organized into clearly defined modules, each with comprehensive do
 
 - Entry point and system initialization
 - Command-line argument parsing with validation
-- Execution mode management (hex, assembly, testing, GUI)
+- Execution mode management (hex, assembly, testing, REPL)
 - Integration of all subsystems
 
 ### [🧠 CPU Core System (`engine/cpu.*`)](modules/cpu.md)
@@ -183,6 +183,8 @@ make install
 ```
 src/                           # Source code
 ├── main.cpp                   # Application entry point
+├── repl.cpp                   # Demi language REPL
+├── step_debug.cpp             # Step-through debugger
 ├── config.hpp                 # Global configuration
 ├── assembler/                 # Assembly language system
 │   ├── lexer.hpp/cpp         # Token generation
@@ -190,22 +192,30 @@ src/                           # Source code
 │   ├── assembler.hpp/cpp     # Bytecode generation
 │   ├── ast.hpp               # Abstract syntax tree nodes
 │   ├── token.hpp             # Token type definitions
-│   └── opcodes.hpp           # Instruction mappings
-├── vhardware/                # Virtual hardware layer
+│   └── demi_assembler.hpp/cpp # Demi-language assembly bridge
+├── codegen/                   # DASM native code generation
+│   ├── disa_compiler.hpp/cpp # VM bytecode → x86/x64 translation
+│   ├── elf_emitter.hpp/cpp   # ELF object/executable output
+│   ├── x86_encoder.hpp/cpp   # x86 instruction encoding
+│   └── register_allocator.*  # Register allocation
+├── engine/                    # Virtual hardware layer
 │   ├── cpu.hpp/cpp           # CPU implementation
-│   ├── cpu_registers.hpp/cpp # Register architecture
-│   ├── cpu_flags.hpp         # Flag system definitions
+│   ├── cpu_registers.hpp     # Register architecture
 │   ├── device_manager.hpp/cpp# Device coordination
 │   ├── device_factory.hpp    # Device creation patterns
-│   ├── device.hpp            # Device interface
-│   └── opcodes/              # Instruction implementations
-├── debug/                    # Development and debugging tools
+│   ├── devices/              # Individual device implementations
+│   ├── opcodes/              # Instruction implementations
+│   └── syscalls.hpp          # INT 0x80 syscall mapping
+├── language/                  # Demi language frontend
+│   ├── lexer/ parser/ ast/ semantic/ # Frontend phases
+│   └── codegen/              # Demi → native code generation
+├── debug/                    # Logging and error handling
 │   ├── logger.hpp/cpp        # Logging framework
-│   └── gui.hpp/cpp           # Debug interface (ImGui)
+│   └── error_handler.*       # Structured error codes
 └── test/                     # Testing infrastructure
     ├── test_framework.hpp    # Test execution framework
     ├── test.hpp              # Test case definitions
-    └── unit_tests.cpp        # Comprehensive test suite
+    └── unit_tests.cpp        # Unit test suite
 
 docs/codebase/                # Technical documentation
 ├── README.md                 # This overview document

@@ -190,7 +190,14 @@ void SemanticAnalyzer::analyze_stmt(DemiStmt& stmt) {
             if (stmt.assign_target) analyze_expr(*stmt.assign_target);
             if (stmt.assign_value) {
                 DemiType val_type = analyze_expr(*stmt.assign_value);
-                stmt.assign_target->expr_type = std::make_unique<DemiType>(val_type);
+                // `a[i] = v` / `p.f = v`: the target's type stays what it was
+                // (an array or struct) — only mark that it's been written.
+                if (stmt.assign_target->kind == DemiExpr::Kind::Index ||
+                    stmt.assign_target->kind == DemiExpr::Kind::Member) {
+                    analyze_expr(*stmt.assign_target);
+                } else {
+                    stmt.assign_target->expr_type = std::make_unique<DemiType>(val_type);
+                }
             }
             break;
         default: break;
@@ -298,6 +305,22 @@ DemiType SemanticAnalyzer::analyze_expr(DemiExpr& expr) {
             if (expr.operand) {
                 DemiType t = analyze_expr(*expr.operand);
                 if (expr.unary_op == UnaryOp::Not) return DemiType(TypeKind::Primitive, "bool");
+                if (expr.unary_op == UnaryOp::Ref) {
+                    // &x → *T. Address-of works on any lvalue with a type.
+                    auto ptr = DemiType(TypeKind::Pointer, "*" + t.name);
+                    ptr.inner = std::make_unique<DemiType>(t);
+                    expr.expr_type = std::make_unique<DemiType>(ptr);
+                    return ptr;
+                }
+                if (expr.unary_op == UnaryOp::Deref) {
+                    // *p → T, requiring p : *T
+                    if (t.kind != TypeKind::Pointer || !t.inner) {
+                        error(0, 0, "Cannot dereference non-pointer type '" + t.name + "'");
+                        return DemiType(TypeKind::Primitive, "i32");
+                    }
+                    expr.expr_type = std::make_unique<DemiType>(*t.inner);
+                    return *t.inner;
+                }
                 return t;
             }
             return DemiType(TypeKind::Primitive, "i32");
@@ -305,7 +328,43 @@ DemiType SemanticAnalyzer::analyze_expr(DemiExpr& expr) {
         case DemiExpr::Kind::RegisterRead:
             // Register reads are always i64
             return DemiType(TypeKind::Primitive, "i64");
-        
+
+        case DemiExpr::Kind::LiteralArray: {
+            // `[]` → empty dynamic array; `[e0, e1, ...]` → array of the
+            // common element type. Elements are analyzed here.
+            if (expr.args.empty()) {
+                auto t = DemiType(TypeKind::Slice, "i32[]");
+                expr.expr_type = std::make_unique<DemiType>(t);
+                return t;
+            }
+            DemiType elem = DemiType(TypeKind::Primitive, "i32");
+            for (auto& e : expr.args) {
+                DemiType et = analyze_expr(*e);
+                if (et.kind == TypeKind::Slice) elem = et; // e.g. string elements
+            }
+            auto t = DemiType(TypeKind::Slice, elem.name + "[]");
+            expr.expr_type = std::make_unique<DemiType>(t);
+            return t;
+        }
+
+        case DemiExpr::Kind::Index: {
+            // a[i] — type is the element type of the indexed expression
+            if (!expr.left) {
+                error(0, 0, "Invalid index target");
+                return DemiType(TypeKind::Primitive, "i32");
+            }
+            DemiType base = analyze_expr(*expr.left);
+            if (expr.right) analyze_expr(*expr.right);
+            DemiType elem(TypeKind::Primitive, "i32");
+            if (base.inner) elem = *base.inner;
+            else if (base.kind == TypeKind::Slice && base.name.size() > 2 &&
+                     base.name.substr(base.name.size() - 2) == "[]") {
+                elem = DemiType(TypeKind::Primitive, base.name.substr(0, base.name.size() - 2));
+            }
+            expr.expr_type = std::make_unique<DemiType>(elem);
+            return elem;
+        }
+
         default:
             return DemiType(TypeKind::Primitive, "i32"); // fallback
     }
@@ -411,6 +470,17 @@ DemiType SemanticAnalyzer::type_from_typename(const std::string& name) {
 bool SemanticAnalyzer::types_compatible(const DemiType& a, const DemiType& b) {
     if (a.kind == TypeKind::Void || b.kind == TypeKind::Void) return true;
     if (a.kind == b.kind && a.name == b.name) return true;
+    // Pointer compatibility: *T vs *U where inner types are compatible;
+    // a null literal (0) assigns to any pointer.
+    if (a.kind == TypeKind::Pointer && b.kind == TypeKind::Pointer) {
+        if (a.inner && b.inner) return types_compatible(*a.inner, *b.inner);
+        return a.name == b.name;
+    }
+    if (a.kind == TypeKind::Pointer && b.kind == TypeKind::Primitive && b.name == "i32") {
+        // int literal 0 = null pointer
+        return true;
+    }
+    if (a.kind == TypeKind::Pointer || b.kind == TypeKind::Pointer) return false;
     // Numeric promotion: allow any arithmetic → arithmetic
     if (is_arithmetic(a) && is_arithmetic(b)) return true;
     return false;

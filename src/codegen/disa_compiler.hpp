@@ -14,6 +14,13 @@ private:
     static constexpr int32_t SPILL_SLOT_SIZE = 8;
     static constexpr int32_t SPILL_FRAME_SIZE = MAX_SAVED_REGISTER_BYTES +
                                                 static_cast<int32_t>(TOTAL_REGISTERS * SPILL_SLOT_SIZE);
+    // Pinned frame offsets for VM R0-R7 (argument/return registers). Every
+    // function allocates these slots FIRST (compile_program), so a caller's
+    // R0-R7 always sit at the same offsets — the shared INT80 runtime reads
+    // the CALLER's slots through the saved RBP chain.
+    static int32_t arg_slot_offset(uint8_t v) {
+        return -(MAX_SAVED_REGISTER_BYTES + (static_cast<int32_t>(v) + 1) * SPILL_SLOT_SIZE);
+    }
 
     X86Encoder encoder;
     RegisterAllocator reg_alloc;
@@ -43,6 +50,11 @@ private:
     std::unordered_map<uint8_t, VirtualRegState> reg_state_map;
     std::unordered_map<uint8_t, int32_t> spill_slots;
     std::unordered_map<uint8_t, bool> slot_contains_valid;
+    // Peephole constant tracking: last compile-time constant bound to a
+    // virtual register (and the physical register that holds it). Reset
+    // whenever the value could have changed.
+    std::unordered_map<uint8_t, X86Register> constant_regs_;
+    std::unordered_map<uint8_t, uint64_t> constant_values_;
     bool function_has_calls = false;
 
 public:
@@ -50,10 +62,13 @@ public:
 
     // Main compilation interface
     // bytecode_line_map: optional mapping of bytecode offsets to source lines (for DWARF)
+    // rodata: optional string pool appended after the INT80 runtime;
+    // LEA_RODATA offsets resolve against the start of this blob.
     std::vector<uint8_t> compile_program(const std::vector<uint8_t>& disa_bytecode,
                                          uint32_t entry_point = 0,
                                          const std::vector<std::pair<size_t, uint32_t>>* bytecode_line_map = nullptr,
-                                         bool is_64bit = true);
+                                         bool is_64bit = true,
+                                         const std::vector<uint8_t>* rodata = nullptr);
 
     // Get line entries generated during compilation (for DWARF .debug_line)
     const std::vector<std::pair<uint64_t, uint32_t>>& get_line_entries() const { return dwarf_line_entries; }
@@ -106,6 +121,7 @@ public:
     void translate_loadr(uint8_t dst_reg, uint8_t addr_reg);
     void translate_storer(uint8_t addr_reg, uint8_t src_reg);
     void translate_lea(uint8_t dst_reg, uint32_t addr);
+    void translate_lea_rodata(uint8_t dst_reg, uint32_t rodata_offset);
     void translate_swap(uint8_t reg, uint8_t addr_reg);
 
     // I/O operations
@@ -188,6 +204,30 @@ private:
     // INT 0x80 syscall translation
     void translate_int80();
 
+    // Shared INT80 runtime: emitted once per program after all translated
+    // code. Each INT80 site passes its own RBP in RAX and calls this
+    // routine; the routine reads/writes the caller's pinned R0-R7 slots
+    // through that base.
+    void emit_int80_runtime();
+    X86Encoder::Label int80_runtime_label_;
+    bool int80_runtime_emitted_ = false;
+    bool int80_used_ = false;
+    // .rodata blob (item 2): LEA_RODATA instructions reference offsets into
+    // a pool appended after the INT80 runtime. Because the runtime size is
+    // unknown at LEA-emit time, each site records a fixup patched after the
+    // final layout: {position_of_rel32, rodata_offset}.
+    struct RodataFixup { size_t rel32_pos; uint64_t rodata_offset; };
+    std::vector<RodataFixup> rodata_fixups_;
+    bool rodata_used_ = false;
+    size_t rodata_min_size_ = 0;
+    // WIDE prefix latch (item 6): set by the WIDE opcode, consumed by the
+    // next LOAD/STORE/SWAP to select native dword memory access.
+    bool wide_pending_ = false;
+
+public:
+    bool rodata_used() const { return rodata_used_; }
+    size_t rodata_min_size() const { return rodata_min_size_; }
+
     // Register management helpers used by syscall translation
     void flush_register(uint8_t virt_reg);
     void flush_all_registers();
@@ -201,6 +241,24 @@ private:
     // Immediate extraction helpers
     uint32_t read_imm32(const uint8_t* ptr) const;
     uint64_t read_imm64_ptr(const uint8_t* ptr) const;
+
+    // 4-byte load/store composition against the VM memory base (RSI):
+    // load32  → dst = dword at [RSI + vm_offset] (zero-extended)
+    // store32 → dword from src stored little-endian at [RSI + vm_offset]
+    void emit_load32_vm(X86Register dst, uint32_t vm_offset);
+    void emit_store32_vm(uint32_t vm_offset, X86Register src);
+
+    // Native heap arena resolution (INT80 runtime only):
+    // The _start stub mmaps 1 MiB and stores its base at [RSI+0x1FF8].
+    // VM addresses >= HEAP_ARENA_BASE (0x10000) resolve to
+    //   arena_base + (vm_addr - HEAP_ARENA_BASE);
+    // lower addresses resolve to RSI + vm_addr (stack buffer).
+    // emit_resolve_vm_addr(dst, vm_reg):
+    //   dst = real pointer for the VM address in vm_reg. Clobbers dst.
+    static constexpr uint32_t HEAP_ARENA_BASE = 0x10000;
+    static constexpr int32_t  ARENA_BASE_SLOT = 0x1FF8; // [RSI+slot] = arena base
+    static constexpr int32_t  HEAP_TOP_SLOT   = 0x1FF0; // [RSI+slot] = heap top (arena offset)
+    void emit_resolve_vm_addr(X86Register dst, X86Register vm_reg);
 
     void begin_fpu_sequence();
     void finish_fpu_sequence();

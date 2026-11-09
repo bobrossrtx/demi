@@ -332,6 +332,58 @@ void X86Encoder::emit_mov_reg_mem(X86Register dst, X86Register base, int32_t off
     }
 }
 
+void X86Encoder::emit_mov_reg_mem32(X86Register dst, X86Register base, int32_t offset) {
+    // MOV r32, r/m32: no REX.W (zero-extends into the full 64-bit register)
+    emit_rex(false, static_cast<uint8_t>(dst) >= 8, false, static_cast<uint8_t>(base) >= 8);
+    code_buffer.push_back(0x8B);
+
+    uint8_t base_modrm = reg_to_modrm(base);
+    bool needs_sib = (base_modrm == 4);
+
+    if (offset == 0 && base != X86Register::RBP && !needs_sib) {
+        emit_modrm(0b00, reg_to_modrm(dst), base_modrm);
+    } else if (offset == 0 && needs_sib) {
+        emit_modrm(0b00, reg_to_modrm(dst), 4);
+        code_buffer.push_back(0x24);
+    } else if (offset >= -128 && offset <= 127) {
+        emit_modrm(0b01, reg_to_modrm(dst), needs_sib ? 4 : base_modrm);
+        if (needs_sib) code_buffer.push_back(0x24);
+        code_buffer.push_back(static_cast<uint8_t>(offset));
+    } else {
+        emit_modrm(0b10, reg_to_modrm(dst), needs_sib ? 4 : base_modrm);
+        if (needs_sib) code_buffer.push_back(0x24);
+        for (int i = 0; i < 4; i++) {
+            code_buffer.push_back((offset >> (i * 8)) & 0xFF);
+        }
+    }
+}
+
+void X86Encoder::emit_mov_mem32_reg(X86Register base, int32_t offset, X86Register src) {
+    // MOV r/m32, r32: no REX.W
+    emit_rex(false, static_cast<uint8_t>(src) >= 8, false, static_cast<uint8_t>(base) >= 8);
+    code_buffer.push_back(0x89);
+
+    uint8_t base_modrm = reg_to_modrm(base);
+    bool needs_sib = (base_modrm == 4);
+
+    if (offset == 0 && base != X86Register::RBP && !needs_sib) {
+        emit_modrm(0b00, reg_to_modrm(src), base_modrm);
+    } else if (offset == 0 && needs_sib) {
+        emit_modrm(0b00, reg_to_modrm(src), 4);
+        code_buffer.push_back(0x24);
+    } else if (offset >= -128 && offset <= 127) {
+        emit_modrm(0b01, reg_to_modrm(src), needs_sib ? 4 : base_modrm);
+        if (needs_sib) code_buffer.push_back(0x24);
+        code_buffer.push_back(static_cast<uint8_t>(offset));
+    } else {
+        emit_modrm(0b10, reg_to_modrm(src), needs_sib ? 4 : base_modrm);
+        if (needs_sib) code_buffer.push_back(0x24);
+        for (int i = 0; i < 4; i++) {
+            code_buffer.push_back((offset >> (i * 8)) & 0xFF);
+        }
+    }
+}
+
 void X86Encoder::emit_movzx_reg_mem8(X86Register dst, X86Register base, int32_t offset) {
     emit_rex(true, static_cast<uint8_t>(dst) >= 8, false, static_cast<uint8_t>(base) >= 8);
     code_buffer.push_back(0x0F);
@@ -524,6 +576,27 @@ void X86Encoder::emit_call_rel32(int32_t offset) {
     code_buffer.push_back(0xE8);   // CALL rel32
     for (int i = 0; i < 4; i++) {
         code_buffer.push_back((offset >> (i * 8)) & 0xFF);
+    }
+}
+
+void X86Encoder::emit_call_label(Label& label) {
+    if (label.bound) {
+        int32_t offset = static_cast<int32_t>(label.position - (code_buffer.size() + 5));
+        emit_call_rel32(offset);
+    } else {
+        // Forward reference - save position for later patching
+        label.unresolved_jumps.push_back(code_buffer.size() + 1);
+        emit_call_rel32(0);
+    }
+}
+
+void X86Encoder::emit_lea_rip_rel32(X86Register dst, int32_t rel) {
+    // LEA r64, [rip+rel32]: REX.W 8D /r with mod=00 rm=101 (RIP-relative)
+    emit_rex(true, static_cast<uint8_t>(dst) >= 8, false, false);
+    code_buffer.push_back(0x8D);
+    emit_modrm(0b00, reg_to_modrm(dst), 0b101);
+    for (int i = 0; i < 4; i++) {
+        code_buffer.push_back((rel >> (i * 8)) & 0xFF);
     }
 }
 

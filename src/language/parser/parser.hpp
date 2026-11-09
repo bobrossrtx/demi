@@ -60,6 +60,7 @@ private:
     std::unique_ptr<DemiExpr> parse_precedence(int min_precedence);
     std::unique_ptr<DemiExpr> parse_primary();
     std::unique_ptr<DemiExpr> parse_struct_literal(const std::string& name);
+    std::unique_ptr<DemiExpr> parse_array_literal();
 
     // Pratt parser helpers
     struct ParseRule {

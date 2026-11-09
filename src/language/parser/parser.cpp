@@ -71,7 +71,9 @@ std::unique_ptr<DemiModule> Parser::parse() {
                 else if (check(TokenType::KW_ENUM))
                     mod->enums.push_back(parse_enum(true));
                 else {
-                    errors_.push_back("Expected fn/struct/enum after pub");
+                    errors_.push_back("Expected fn/struct/enum after pub at line "
+                                      + std::to_string(peek().line) + ":" + std::to_string(peek().column)
+                                      + " (got '" + peek().lexeme + "')");
                     synchronize();
                 }
             } else if (check(TokenType::KW_FN)) {
@@ -81,7 +83,9 @@ std::unique_ptr<DemiModule> Parser::parse() {
             } else if (check(TokenType::KW_ENUM)) {
                 mod->enums.push_back(parse_enum(false));
             } else {
-                errors_.push_back("Unexpected token: " + std::string(token_type_name(peek().type)));
+                errors_.push_back("Unexpected token " + std::string(token_type_name(peek().type))
+                                  + " '" + peek().lexeme + "' at line "
+                                  + std::to_string(peek().line) + ":" + std::to_string(peek().column));
                 advance();
             }
         } catch (const std::runtime_error&) {
@@ -443,7 +447,8 @@ std::unique_ptr<DemiExpr> Parser::parse_precedence(int min_prec) {
     auto token = peek();  // don't advance — prefix function handles it
     auto prefix_fn = get_rule(token.type).prefix;
     if (!prefix_fn) {
-        errors_.push_back("Expected expression at line " + std::to_string(token.line));
+        errors_.push_back("Expected expression, got '" + token.lexeme + "' at line "
+                          + std::to_string(token.line) + ":" + std::to_string(token.column));
         advance(); // skip the unexpected token
         return DemiExpr::make_literal_int(0, "0");
     }
@@ -478,6 +483,7 @@ std::unique_ptr<DemiExpr> Parser::parse_primary() {
         case TokenType::KW_TRUE:     return DemiExpr::make_literal_bool(true);
         case TokenType::KW_FALSE:    return DemiExpr::make_literal_bool(false);
         case TokenType::KW_NULL:     return DemiExpr::make_literal_int(0, "null");
+        case TokenType::DELIM_LBRACKET: return parse_array_literal();
         case TokenType::IDENTIFIER: {
             // Check for struct literal: Name { field: val, ... }
             // Suppressed inside for-in iterable context, where `for let v in a {`
@@ -507,9 +513,24 @@ std::unique_ptr<DemiExpr> Parser::parse_primary() {
             return expr;
         }
         default:
-            errors_.push_back("Unexpected token in expression: " + std::string(token_type_name(token.type)));
+            errors_.push_back("Unexpected token in expression " + std::string(token_type_name(token.type))
+                              + " '" + token.lexeme + "' at line "
+                              + std::to_string(token.line) + ":" + std::to_string(token.column));
             return DemiExpr::make_literal_int(0, "0");
     }
+}
+
+// Array literal: [] (empty, grows on first indexed write) or [e0, e1, ...]
+// Called from parse_primary after it has already advanced past '['.
+std::unique_ptr<DemiExpr> Parser::parse_array_literal() {
+    auto expr = std::make_unique<DemiExpr>();
+    expr->kind = DemiExpr::Kind::LiteralArray;
+    if (!check(TokenType::DELIM_RBRACKET)) {
+        do { expr->args.push_back(parse_expression()); }
+        while (match(TokenType::OP_COMMA));
+    }
+    consume(TokenType::DELIM_RBRACKET, "Expected ']'");
+    return expr;
 }
 
 std::unique_ptr<DemiExpr> Parser::parse_struct_literal(const std::string& name) {
@@ -582,6 +603,7 @@ Parser::ParseRule Parser::get_rule(TokenType type) {
         case TokenType::LIT_STRING: case TokenType::LIT_CHAR:
         case TokenType::KW_TRUE: case TokenType::KW_FALSE: case TokenType::KW_NULL:
         case TokenType::IDENTIFIER: case TokenType::DELIM_LPAREN:
+        case TokenType::DELIM_LBRACKET:
         case TokenType::OP_AT: case TokenType::KW_REGISTER:
             rule.prefix = [this]() { return parse_primary(); };
             break;
@@ -673,7 +695,9 @@ Parser::ParseRule Parser::get_rule(TokenType type) {
                 if (is_id || is_kw) {
                     advance();
                 } else {
-                    errors_.push_back("Expected member name after '.'");
+                    errors_.push_back("Expected member name after '.' at line "
+                                      + std::to_string(member.line) + ":" + std::to_string(member.column)
+                                      + " (got '" + member.lexeme + "')");
                     return obj;
                 }
                 auto e = std::make_unique<DemiExpr>();

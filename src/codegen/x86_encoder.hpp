@@ -84,8 +84,10 @@ public:
 
     // Memory operations
     void emit_mov_reg_mem(X86Register dst, X86Register base, int32_t offset = 0);
+    void emit_mov_reg_mem32(X86Register dst, X86Register base, int32_t offset = 0);
     void emit_movzx_reg_mem8(X86Register dst, X86Register base, int32_t offset = 0);
     void emit_mov_mem_reg(X86Register base, int32_t offset, X86Register src);
+    void emit_mov_mem32_reg(X86Register base, int32_t offset, X86Register src);
     void emit_mov_mem8_reg8(X86Register base, int32_t offset, X86Register src);
 
     // Stack operations
@@ -106,7 +108,16 @@ public:
     void emit_jno_rel32(int32_t offset);
     void emit_js_rel32(int32_t offset);
     void emit_jns_rel32(int32_t offset);
+    // Label/jump management for forward references
+    struct Label {
+        size_t position;
+        bool bound;
+        std::vector<size_t> unresolved_jumps;
+    };
+
     void emit_call_rel32(int32_t offset);
+    void emit_call_label(Label& label);
+    void emit_lea_rip_rel32(X86Register dst, int32_t rel); // LEA r64, [rip+rel32]
     void emit_ret();
 
     // String operations
@@ -125,18 +136,12 @@ public:
     void emit_raw_bytes(const uint8_t* data, size_t len) {
         code_buffer.insert(code_buffer.end(), data, data + len);
     }
+    void patch_byte(size_t pos, uint8_t byte) { code_buffer[pos] = byte; }
 
     // Code buffer management
     const std::vector<uint8_t>& get_code() const { return code_buffer; }
     void clear() { code_buffer.clear(); }
     size_t size() const { return code_buffer.size(); }
-
-    // Label/jump management for forward references
-    struct Label {
-        size_t position;
-        bool bound;
-        std::vector<size_t> unresolved_jumps;
-    };
 
     Label create_label();
     void bind_label(Label& label);

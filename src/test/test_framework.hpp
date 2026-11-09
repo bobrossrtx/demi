@@ -728,6 +728,8 @@ public:
         }
     }
 
+    size_t test_count() const { return tests_.size(); }
+
     std::vector<TestResult> run_all() {
         return run_filtered("");
     }

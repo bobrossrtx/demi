@@ -2,8 +2,9 @@
 
 ## Overview
 
-**Currently implemented**: 133 opcodes (per `--version`; see
-[OPCODE_STATUS.md](OPCODE_STATUS.md) for the categorized table)
+**Currently implemented**: 249 dispatchable opcodes of 256 defined
+(per `--version`; see [OPCODE_STATUS.md](OPCODE_STATUS.md) for the
+categorized table)
 
 - Core opcodes: arithmetic, memory, control flow, stack, bitwise, I/O
 - 16 64-bit opcodes (ADD64 through MOD64)

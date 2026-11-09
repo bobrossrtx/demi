@@ -25,6 +25,7 @@ namespace fs = std::experimental::filesystem;
 #include "engine/vfs.hpp"
 #include "engine/cpu.hpp"
 #include "engine/device_factory.hpp"
+#include "engine/system_info.hpp"
 
 // Include the debug framework
 #include "debug/debug_handler.hpp"
@@ -717,14 +718,23 @@ public:
                 
                 // Engine capabilities
                 std::cout << "\nEngine Capabilities:\n";
-                std::cout << "  Registers:         134 (GP: 16, FPU: 8, XMM: 16, Misc)\n";
-                std::cout << "  Opcodes:           133 implemented (24 reserved)\n";
+                std::cout << "  Registers:         " << DemiVersionInfo::REGISTER_COUNT
+                          << " (GP: 16, FPU: 8, XMM: 16, Control/Debug/Misc)\n";
+                std::cout << "  Opcodes:           " << DemiVersionInfo::OPCODES_DEFINED
+                          << " defined, " << DemiVersionInfo::OPCODES_DISPATCHABLE
+                          << " dispatchable";
+                if constexpr (DemiVersionInfo::OPCODES_RESERVED > 0) {
+                    std::cout << " (" << DemiVersionInfo::OPCODES_RESERVED << " reserved byte values)";
+                }
+                std::cout << "\n";
                 std::cout << "  SIMD Support:      " << (DEMI_SIMD_SUPPORT ? "Enabled" : "Disabled") << "\n";
-                std::cout << "  FPU Support:       Enabled (23+ operations)\n";
+                std::cout << "  FPU Support:       Enabled (" << DemiVersionInfo::FPU_OPERATIONS << " operations)\n";
                 std::cout << "  Preprocessor:      " << (DEMI_PREPROCESSOR_SUPPORT ? "Enabled" : "Disabled") << "\n";
                 std::cout << "  Include Support:   " << (DEMI_INCLUDE_SUPPORT ? "Enabled" : "Disabled") << "\n";
-                std::cout << "  Max Memory:        4 GB\n";
-                std::cout << "  Test Framework:    322 tests (100% passing)\n";
+                std::cout << "  Max Memory:        "
+                          << (DEMI_MAX_MEMORY_SIZE / (1024ULL * 1024 * 1024)) << " GB (configurable via --memory)\n";
+                std::cout << "  Test Framework:    " << TestFramework::instance().test_count()
+                          << " unit tests registered\n";
                 std::cout << std::endl;
                 show_version = true;
             });
@@ -1006,6 +1016,21 @@ public:
         parser.add_action_arg("x64", "-x64", "", "Force x64 (64-bit) mode", "Execution",
             [this]() { Config::architecture = Architecture::X64; });
 
+        // Memory size argument (supports bytes, K/KB, M/MB, G/GB, percent of
+        // available memory, or "auto"/"max"; clamped to [256B, 64MB] by the CPU)
+        parser.add_value_arg("memory", "--memory", "-mem", "Set VM memory size (e.g. 1MB, 16M, 512KB, 50%, auto, max; default: 1MB, max 4GB)", "Execution",
+            [this](const std::string& value) {
+                try {
+                    Config::memory_size = DemiSystem::SystemInfo::parse_memory_size(value);
+                    Config::memory_mode = (value == "auto" || value == "system" || value == "max")
+                        ? MemorySizeMode::AUTO : MemorySizeMode::FIXED;
+                    Config::memory_size_str = value;
+                } catch (const std::exception& e) {
+                    std::cerr << "Error: " << e.what() << std::endl;
+                    exit(1);
+                }
+            });
+
         // Test filter argument for tests
         parser.add_value_arg("test_filter", "--test-filter", "", "Filter test output (all|fails|success)", "Testing",
             [this](const std::string& value) {
@@ -1243,7 +1268,7 @@ public:
         outfile << "    Config::debug = false;\n";
         outfile << "    Config::verbose = false;\n\n";
         outfile << "    // Initialize CPU\n";
-        outfile << "    CPU cpu;\n";
+        outfile << "    CPU cpu(" << resolve_memory_size() << ");\n";
         outfile << "    cpu.reset();\n\n";
         outfile << "    // Initialize devices silently\n";
         outfile << "    silent_initialize_devices();\n\n";
@@ -1330,7 +1355,7 @@ public:
     void run() {
         if (show_help) return;
         if (show_version) return;
-
+        had_failure_ = false;
         // Handle test mode first
         // Config::running_tests is a runtime toggle (--test flag).
         // When disabled, test-mode code paths are skipped — intentional.
@@ -1360,7 +1385,7 @@ public:
             return;
         }
 
-        CPU cpu;
+        CPU cpu(resolve_memory_size());
         cpu.reset();
         // ── Sandbox setup ──
         std::unique_ptr<demi::sandbox::SyscallDispatcher> _sandbox_disp;
@@ -1442,6 +1467,20 @@ private:
     std::string data;
     bool show_help = false;
     bool show_version = false;
+    bool had_failure_ = false;
+
+public:
+    // Exit status for the process: 0 = success, 1 = any compile/assembly/runtime error
+    int exit_code() const { return had_failure_ ? 1 : 0; }
+
+    // Resolve the configured VM memory size (applies --memory; auto sizes
+    // from host RAM). Clamping to the engine limits happens in the CPU ctor.
+    static size_t resolve_memory_size() {
+        if (Config::memory_mode == MemorySizeMode::AUTO) {
+            return DemiSystem::SystemInfo::parse_memory_size(Config::memory_size_str);
+        }
+        return Config::memory_size;
+    }
 
     // Helper to load hex bytes from file
     bool load_program_file(const std::string& path, std::vector<uint8_t>& out) {
@@ -1507,24 +1546,29 @@ private:
             auto tokens = lexer.tokenize();
             if (lexer.has_errors()) {
                 for (auto& e : lexer.get_errors()) std::cerr << "Lexer: " << e << std::endl;
+                had_failure_ = true;
                 return;
             }
             Parser parser(std::move(tokens));
             auto mod = parser.parse();
             if (parser.has_errors()) {
                 for (auto& e : parser.get_errors()) std::cerr << "Parse: " << e << std::endl;
+                had_failure_ = true;
                 return;
             }
             SemanticAnalyzer sema;
             sema.analyze(*mod);
             if (sema.has_errors()) {
                 for (auto& e : sema.get_errors()) std::cerr << "Semantic: " << e.message << std::endl;
+                had_failure_ = true;
                 return;
             }
             IRGenerator codegen;
+            codegen.set_native_target(Config::compile_only);
             auto result = codegen.generate(*mod);
             if (!codegen.get_errors().empty()) {
                 for (auto& e : codegen.get_errors()) std::cerr << "Codegen: " << e << std::endl;
+                had_failure_ = true;
                 return;
             }
             
@@ -1538,12 +1582,12 @@ private:
                 std::string output_name = Config::output_name.empty()
                     ? fs::path(Config::assembly_file).stem().string()
                     : Config::output_name;
-                compile_dem_to_native(Config::assembly_file, output_name, result);
+                compile_dem_to_native(Config::assembly_file, output_name, result, Config::debug_info);
                 return;
             }
             
             // Execute on VM
-            CPU cpu;
+            CPU cpu(resolve_memory_size());
             cpu.reset();
             initialize_devices(&cpu);  // register console, devices
             cpu.execute(result.bytecode, 0);
@@ -1561,6 +1605,7 @@ private:
             for (const auto& error : assembler.get_errors()) {
                 std::cerr << "  " << error << std::endl;
             }
+            had_failure_ = true;
             return;
         }
 
@@ -1739,13 +1784,16 @@ private:
                 print_compile_detail(fmt::format("[CG ] generated code   : {} bytes (0x{:X})", native_code.size(), native_code.size()));
             }
 
-            // Wrap in ELF executable
+            // Wrap in ELF executable — .rodata covers the string pool the
+            // compiler appended after the code (0 for .asm images).
             CodeGen::ELFEmitter elf_emitter;
+            elf_emitter.set_vm_memory_size(resolve_memory_size());
             std::vector<uint8_t> elf_data;
             if (is_64bit) {
                 elf_data = elf_emitter.generate_executable(native_code, "_start",
                     Config::debug_info, Config::assembly_file,
-                    Config::debug_info ? &compiler.get_line_entries() : nullptr);
+                    Config::debug_info ? &compiler.get_line_entries() : nullptr,
+                    compiler.rodata_used() ? compiler.rodata_min_size() : 0);
             } else {
                 elf_data = elf_emitter.generate_executable_32(native_code);
             }
@@ -1769,7 +1817,7 @@ private:
         }
 
         // Initialize CPU and devices
-        CPU cpu;
+        CPU cpu(resolve_memory_size());
         cpu.reset();
         // ── Sandbox setup ──
         std::unique_ptr<demi::sandbox::SyscallDispatcher> _sandbox_disp;
@@ -1873,5 +1921,5 @@ private:
 int main(int argc, char *argv[]) {
     DemiApp app(argc, argv);
     app.run();
-    return 0;
+    return app.exit_code();
 }

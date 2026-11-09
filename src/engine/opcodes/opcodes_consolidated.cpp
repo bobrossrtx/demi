@@ -403,7 +403,7 @@ void handle_call(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     }
 
     // Push old FP
-    uint32_t sp = cpu.get_sp() - 4;
+    uint64_t sp = cpu.get_sp() - 4;
     cpu.set_sp(sp);
     cpu.get_registers()[4] = sp;
     cpu.write_mem32(sp, cpu.get_fp());
@@ -1076,13 +1076,13 @@ void handle_load(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     // LOAD reg, addr
     // Supports variable address size based on CPU mode (4 bytes for 32-bit, 8 bytes for 64-bit)
     size_t addr_size = cpu.get_address_size();
-    
+
     if (cpu.get_pc() + 1 + addr_size < program.size()) {
         uint8_t reg = program[cpu.get_pc() + 1];
-        
+
         // Read address using helper that respects CPU mode
         uint64_t addr = cpu.read_address_from_program(program, cpu.get_pc() + 2);
-        
+
         // Check register bounds
         if (reg >= DemiEngine_Registers::TOTAL_REGISTERS) {
             std::string context = fmt::format("Register R{} out of range (0-{})", reg, DemiEngine_Registers::TOTAL_REGISTERS - 1);
@@ -1100,11 +1100,29 @@ void handle_load(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
             return;
         }
         // Debug-only additional validation
-        cpu.validate_memory_read(static_cast<uint32_t>(addr), 1);
-        
-        // Load value from memory address into destination register
-        cpu.set_register_mode_aware(static_cast<Register>(reg), cpu.get_memory()[addr]);
-        
+        cpu.validate_memory_read(addr, 1);
+
+        // WIDE prefix (item 6): load a 4-byte little-endian dword instead
+        // of a single byte. Self-clears after this instruction.
+        if (cpu.is_wide_pending()) {
+            cpu.set_wide_pending(false);
+            if (addr + 4 > cpu.get_memory().size()) {
+                std::string context = fmt::format("Attempted WIDE read at 0x{:X}..0x{:X}", addr, addr + 3);
+                std::string message = "Memory read out of bounds in WIDE LOAD";
+                ErrorHandler::instance().report_runtime(ErrorCode::CPU_MEMORY_OUT_OF_BOUNDS, message, cpu.get_pc(), context);
+                running = false;
+                return;
+            }
+            uint32_t v = 0;
+            for (int i = 0; i < 4; i++) {
+                v |= static_cast<uint32_t>(cpu.get_memory()[addr + i]) << (i * 8);
+            }
+            cpu.set_register_mode_aware(static_cast<Register>(reg), v);
+        } else {
+            // Load value from memory address into destination register
+            cpu.set_register_mode_aware(static_cast<Register>(reg), cpu.get_memory()[addr]);
+        }
+
         cpu.set_pc(cpu.get_pc() + 2 + addr_size);
     } else {
         running = false;
@@ -1141,8 +1159,9 @@ void handle_loadr(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
         // Get the address from the address register
         // Use the canonical 64-bit register array — the legacy 32-bit mirror only
         // holds R0-R7, and reading past it is heap garbage for R8+ addresses.
-        uint32_t addr = static_cast<uint32_t>(cpu.get_registers_64()[addr_reg]);
-        
+        // Addresses are 64-bit (see CPU addressing model in cpu.hpp).
+        uint64_t addr = cpu.get_registers_64()[addr_reg];
+
         // Check memory bounds
         if (addr >= cpu.get_memory().size()) {
             std::string context = fmt::format("Attempted read at 0x{:X}, memory range: 0x0000-0x{:X}", addr, cpu.get_memory().size() - 1);
@@ -1153,7 +1172,27 @@ void handle_loadr(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
         }
         // Debug-only additional validation
         cpu.validate_memory_read(addr, 1);
-        
+
+        // WIDE prefix (item 6): load a 4-byte LE dword instead of a byte.
+        if (cpu.is_wide_pending()) {
+            cpu.set_wide_pending(false);
+            if (addr + 4 > cpu.get_memory().size()) {
+                std::string context = fmt::format("Attempted WIDE read at 0x{:X}..0x{:X}", addr, addr + 3);
+                std::string message = "Memory read out of bounds in WIDE LOADR";
+                ErrorHandler::instance().report_runtime(ErrorCode::CPU_MEMORY_OUT_OF_BOUNDS, message, cpu.get_pc(), context);
+                running = false;
+                return;
+            }
+            uint32_t v = 0;
+            for (int i = 0; i < 4; i++) {
+                v |= static_cast<uint32_t>(cpu.get_memory()[addr + i]) << (i * 8);
+            }
+            cpu.set_register_mode_aware(static_cast<Register>(dest_reg), v);
+            cpu.set_pc(cpu.get_pc() + 3);
+            cpu.print_state("LOADR");
+            return;
+        }
+
         // Load value from memory address into destination register
         // LOADR loads a single byte, so we need to zero-extend it properly
         uint8_t byte_value = cpu.get_memory()[addr];
@@ -1199,8 +1238,9 @@ void handle_storer(CPU& cpu, const std::vector<uint8_t>& program, bool& running)
         // Get the address from the address register
         // Use the canonical 64-bit register array — the legacy 32-bit mirror only
         // holds R0-R7, and reading past it is heap garbage for R8+ addresses.
-        uint32_t addr = static_cast<uint32_t>(cpu.get_registers_64()[addr_reg]);
-        
+        // Addresses are 64-bit (see CPU addressing model in cpu.hpp).
+        uint64_t addr = cpu.get_registers_64()[addr_reg];
+
         // Check memory bounds
         if (addr >= cpu.get_memory().size()) {
             std::string context = fmt::format("Attempted write at 0x{:X}, memory range: 0x0000-0x{:X}", addr, cpu.get_memory().size() - 1);
@@ -1211,7 +1251,26 @@ void handle_storer(CPU& cpu, const std::vector<uint8_t>& program, bool& running)
         }
         // Debug-only additional validation
         cpu.validate_memory_write(addr, 1);
-        
+
+        // WIDE prefix (item 6): store a 4-byte LE dword instead of a byte.
+        if (cpu.is_wide_pending()) {
+            cpu.set_wide_pending(false);
+            if (addr + 4 > cpu.get_memory().size()) {
+                std::string context = fmt::format("Attempted WIDE write at 0x{:X}..0x{:X}", addr, addr + 3);
+                std::string message = "Memory write out of bounds in WIDE STORER";
+                ErrorHandler::instance().report_runtime(ErrorCode::CPU_MEMORY_OUT_OF_BOUNDS, message, cpu.get_pc(), context);
+                running = false;
+                return;
+            }
+            uint32_t v = static_cast<uint32_t>(cpu.get_register_mode_aware(static_cast<Register>(value_reg)));
+            for (int i = 0; i < 4; i++) {
+                cpu.get_memory()[addr + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFF);
+            }
+            cpu.set_pc(cpu.get_pc() + 3);
+            cpu.print_state("STORER");
+            return;
+        }
+
         // Store value from value_reg into memory address
         cpu.get_memory()[addr] = static_cast<uint8_t>(cpu.get_register_mode_aware(static_cast<Register>(value_reg)) & 0xFF);
         cpu.set_pc(cpu.get_pc() + 3);
@@ -1259,6 +1318,27 @@ void handle_load_imm(CPU& cpu, const std::vector<uint8_t>& program, bool& runnin
 }
 
 // Implementation for LEA (Load Effective Address)
+void handle_wide(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+    // WIDE prefix (item 6): the next LOAD/STORE/SWAP accesses a 4-byte
+    // little-endian dword. Latch the flag; the memory instruction clears it.
+    cpu.set_wide_pending(true);
+    cpu.set_pc(cpu.get_pc() + 1);
+}
+
+void handle_lea_rodata(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+    // LEA_RODATA reg, imm32 — native-image string/rodata address.
+    // On the VM there is no rodata section: the register reads 0 and the
+    // instruction is skipped (6 bytes: opcode + reg + imm32).
+    constexpr size_t kInstrSize = 6;
+    if (cpu.get_pc() + 1 < program.size()) {
+        uint8_t reg = program[cpu.get_pc() + 1];
+        if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
+            cpu.set_register_mode_aware(static_cast<Register>(reg), 0);
+        }
+    }
+    cpu.set_pc(cpu.get_pc() + kInstrSize);
+}
+
 void handle_lea(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     // LEA always uses 32-bit addresses (4 bytes) regardless of CPU mode
     const size_t addr_size = 4;
@@ -1536,7 +1616,8 @@ void handle_outstr(CPU& cpu, const std::vector<uint8_t>& program, bool& running)
 
         if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
             // Build string from memory starting at address in register
-            uint32_t addr = cpu.get_register_32(static_cast<Register>(reg));
+            // Addresses are 64-bit (see CPU addressing model in cpu.hpp)
+            uint64_t addr = cpu.get_register_64(static_cast<Register>(reg));
             std::string str;
             for (size_t i = addr; i < cpu.get_memory().size() && cpu.get_memory()[i] != 0; ++i) {
                 str += static_cast<char>(cpu.get_memory()[i]);
@@ -1714,7 +1795,7 @@ void handle_push_arg(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& prog
         pc, cpu.get_sp(), static_cast<int>(reg), cpu.get_registers()[reg]
     ), DebugLevel::DETAIL);
 
-    uint32_t sp = cpu.get_sp() - 4;
+    uint64_t sp = cpu.get_sp() - 4;
     cpu.set_sp(sp);
     cpu.get_registers()[4] = sp;
     cpu.write_mem32(sp, cpu.get_registers()[reg]);
@@ -1795,7 +1876,7 @@ void handle_push_flag(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& pro
 // Implementation from ret.cpp
 void handle_ret(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc();
-    uint32_t sp = cpu.get_sp();
+    uint64_t sp = cpu.get_sp();
 
     DebugHandler::instance().report(DebugCategory::CPU_STACK, fmt::format(
         "[PC=0x{:04X}] [RET] SP={} Restoring FP and popping return address",
@@ -1974,11 +2055,11 @@ void handle_shr(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 void handle_store(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     // STORE reg, addr
     size_t addr_size = cpu.get_address_size();
-    
+
     if (cpu.get_pc() + 1 + addr_size < program.size()) {
         uint8_t reg = program[cpu.get_pc() + 1];
         uint64_t addr = cpu.read_address_from_program(program, cpu.get_pc() + 2);
-        
+
         // Check register bounds
         if (reg >= DemiEngine_Registers::TOTAL_REGISTERS) {
             std::string context = fmt::format("Register R{} out of range (0-{})", reg, DemiEngine_Registers::TOTAL_REGISTERS - 1);
@@ -1996,10 +2077,27 @@ void handle_store(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
             return;
         }
         // Debug-only additional validation
-        cpu.validate_memory_write(static_cast<uint32_t>(addr), 1);
-        
-        // STORE writes the lower byte of the register to memory
-        cpu.get_memory()[addr] = static_cast<uint8_t>(cpu.get_register_mode_aware(static_cast<Register>(reg)) & 0xFF);
+        cpu.validate_memory_write(addr, 1);
+
+        // WIDE prefix (item 6): store the register as a 4-byte little-endian
+        // dword. Self-clears after this instruction.
+        if (cpu.is_wide_pending()) {
+            cpu.set_wide_pending(false);
+            if (addr + 4 > cpu.get_memory().size()) {
+                std::string context = fmt::format("Attempted WIDE write at 0x{:X}..0x{:X}", addr, addr + 3);
+                std::string message = "Memory write out of bounds in WIDE STORE";
+                ErrorHandler::instance().report_runtime(ErrorCode::CPU_MEMORY_OUT_OF_BOUNDS, message, cpu.get_pc(), context);
+                running = false;
+                return;
+            }
+            uint32_t v = static_cast<uint32_t>(cpu.get_register_mode_aware(static_cast<Register>(reg)));
+            for (int i = 0; i < 4; i++) {
+                cpu.get_memory()[addr + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFF);
+            }
+        } else {
+            // STORE writes the lower byte of the register to memory
+            cpu.get_memory()[addr] = static_cast<uint8_t>(cpu.get_register_mode_aware(static_cast<Register>(reg)) & 0xFF);
+        }
         cpu.set_pc(cpu.get_pc() + 2 + addr_size);
     } else {
         running = false;
@@ -2128,6 +2226,31 @@ void handle_swap(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
         // Debug-only additional validation
         cpu.validate_memory_read(addr, 1);
         cpu.validate_memory_write(addr, 1);
+
+        // WIDE prefix (item 6): swap a full 4-byte dword instead of a byte.
+        if (cpu.is_wide_pending()) {
+            cpu.set_wide_pending(false);
+            if (addr + 4 > cpu.get_memory().size()) {
+                std::string context = fmt::format("Attempted WIDE swap at 0x{:X}..0x{:X}", addr, addr + 3);
+                std::string message = "Memory access out of bounds in WIDE SWAP";
+                ErrorHandler::instance().report_runtime(ErrorCode::CPU_MEMORY_OUT_OF_BOUNDS, message, cpu.get_pc(), context);
+                running = false;
+                cpu.set_pc(cpu.get_pc() + 2 + addr_size);
+                return;
+            }
+            uint32_t reg_val = static_cast<uint32_t>(cpu.get_register_mode_aware(static_cast<Register>(reg)));
+            uint32_t mem_val = 0;
+            for (int i = 0; i < 4; i++) {
+                mem_val |= static_cast<uint32_t>(cpu.get_memory()[addr + i]) << (i * 8);
+            }
+            for (int i = 0; i < 4; i++) {
+                cpu.get_memory()[addr + i] = static_cast<uint8_t>((reg_val >> (i * 8)) & 0xFF);
+            }
+            cpu.set_register_mode_aware(static_cast<Register>(reg), mem_val);
+            cpu.set_pc(cpu.get_pc() + 2 + addr_size);
+            cpu.print_state("SWAP");
+            return;
+        }
 
         uint64_t reg_val = cpu.get_register_mode_aware(static_cast<Register>(reg));
         uint8_t mem_val = cpu.get_memory()[addr];
@@ -3565,6 +3688,12 @@ void dispatch_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& runnin
             break;
         case Opcode::INT:
             handle_int(cpu, program, running);
+            break;
+        case Opcode::LEA_RODATA:
+            handle_lea_rodata(cpu, program, running);
+            break;
+        case Opcode::WIDE:
+            handle_wide(cpu, program, running);
             break;
 
         default:
@@ -5594,7 +5723,7 @@ void handle_enter(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
         uint8_t nesting=program[pc+3];
         // Push RBP
         uint64_t rbp=cpu.get_register_mode_aware(static_cast<Register>(5));
-        uint32_t sp=cpu.get_sp()-4;
+        uint64_t sp=cpu.get_sp()-4;
         cpu.set_sp(sp); cpu.get_registers()[4]=sp;
         if(sp+3<cpu.get_memory().size()){
             cpu.get_memory()[sp]=rbp&0xFF;
