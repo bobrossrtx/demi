@@ -54,19 +54,22 @@ static bool is_incomplete(const std::string& line) {
 
 // Read a line with history, arrow keys, Ctrl+C handling.
 // Returns the line, or empty string on Ctrl+D.
-static std::string readline_repl(std::deque<std::string>& history, size_t& hist_idx) {
+// prompt: ">>> " for the first line, "... " for multi-line continuation
+// (RL-003: the pending-continuation state must be visible).
+static std::string readline_repl(std::deque<std::string>& history, size_t& hist_idx,
+                                 const char* prompt = ">>> ") {
     std::string line;
     size_t cursor = 0;
 
     // Show prompt
-    std::cout << ">>> " << std::flush;
+    std::cout << prompt << std::flush;
 
     while (true) {
         if (sigint_received) {
             sigint_received = 0;
             line.clear();
             cursor = 0;
-            std::cout << "\n>>> " << std::flush;
+            std::cout << "\n" << prompt << std::flush;
             continue;
         }
 
@@ -159,7 +162,10 @@ void run_repl() {
     std::string continuum;  // multi-line buffer
 
     while (true) {
-        std::string input = readline_repl(history, hist_idx);
+        // RL-003: continuation lines use a distinct prompt so the pending
+        // multi-line state is visible.
+        std::string input = readline_repl(history, hist_idx,
+                                          continuum.empty() ? ">>> " : "... ");
 
         // Ctrl+D
         if (input.empty() && continuum.empty()) {
@@ -167,8 +173,23 @@ void run_repl() {
             break;
         }
 
+        // Ctrl+D during continuation = abandon the pending buffer
+        if (input.empty() && !continuum.empty()) {
+            std::cout << "Continuation aborted." << std::endl;
+            continuum.clear();
+            continue;
+        }
+
         // Multi-line continuation
         if (!continuum.empty()) {
+            // RL-003: Ctrl+C or :abort abandons the pending buffer instead of
+            // blocking forever on unbalanced parens.
+            if (sigint_received || input == ":abort" || input == ".abort") {
+                sigint_received = 0;
+                std::cout << "Continuation aborted." << std::endl;
+                continuum.clear();
+                continue;
+            }
             continuum += "\n" + input;
             if (is_incomplete(continuum)) continue; // wait for more
             input = continuum;
@@ -185,6 +206,7 @@ void run_repl() {
             std::cout << "  <stmt>           Execute statement (persistent state)\n"
                          "  fn ...           Define a function (persistent)\n"
                          "  { ... }          Multi-line: add lines until braces close\n"
+                         "  ... continuation: Ctrl+C / :abort / Ctrl+D abandons\n"
                          "  .clear           Reset REPL state\n"
                          "  .show            Show accumulated program\n"
                          "  .exit/.quit      Exit REPL\n"
