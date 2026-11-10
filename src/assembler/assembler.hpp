@@ -154,6 +154,10 @@ private:
     
     // Code generation helpers
     void emit_byte(uint8_t byte);
+
+    // ASM-001/003: shared padding chokepoint with a 256MB image-size cap.
+    // Returns false (with an error recorded) when the target exceeds the cap.
+    bool pad_to_address(uint32_t target);
     void emit_word(uint16_t word);
     void emit_dword(uint32_t dword);
     void emit_qword(uint64_t qword);

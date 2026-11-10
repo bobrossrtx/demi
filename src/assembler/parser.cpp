@@ -370,7 +370,17 @@ std::unique_ptr<Expression> Parser::parse_expression() {
     if (!left) return nullptr;
 
     // Handle binary operators: +, -
+    // RL-001/RL-002/ASM-002: each operator deepens the left spine of the
+    // expression tree. The tree is destroyed and lowered recursively, so an
+    // absurdly long chain (20k+ terms) exhausts the host stack. Cap the
+    // chain length with a clean parser error.
+    size_t chain_length = 0;
     while (current_token().type == TokenType::PLUS || current_token().type == TokenType::MINUS) {
+        if (++chain_length > kMaxExpressionChain) {
+            add_error("Expression too long: more than " + std::to_string(kMaxExpressionChain) +
+                      " consecutive operators", current_token());
+            return left;
+        }
         char op = (current_token().type == TokenType::PLUS) ? '+' : '-';
         advance();
         auto right = parse_primary_expression();

@@ -62,6 +62,12 @@ private:
     std::unique_ptr<DemiExpr> parse_struct_literal(const std::string& name);
     std::unique_ptr<DemiExpr> parse_array_literal();
 
+    // RL-001/RL-002: parenthesized expressions recurse through
+    // parse_precedence -> parse_primary -> parse_expression. Deep nesting
+    // exhausts the host stack (crash measured at ~6k parens). Cap depth.
+    static constexpr int kMaxExpressionDepth = 1000;
+    int expression_depth_ = 0;
+
     // Pratt parser helpers
     struct ParseRule {
         std::function<std::unique_ptr<DemiExpr>()> prefix;

@@ -942,9 +942,7 @@ void Assembler::AssemblerEngine::second_pass(const Assembler::Program& program) 
                 instruction.mnemonic, current_address, bytecode.size());
             if (instruction.mnemonic != "DB") {
                 // Pad bytecode to current_address before emitting
-                while (bytecode.size() < current_address) {
-                    bytecode.push_back(0);
-                }
+                if (!pad_to_address(current_address)) return;
                 // Track first instruction address for fallback
                 if (!first_instruction_address_set) {
                     first_instruction_address = bytecode.size();
@@ -1098,9 +1096,7 @@ void Assembler::AssemblerEngine::encode_instruction(const Assembler::Instruction
     }
 
     // Pad bytecode to current_address before emitting instruction
-    while (bytecode.size() < current_address) {
-        bytecode.push_back(0);
-    }
+    if (!pad_to_address(current_address)) return;
     Logging::DebugHandler::instance().report(Logging::DebugCategory::ASM_ENCODING, fmt::format("Emitting instruction '{}' at address: 0x{:04X}", mnemonic, current_address), Logging::DebugLevel::DETAIL);
     
     // Handle DB pseudo-instruction (no opcode emission, just raw bytes)
@@ -1832,6 +1828,22 @@ uint8_t Assembler::AssemblerEngine::get_opcode(const std::string& mnemonic) {
     return 0xFF; // Invalid opcode
 }
 
+// ASM-001/003: shared padding chokepoint. Every .org/.space/.bss/.fill pad
+// loop funnels through here; the 256MB cap makes multi-GB reservations fail
+// fast instead of hanging the assembler in a multi-GB push_back loop.
+bool Assembler::AssemblerEngine::pad_to_address(uint32_t target) {
+    static constexpr size_t kMaxImageSize = 256ULL * 1024 * 1024;
+    if (target > kMaxImageSize) {
+        add_error("Output image exceeds maximum size (256MB). "
+                  "Caused by large .org/.space/.bss/.fill reservations or excessive program size.");
+        return false;
+    }
+    while (bytecode.size() < target) {
+        bytecode.push_back(0);
+    }
+    return true;
+}
+
 void Assembler::AssemblerEngine::emit_byte(uint8_t byte) {
     bytecode.push_back(byte);
     current_address++;
@@ -2178,9 +2190,7 @@ void Assembler::AssemblerEngine::handle_db_directive(const std::vector<std::uniq
         target_addr = AssemblerEngine::db_next_addr;
     }
     current_address = target_addr;
-    while (bytecode.size() < current_address) {
-        bytecode.push_back(0);
-    }
+    if (!pad_to_address(current_address)) return;
 
     // Emit string (with escapes)
     size_t db_start = current_address;
@@ -2363,9 +2373,8 @@ void Assembler::AssemblerEngine::handle_org_directive(const std::vector<std::uni
     }
 
     // Pad bytecode to the new address
-    while (bytecode.size() < current_address) {
-        bytecode.push_back(0);
-    }
+    // ASM-001: cap the image size — a multi-GB .org must fail fast.
+    if (!pad_to_address(current_address)) return;
 }
 
 void Assembler::AssemblerEngine::handle_align_directive(const std::vector<std::unique_ptr<Assembler::Expression>>& args) {
@@ -2419,6 +2428,11 @@ void Assembler::AssemblerEngine::handle_bss_directive(const std::vector<std::uni
     }
 
     // Reserve uninitialized space by advancing current_address and padding with zeros
+    // ASM-003: cap the fill — a multi-GB .bss must fail fast.
+    if (current_address + static_cast<uint64_t>(bytes_to_reserve) > 256ULL * 1024 * 1024) {
+        add_error(".bss reservation exceeds maximum output image size (256MB)");
+        return;
+    }
     for (int64_t i = 0; i < bytes_to_reserve; i++) {
         emit_byte(0);
     }
@@ -2644,6 +2658,11 @@ void AssemblerEngine::handle_skip_directive(const std::vector<std::unique_ptr<Ex
     uint8_t fill_val = 0;
     if (args.size() >= 2) {
         fill_val = static_cast<uint8_t>(evaluate_expression(*args[1], is_sym, sym) & 0xFF);
+    }
+    // ASM-003b: cap the fill — a multi-GB .space must fail fast.
+    if (current_address + static_cast<uint64_t>(count) > 256ULL * 1024 * 1024) {
+        add_error(".skip/.space reservation exceeds maximum output image size (256MB)");
+        return;
     }
     for (int64_t i = 0; i < count; i++) emit_byte(fill_val);
 }

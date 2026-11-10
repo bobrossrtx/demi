@@ -1209,11 +1209,28 @@ void CPU::handle_syscall(bool& running) {
 #ifdef _WIN32
                     result = ::_open(final_path.c_str(), arg2, arg3);
 #else
-                    {
-                        int sanitized_flags = arg2 & (O_RDONLY | O_WRONLY | O_RDWR);
-                        result = ::open(final_path.c_str(), sanitized_flags, arg3);
-                    if (result == -1) result = -errno;
+                    // SC-004: silent masking is the worst policy — guests pass
+                    // O_CREAT/O_TRUNC/O_APPEND expecting creation/truncation
+                    // and silently get read-only semantics on missing files.
+                    // Reject anything beyond the access-mode bits with -EINVAL
+                    // so the discrepancy is visible. (Implementing full flag
+                    // support requires path-translation-aware creat/trunc in
+                    // the VFS jail — tracked as follow-up work.)
+                    constexpr int KNOWN_ACCESS_FLAGS = O_RDONLY | O_WRONLY | O_RDWR;
+                    if ((arg2 & ~KNOWN_ACCESS_FLAGS) != 0) {
+                        Logging::ErrorHandler::instance().report_runtime(
+                            Logging::ErrorCode::IO_GENERIC,
+                            fmt::format("[SC-004] sys_open flags 0x{:X} contain unsupported bits "
+                                        "(only O_RDONLY/O_WRONLY/O_RDWR supported) — use -EINVAL policy",
+                                        arg2),
+                            get_pc(),
+                            "Unsupported open flags rejected instead of silently masked");
+                        result = -EINVAL;
+                        set_register_32(Register::RAX, static_cast<uint32_t>(result));
+                        return;
                     }
+                    result = ::open(final_path.c_str(), static_cast<int>(arg2), arg3);
+                    if (result == -1) result = -errno;
 #endif
                     if (result >= 0) {
                         register_vm_fd(result);

@@ -1065,7 +1065,24 @@ public:
         parser.add_value_arg("memory", "--memory", "-mem", "Set VM memory size (e.g. 1MB, 16M, 512KB, 50%, auto, max; default: 1MB, max 4GB)", "Execution",
             [this](const std::string& value) {
                 try {
-                    Config::memory_size = DemiSystem::SystemInfo::parse_memory_size(value);
+                    size_t requested = DemiSystem::SystemInfo::parse_memory_size(value);
+                    // FZ-005/MEM-003: refuse sizes larger than host RAM instead
+                    // of silently clamping; warn when requesting > 25% of RAM.
+                    size_t total_ram = DemiSystem::SystemInfo::get_total_memory();
+                    if (total_ram > 0 && requested > total_ram) {
+                        std::cerr << "Error: requested VM memory ("
+                                  << DemiSystem::SystemInfo::format_memory_size(requested)
+                                  << ") exceeds host RAM ("
+                                  << DemiSystem::SystemInfo::format_memory_size(total_ram) << ")" << std::endl;
+                        exit(1);
+                    }
+                    if (total_ram > 0 && requested > total_ram / 4) {
+                        std::cerr << "Warning: VM memory ("
+                                  << DemiSystem::SystemInfo::format_memory_size(requested)
+                                  << ") is more than 25% of host RAM ("
+                                  << DemiSystem::SystemInfo::format_memory_size(total_ram) << ")" << std::endl;
+                    }
+                    Config::memory_size = requested;
                     Config::memory_mode = (value == "auto" || value == "system" || value == "max")
                         ? MemorySizeMode::AUTO : MemorySizeMode::FIXED;
                     Config::memory_size_str = value;

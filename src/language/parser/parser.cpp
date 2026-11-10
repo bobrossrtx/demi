@@ -444,6 +444,20 @@ std::unique_ptr<DemiExpr> Parser::parse_expression() {
 }
 
 std::unique_ptr<DemiExpr> Parser::parse_precedence(int min_prec) {
+    // RL-001/RL-002: depth guard — nested parens recurse through here.
+    if (expression_depth_ >= kMaxExpressionDepth) {
+        errors_.push_back("Expression nesting too deep (limit " +
+                          std::to_string(kMaxExpressionDepth) + ") at line "
+                          + std::to_string(peek().line) + ":" + std::to_string(peek().column));
+        advance();
+        return DemiExpr::make_literal_int(0, "0");
+    }
+    ++expression_depth_;
+    struct DepthGuard {
+        int& d;
+        ~DepthGuard() { --d; }
+    } guard{expression_depth_};
+
     auto token = peek();  // don't advance — prefix function handles it
     auto prefix_fn = get_rule(token.type).prefix;
     if (!prefix_fn) {
