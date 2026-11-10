@@ -3236,6 +3236,16 @@ static void handle_CMPPD(CPU& cpu, const std::vector<uint8_t>& program, bool& ru
 // Dispatcher function (copied from opcode_dispatcher.cpp)
 // Forward declaration: system handlers are defined near the end of this file
 void handle_syscall(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+void handle_rol(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+void handle_ror(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+void handle_rcl(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+void handle_rcr(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+void handle_clc(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+void handle_stc(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+void handle_cmc(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+void handle_adc(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+void handle_cbw(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+void handle_cwd(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 void dispatch_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     DebugHandler::instance().report(DebugCategory::CPU_DISPATCHER, fmt::format(
         "[DISPATCH_OPCODE] ENTRY: PC=0x{:04X}",
@@ -3708,6 +3718,44 @@ void dispatch_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& runnin
         case Opcode::CPUID:
         case Opcode::RDTSC:
             handle_syscall(cpu, program, running);
+            break;
+
+        // Rotates: registry handlers exist (handle_rol/ror/rcl/rcr) but the
+        // consolidated switch never dispatched them — any program using
+        // ROL/ROR threw "Invalid opcode: 0x79/0x7A" via the inlined
+        // dispatcher's fallback path.
+        case Opcode::ROL:
+            handle_rol(cpu, program, running);
+            break;
+        case Opcode::ROR:
+            handle_ror(cpu, program, running);
+            break;
+        case Opcode::RCL:
+            handle_rcl(cpu, program, running);
+            break;
+        case Opcode::RCR:
+            handle_rcr(cpu, program, running);
+            break;
+
+        // Flag manipulation / sign-extension opcodes with registry handlers
+        // but no dispatch path (same class as the ROL/ROR gap above).
+        case Opcode::CLC:
+            handle_clc(cpu, program, running);
+            break;
+        case Opcode::STC:
+            handle_stc(cpu, program, running);
+            break;
+        case Opcode::CMC:
+            handle_cmc(cpu, program, running);
+            break;
+        case Opcode::ADC:
+            handle_adc(cpu, program, running);
+            break;
+        case Opcode::CBW:
+            handle_cbw(cpu, program, running);
+            break;
+        case Opcode::CWD:
+            handle_cwd(cpu, program, running);
             break;
 
 

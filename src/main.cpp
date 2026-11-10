@@ -199,8 +199,9 @@ public:
         for (const auto& parsed : parsed_args) {
             if (parsed.name != "debug" && parsed.name != "verbose" && parsed.name != "extended_registers" && 
                 parsed.name != "memdump" && parsed.name != "gui" && parsed.name != "interactive" && parsed.name != "sandbox" && parsed.name != "allow_read" && parsed.name != "allow_write" && parsed.name != "allow_exec" && parsed.name != "allow_ioctl" && parsed.name != "vfs_container" &&
-                parsed.name != "help" && parsed.name != "test" && parsed.name != "unit_test" && 
+                parsed.name != "help" && parsed.name != "test" && parsed.name != "unit_test" &&
                 parsed.name != "assembly_test" && parsed.name != "assembly_test_quiet" &&
+                parsed.name != "benchmark" &&
                 parsed.name != "debug_verbose" && parsed.name != "debug_quiet" && parsed.name != "hexdump") {
                 auto def = find_arg_def(parsed.name);
                 if (def) {
@@ -215,8 +216,9 @@ public:
         
         // Process action arguments last (test modes, help, etc.)
         for (const auto& parsed : parsed_args) {
-            if (parsed.name == "help" || parsed.name == "test" || parsed.name == "unit_test" || 
-                parsed.name == "assembly_test" || parsed.name == "assembly_test_quiet") {
+            if (parsed.name == "help" || parsed.name == "test" || parsed.name == "unit_test" ||
+                parsed.name == "assembly_test" || parsed.name == "assembly_test_quiet" ||
+                parsed.name == "benchmark") {
                 auto def = find_arg_def(parsed.name);
                 if (def) {
                     if (def->type == ArgType::Action && def->action) {
@@ -444,6 +446,7 @@ void run_assembly_tests_only() {
 
 // Forward declaration
 void run_file_tests(const std::vector<std::string>& filepaths);
+void run_benchmarks_only(const std::vector<std::string>& filepaths);
 
 // Helper function to recursively scan directory for test files
 std::vector<std::string> scan_directory_for_tests(const std::string& directory_path) {
@@ -565,6 +568,76 @@ void run_file_tests(const std::vector<std::string>& filepaths) {
     }
     
     exit(0);
+}
+
+void run_benchmarks_only(const std::vector<std::string>& filepaths) {
+    Config::verbose = true;  // Enable INFO logs for benchmark output
+    Config::test_mode = true;
+    Config::benchmark_mode = true;
+
+    auto ends_with_benchmark_suffix = [](const std::string& filename) {
+        auto has_suffix = [&filename](const std::string& suffix) {
+            return filename.length() >= suffix.length() &&
+                   filename.compare(filename.length() - suffix.length(), suffix.length(), suffix) == 0;
+        };
+        return has_suffix(".bench.asm") || has_suffix(".benchmark.asm") || has_suffix(".test.asm");
+    };
+
+    std::vector<std::string> benchmark_files;
+    if (filepaths.empty()) {
+        const std::string benchmark_dir = "benchmarks";
+        if (fs::exists(benchmark_dir) && fs::is_directory(benchmark_dir)) {
+            for (const auto& entry : fs::recursive_directory_iterator(benchmark_dir)) {
+                if (entry.is_regular_file() && ends_with_benchmark_suffix(entry.path().filename().string())) {
+                    benchmark_files.push_back(entry.path().string());
+                }
+            }
+        }
+    } else {
+        for (const auto& path : filepaths) {
+            if (!fs::exists(path)) {
+                std::cerr << "Error: Benchmark path not found: " << path << std::endl;
+                exit(1);
+            }
+            if (fs::is_directory(path)) {
+                for (const auto& entry : fs::recursive_directory_iterator(path)) {
+                    if (entry.is_regular_file() && ends_with_benchmark_suffix(entry.path().filename().string())) {
+                        benchmark_files.push_back(entry.path().string());
+                    }
+                }
+            } else {
+                benchmark_files.push_back(path);
+            }
+        }
+    }
+
+    std::sort(benchmark_files.begin(), benchmark_files.end());
+    benchmark_files.erase(std::unique(benchmark_files.begin(), benchmark_files.end()), benchmark_files.end());
+
+    if (benchmark_files.empty()) {
+        fmt::print("\nNo benchmark files found.\n");
+        exit(1);
+    }
+
+    const char* color = Config::debug ? "\033[38;5;208m" : "\033[36m";
+    std::cout << color << "┌──────────────────────────────────────────────────────┐\033[0m" << std::endl;
+    std::cout << color << "│     Running DemiEngine Benchmarks                    │\033[0m" << std::endl;
+    std::cout << color << "└──────────────────────────────────────────────────────┤\033[0m" << std::endl;
+
+    Testing::TestExecutor executor;
+    std::vector<Testing::TestResult> all_results;
+
+    for (const auto& file : benchmark_files) {
+        executor.set_source_path(file);
+        auto results = executor.execute_tests_from_file(file);
+        all_results.insert(all_results.end(), results.begin(), results.end());
+    }
+
+    executor.print_benchmark_results(all_results);
+
+    std::flush(std::cerr);
+    std::flush(std::cout);
+    _exit(0); // Use _exit to completely bypass all destructors
 }
 
 bool run_tests() {
@@ -1020,6 +1093,82 @@ public:
             "Enable verbose assembly test debugging output", "Testing",
             [this](bool value) { Config::assembly_test_debug = value; });
 
+        // Run benchmarks (optionally specific files/folders; default: benchmarks/)
+        parser.add_multi_value_arg("benchmark", "--benchmark", "-b",
+            "Run benchmarks (optionally specific files/folders; default: benchmarks/)", "Testing",
+            [this](const std::vector<std::string>& values) {
+                Config::run_benchmarks_requested = true;
+                Config::benchmark_mode = true;
+                if (!(values.empty() || (values.size() == 1 && (values[0].empty() || values[0] == "true")))) {
+                    Config::benchmark_inputs = values;
+                }
+            });
+
+        // Default iterations per benchmark
+        parser.add_value_arg("benchmark_iterations", "--benchmark-iterations", "",
+            "Default iterations per benchmark (default 10)", "Testing",
+            [this](const std::string& value) {
+                try {
+                    Config::benchmark_default_iterations = std::max(static_cast<size_t>(1), std::stoul(value));
+                } catch (const std::exception&) {
+                    std::cerr << "Error: Invalid --benchmark-iterations value '" << value << "'" << std::endl;
+                    exit(1);
+                }
+            });
+
+        // Default warmup iterations per benchmark
+        parser.add_value_arg("benchmark_warmup", "--benchmark-warmup", "",
+            "Default warmup iterations per benchmark (default 3)", "Testing",
+            [this](const std::string& value) {
+                try {
+                    Config::benchmark_default_warmup = std::max(static_cast<size_t>(1), std::stoul(value));
+                } catch (const std::exception&) {
+                    std::cerr << "Error: Invalid --benchmark-warmup value '" << value << "'" << std::endl;
+                    exit(1);
+                }
+            });
+
+        // Microscopic delay between benchmark tests
+        parser.add_value_arg("benchmark_delay", "--benchmark-delay", "",
+            "Microscopic delay between benchmark tests in ms (default 1.0; use e.g. 0.01)", "Testing",
+            [this](const std::string& value) {
+                try {
+                    Config::benchmark_delay_ms = std::max(0.0, std::stod(value));
+                } catch (const std::exception&) {
+                    std::cerr << "Error: Invalid --benchmark-delay value '" << value << "'" << std::endl;
+                    exit(1);
+                }
+            });
+
+        // Benchmark measure mode
+        parser.add_value_arg("benchmark_measure", "--benchmark-measure", "",
+            "Measure mode: time|instructions (default time)", "Testing",
+            [this](const std::string& value) {
+                if (value != "time" && value != "instructions") {
+                    std::cerr << "Error: Invalid --benchmark-measure value '" << value << "'. Use 'time' or 'instructions'." << std::endl;
+                    exit(1);
+                }
+                Config::benchmark_measure = value;
+                Config::benchmark_measure_explicit = true;
+            });
+
+        // Benchmark name filter
+        parser.add_value_arg("benchmark_filter", "--benchmark-filter", "",
+            "Only run benchmarks whose name contains this substring", "Testing",
+            [this](const std::string& value) { Config::benchmark_filter = value; });
+
+        // Maximum benchmarks to run in one invocation
+        parser.add_value_arg("benchmark_max", "--benchmark-max", "",
+            "Maximum benchmarks to run in one invocation (default 50)", "Testing",
+            [this](const std::string& value) {
+                try {
+                    Config::benchmark_max = std::max(static_cast<size_t>(1), std::stoul(value));
+                } catch (const std::exception&) {
+                    std::cerr << "Error: Invalid --benchmark-max value '" << value << "'" << std::endl;
+                    exit(1);
+                }
+            });
+
                 parser.parse(argc, argv);
         // Debug: check sandbox state after parse
         if (Config::sandbox_enabled) {
@@ -1315,6 +1464,21 @@ public:
         if (show_help) return;
         if (show_version) return;
         had_failure_ = false;
+
+        // Dispatch benchmarks: -b/--benchmark recorded its intent during parsing;
+        // run them now (run_benchmarks_only exits).
+        if (Config::run_benchmarks_requested) {
+            if (Config::assembly_mode) {
+                std::cerr << "Error: Benchmark flags (-b/--benchmark) cannot be used with assembly mode (-A/--assembly)" << std::endl;
+                return;
+            }
+            if (!Config::program_file.empty()) {
+                std::cerr << "Error: Benchmark flags (-b/--benchmark) cannot be used with hex file (-H/--hex)" << std::endl;
+                return;
+            }
+            run_benchmarks_only(Config::benchmark_inputs); // exits
+            return;
+        }
 
         // Dispatch deferred test suites: -t/-ut and/or -at/-atq recorded their
         // intent during parsing; run them now (combined flags run both suites).

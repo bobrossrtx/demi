@@ -421,6 +421,7 @@ void CPU::execute(const std::vector<uint8_t>& program, uint32_t entry_address, s
     registers[static_cast<size_t>(Register::RBP)] = get_sp();
     bool running = true;
     size_t step_count = 0;
+    executed_instructions_ = 0;
 
     while (get_pc() < program.size() && running) {
         DEBUG_DETAIL(Logging::DebugCategory::CPU_EXECUTION, "Execution loop iteration: running={}, step_count={}", running, step_count);
@@ -459,6 +460,7 @@ void CPU::execute(const std::vector<uint8_t>& program, uint32_t entry_address, s
         }
         
         step_count++;
+        executed_instructions_++;
     }
 }
 
@@ -613,6 +615,7 @@ bool CPU::step(const std::vector<uint8_t>& program) {
         dispatch_opcode_inlined_optimized(*this, program, running);
     }
 
+    executed_instructions_++;
     return running;
 }
 

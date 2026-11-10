@@ -97,6 +97,18 @@ public:
     inline static std::vector<std::string> unit_test_inputs;   // paths/tests for -t/-ut
     inline static std::vector<std::string> asm_test_inputs;    // paths for -at/-atq
     inline static bool asm_tests_quiet_requested = false;  // -atq seen
+
+    // Benchmarks (--benchmark / -b and --benchmark-* options)
+    inline static bool run_benchmarks_requested = false;      // -b/--benchmark seen (deferred dispatch)
+    inline static bool benchmark_mode = false;                // Benchmark execution active
+    inline static std::vector<std::string> benchmark_inputs;  // Paths for -b (empty -> benchmarks/)
+    inline static size_t benchmark_default_iterations = 10;   // --benchmark-iterations
+    inline static size_t benchmark_default_warmup = 3;        // --benchmark-warmup
+    inline static double benchmark_delay_ms = 1.0;            // --benchmark-delay (sleep between benchmarks, ms)
+    inline static std::string benchmark_measure = "time";     // --benchmark-measure (time|instructions)
+    inline static bool benchmark_measure_explicit = false;    // CLI --benchmark-measure overrides per-file .measure
+    inline static std::string benchmark_filter = "";          // --benchmark-filter (name substring)
+    inline static size_t benchmark_max = 50;                  // --benchmark-max (cap on benchmarks run)
     inline static bool test_debug = false;  // Test debug mode - verbose output for test diagnostics
     inline static bool sandbox_enabled = false;  // --sandbox: enable sandbox mode
     inline static bool allow_read  = false;     // --allow-read: allow host file reads in sandbox

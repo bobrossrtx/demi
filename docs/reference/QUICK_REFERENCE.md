@@ -257,6 +257,9 @@ Counts change as tests are added; the runner prints the current totals.
 - `.maxcalldepth` - Maximum call stack depth (default: 64 for tests, 256 for production)
 - `.timeout` - Maximum execution time in milliseconds (default: no timeout)
 - `.skip` - Skip this test (no value needed)
+- `.skip N[, fill]` - Data directive (inside test body): reserve N bytes,
+  each set to `fill` (default 0). The argument form is a data directive;
+  only the bare form skips the test.
 
 ### Benchmark Directives
 

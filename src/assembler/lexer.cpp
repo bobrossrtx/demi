@@ -79,6 +79,12 @@ void Lexer::init_tables() {
     keywords[".endstruct"] = TokenType::DIRECTIVE;
     keywords[".irp"] = TokenType::DIRECTIVE;
     keywords[".irpc"] = TokenType::DIRECTIVE;
+    // Repeat/macro block markers (expanded by the preprocessor; the lexer
+    // must accept them so files containing .irp/.rept/.macro blocks parse)
+    keywords[".rept"] = TokenType::DIRECTIVE;
+    keywords[".endr"] = TokenType::DIRECTIVE;
+    keywords[".macro"] = TokenType::DIRECTIVE;
+    keywords[".endm"] = TokenType::DIRECTIVE;
     
     // Benchmark directives
     keywords[".benchmark"] = TokenType::BENCHMARK;
@@ -497,6 +503,23 @@ std::vector<Token> Lexer::tokenize() {
         }
         
         // Handle identifiers and mnemonics
+        if (c == '\\' && is_identifier_start(peek_char())) {
+            // Preprocessor parameter reference (e.g. \val inside .irp/.macro
+            // bodies). The preprocessor expands these before assembly; the
+            // file-level lexer just needs to accept the sequence instead of
+            // reporting "Unexpected character" (which aborted parsing of any
+            // test file containing an .irp block).
+            std::string text;
+            size_t start_line = line, start_column = column;
+            text += c;
+            advance();
+            while (pos < source.length() && is_identifier_part(current_char())) {
+                text += current_char();
+                advance();
+            }
+            tokens.emplace_back(TokenType::IDENTIFIER, text, start_line, start_column);
+            continue;
+        }
         if (is_identifier_start(c)) {
             tokens.push_back(parse_identifier());
             continue;

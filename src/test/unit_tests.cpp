@@ -1738,18 +1738,19 @@ TEST_CASE_EXPECT_ERROR(invalid_opcode, "negative_tests") {
 }
 
 TEST_CASE(memory_out_of_bounds_read_limitation, "negative_tests") {
-    // DOCUMENTATION: Cannot test memory out-of-bounds with current LOAD instruction
-    // LOAD opcode uses 1-byte address (0-255), test memory is 256 bytes (0-255)
-    // All possible addresses fit within memory, making true out-of-bounds impossible
-    // This test documents the limitation and passes to indicate the constraint is understood
-    // TODO: Add LOAD32 instruction with 4-byte address for proper out-of-bounds testing
+    // HISTORICAL NOTE: this test once claimed LOAD used 1-byte addresses,
+    // making out-of-bounds unreachable with a 256-byte test CPU. That was
+    // stale even then: LOAD reads a mode-aware 4-byte (32-bit) or 8-byte
+    // (64-bit) address (see handle_load). True out-of-bounds reads and
+    // writes are covered by the memory_bounds_* test cases, which rely on
+    // CPU::validate_memory_read/write. Kept as a regression guard for the
+    // highest valid address in a minimal program.
     ctx.load_program({
         0x01, 0x00, 0xFF, 0x00, 0x00, 0x00,  // LOAD_IMM EAX, 255
-        0x06, 0x00, 0xFF,  // LOAD EAX, [255] - highest valid address
-        0xFF               // HALT
+        0x06, 0x00, 0xFF, 0x00, 0x00, 0x00,  // LOAD EAX, [255] - highest valid address
+        0xFF                                 // HALT
     });
     ctx.execute_program();
-    // This passes - confirming that all 1-byte addresses are valid in 256-byte memory
 }
 
 TEST_CASE_EXPECT_ERROR(memory_out_of_bounds_write_limitation, "negative_tests") {

@@ -856,6 +856,37 @@ void AssemblerEngine::first_pass(const Program& program) {
                         if (current_address > highest_address) highest_address = current_address;
                     }
                 }
+            } else if (directive.name == ".fill") {
+                // First pass: .fill count, size[, value] occupies count*size
+                // bytes (second pass emits them via handle_fill_directive).
+                // Without this, labels after a .fill resolve into the fill
+                // data and _start can point at fill bytes.
+                if (directive.arguments.size() >= 2) {
+                    bool is_symbol;
+                    std::string symbol_name;
+                    int64_t count = evaluate_expression(*directive.arguments[0], is_symbol, symbol_name);
+                    int64_t size = evaluate_expression(*directive.arguments[1], is_symbol, symbol_name);
+                    if (!is_symbol && count >= 0 && size >= 0) {
+                        current_address += static_cast<uint32_t>(count * size);
+                        if (current_address > highest_address) highest_address = current_address;
+                    }
+                }
+            } else if (directive.name == ".p2align") {
+                // First pass: advance to the 2^power boundary so labels after
+                // a .p2align resolve past the padding (second pass emits the
+                // padding via handle_p2align_directive).
+                if (!directive.arguments.empty()) {
+                    bool is_symbol;
+                    std::string symbol_name;
+                    int64_t power = evaluate_expression(*directive.arguments[0], is_symbol, symbol_name);
+                    if (!is_symbol && power >= 0 && power <= 31) {
+                        uint64_t align = 1ULL << power;
+                        uint64_t mask = align - 1;
+                        uint64_t aligned = (static_cast<uint64_t>(current_address) + mask) & ~mask;
+                        current_address = static_cast<uint32_t>(aligned);
+                        if (current_address > highest_address) highest_address = current_address;
+                    }
+                }
             } else if (directive.name == ".data") {
                 handle_data_section();
             } else if (directive.name == ".text") {

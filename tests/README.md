@@ -66,6 +66,11 @@ authoritative totals when executed.
 - **Algorithms**: Complex algorithmic implementations
 - **Benchmarks**: Performance measurement and optimization testing
 
+Performance benchmarks live in `benchmarks/suite/` (50 benchmarks, 5 category
+files) and run with `./bin/demi-engine-debug -b` — see `benchmarks/README.md`.
+The `benchmarks.test.asm` file here contains algorithm benchmarks that also run
+as regular tests under `-at`.
+
 ## Test Coverage
 
 - **Total Tests**: 560 assembly tests (544 passed, 16 skipped as of November 2026)

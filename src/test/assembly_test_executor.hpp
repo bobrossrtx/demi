@@ -207,6 +207,11 @@ public:
      */
     void print_results(const std::vector<TestResult>& results);
     
+    /**
+     * Print benchmark results in a unit-test style grouped report
+     */
+    void print_benchmark_results(const std::vector<TestResult>& results);
+    
 private:
     DemiAssembler assembler;
     OutputCapture output_capture;

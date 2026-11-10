@@ -663,6 +663,9 @@ public:
     void register_vm_fd(int fd) { vm_opened_fds_.insert(fd); }
     bool is_vm_fd(int fd) const { return vm_opened_fds_.count(fd) > 0; }
 
+    uint64_t get_executed_instructions() const { return executed_instructions_; }
+    void reset_executed_instructions() { executed_instructions_ = 0; }
+
     // Register synchronization (public for opcode handlers)
     void sync_legacy_registers();
 
@@ -711,6 +714,8 @@ private:
     std::unordered_set<int> vm_opened_fds_;
     std::unordered_map<int, int> virtual_fds_;  // real fd -> VirtualDisk handle
     bool is_virtual_fd(int fd) const { return virtual_fds_.count(fd) > 0; }
+
+    uint64_t executed_instructions_ = 0;
 
     uint8_t readPort(uint8_t port);
     void writePort(uint8_t port, uint8_t value);

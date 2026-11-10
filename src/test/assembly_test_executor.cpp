@@ -8,6 +8,7 @@
 #include "../debug/debug_handler.hpp"
 #include "../debug/hexdumper.hpp"
 #include <chrono>
+#include <thread>
 #include <fstream>
 #include <sstream>
 #include <map>
@@ -97,6 +98,12 @@ std::vector<TestResult> TestExecutor::execute_tests_from_file(const std::string&
     // Re-enable error logging after parsing
     Logging::ErrorHandler::instance().set_quiet_mode(false);
     
+    if (getenv("DEMI_TEST_DEBUG")) {
+        fprintf(stderr, "[TEST-DBG] lexer_errors=%zu parser_errors=%zu test_cases=%zu\n",
+                lexer.get_errors().size(), parser.get_errors().size(), program ? program->test_cases.size() : 0);
+        for (const auto& e : lexer.get_errors()) fprintf(stderr, "[TEST-DBG] LEX: %s\n", e.c_str());
+        for (const auto& e : parser.get_errors()) fprintf(stderr, "[TEST-DBG] PAR: %s\n", e.c_str());
+    }
     if (lexer.has_errors()) {
         // Parser errors from unimplemented features (macros, conditionals) are expected
         // Only report them if in very verbose mode (test_mode = false)
@@ -130,8 +137,43 @@ std::vector<TestResult> TestExecutor::execute_tests_from_file(const std::string&
         std::cout << fmt::format("\033[1;36m=== Running tests from {} ===\033[0m", filename) << std::endl;
     }
 
-    for (const auto& test : program->test_cases) {
-        results.push_back(execute_test(*test, program->statements));
+    if (Config::benchmark_mode) {
+        // Benchmark run: only execute tests marked with .benchmark. Plain
+        // tests are recorded as skipped so counts stay complete, the filter
+        // drops non-matching benchmarks, and benchmark_max caps how many
+        // actually run.
+        size_t ran_benchmarks = 0;
+        for (const auto& test : program->test_cases) {
+            // Microscopic delay between benchmarks (default 1ms; tunable via
+            // --benchmark-delay). Applied before every executed benchmark so
+            // the previous run's cache/branch state settles.
+            if (ran_benchmarks > 0 && Config::benchmark_delay_ms > 0.0) {
+                std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(Config::benchmark_delay_ms));
+            }
+            TestResult result(test->name);
+            if (!test->is_benchmark) {
+                result.set_skipped(true);
+                results.push_back(std::move(result));
+                continue;
+            }
+            if (!Config::benchmark_filter.empty() &&
+                test->name.find(Config::benchmark_filter) == std::string::npos) {
+                result.set_skipped(true);
+                results.push_back(std::move(result));
+                continue;
+            }
+            if (ran_benchmarks >= Config::benchmark_max) {
+                result.set_skipped(true);
+                results.push_back(std::move(result));
+                continue;
+            }
+            ran_benchmarks++;
+            results.push_back(execute_test(*test, program->statements));
+        }
+    } else {
+        for (const auto& test : program->test_cases) {
+            results.push_back(execute_test(*test, program->statements));
+        }
     }
 
     // Add spacing after test execution for better readability
@@ -186,7 +228,205 @@ TestResult TestExecutor::execute_test(const Assembler::TestCase& test_case,
         result.passed = false;  // Mark as not passed since it was skipped
         return result;
     }
-    
+
+    // ------------------------------------------------------------------
+    // Benchmark path: run the same program repeatedly (warmup + timed
+    // iterations, fresh CPU each time) and collect statistics. Metadata,
+    // fallback category and skip checks above match the normal path; the
+    // streaming progress line is suppressed here because benchmark
+    // results are printed at the end by print_benchmark_results.
+    // ------------------------------------------------------------------
+    if (test_case.is_benchmark) {
+        Architecture arch_before_cpu = Config::architecture;
+
+        // Suppress debug output when the test expects an error (same rule
+        // as the normal path).
+        bool expect_error = false;
+        for (const auto& stmt : test_case.body) {
+            if (stmt->type == Assembler::ASTNodeType::TEST_ASSERTION) {
+                const auto* assertion = static_cast<const Assembler::TestAssertion*>(stmt.get());
+                if (assertion->assertion_type == Assembler::TestAssertionType::EXPECT_ERROR) {
+                    expect_error = true;
+                    break;
+                }
+            }
+        }
+        if (expect_error) {
+            Logging::DebugHandler::instance().set_suppress_output(true);
+        }
+
+        try {
+            // Assemble the test body once for all iterations.
+            std::vector<uint8_t> bytecode = assemble_test_code(test_case.body);
+
+            if (assembler.has_errors()) {
+                std::stringstream error_msg;
+                error_msg << "Assembly errors:\n";
+                for (const auto& error : assembler.get_errors()) {
+                    error_msg << "  " << error << "\n";
+                }
+                result.set_error(error_msg.str());
+                return result;
+            }
+
+            // Apply the architecture detected for this test's code (restored
+            // before every return below).
+            Config::architecture = last_detected_architecture_;
+            size_t test_memory_size = 512; // Default for test compatibility
+            if (assembler.get_memory_size() > 0) {
+                test_memory_size = assembler.get_memory_size();
+            }
+
+            // Entry point resolution identical to the normal path.
+            uint32_t entry_address = assembler.get_entry_address();
+            if (!test_case.entry_point.empty()) {
+                try {
+                    size_t pos;
+                    entry_address = std::stoul(test_case.entry_point, &pos, 0);
+                    if (pos != test_case.entry_point.length()) {
+                        throw std::invalid_argument("Not a number");
+                    }
+                } catch (...) {
+                    const auto& symbols = assembler.get_symbols();
+                    auto it = symbols.find(test_case.entry_point);
+                    if (it != symbols.end()) {
+                        entry_address = it->second.address;
+                    } else {
+                        Config::architecture = arch_before_cpu;
+                        result.set_error("Entry point label '" + test_case.entry_point + "' not found");
+                        return result;
+                    }
+                }
+            }
+
+            // Iteration counts: per-test directives win over CLI defaults.
+            size_t iterations = test_case.iterations > 1
+                ? test_case.iterations : Config::benchmark_default_iterations;
+            if (iterations < 1) iterations = 1;
+            size_t warmup = std::max(test_case.warmup_iterations,
+                                     Config::benchmark_default_warmup);
+
+            // Measure mode: explicit CLI --benchmark-measure wins, else the
+            // per-test .measure directive, else the CLI default.
+            std::string measure_type = Config::benchmark_measure_explicit
+                ? Config::benchmark_measure
+                : (!test_case.measure_type.empty()
+                    ? test_case.measure_type : Config::benchmark_measure);
+            if (measure_type != "time" && measure_type != "instructions") {
+                measure_type = "time";
+            }
+
+            BenchmarkStats stats;
+            stats.warmup_iterations = warmup;
+            stats.measure_type = measure_type;
+
+            // Per-iteration sandbox wiring (fresh CPU => fresh sandbox), the
+            // same wiring the normal path applies once per test.
+            auto wire_sandbox = [](CPU& cpu,
+                                   std::unique_ptr<demi::sandbox::SyscallDispatcher>& sd,
+                                   std::unique_ptr<demi::sandbox::VirtualFileSystem>& vfs) {
+                if (Config::sandbox_enabled) {
+                    sd = std::make_unique<demi::sandbox::SyscallDispatcher>(true);
+                    sd->set_allow_read(Config::allow_read);
+                    sd->set_allow_write(Config::allow_write);
+                    sd->set_allow_exec(Config::allow_exec);
+                    sd->set_allow_ioctl(Config::allow_ioctl);
+                    vfs = std::make_unique<demi::sandbox::VirtualFileSystem>(
+                        "/tmp/demi_vfs", true);
+                    cpu.set_sandbox_environment(sd.get(), vfs.get());
+                }
+            };
+
+            std::unique_ptr<CPU> last_cpu;
+            bool error_occurred = false;
+
+            try {
+                // Warmup iterations: fresh CPU each time, no timing recorded.
+                for (size_t i = 0; i < warmup; ++i) {
+                    auto cpu = std::make_unique<CPU>(test_memory_size);
+                    std::unique_ptr<demi::sandbox::SyscallDispatcher> _bench_sd;
+                    std::unique_ptr<demi::sandbox::VirtualFileSystem> _bench_vfs;
+                    wire_sandbox(*cpu, _bench_sd, _bench_vfs);
+                    if (test_case.max_call_depth > 0) {
+                        cpu->set_max_call_depth_override(test_case.max_call_depth);
+                    }
+                    output_capture.clear();
+                    cpu->execute(bytecode, entry_address, test_case.max_steps);
+                }
+
+                // Timed iterations: fresh CPU each time. Time mode measures
+                // execute + legacy-register sync (part of the measured work);
+                // instructions mode counts executed instructions.
+                for (size_t i = 0; i < iterations; ++i) {
+                    auto cpu = std::make_unique<CPU>(test_memory_size);
+                    std::unique_ptr<demi::sandbox::SyscallDispatcher> _bench_sd;
+                    std::unique_ptr<demi::sandbox::VirtualFileSystem> _bench_vfs;
+                    wire_sandbox(*cpu, _bench_sd, _bench_vfs);
+                    if (test_case.max_call_depth > 0) {
+                        cpu->set_max_call_depth_override(test_case.max_call_depth);
+                    }
+                    output_capture.clear();
+
+                    if (measure_type == "instructions") {
+                        cpu->reset_executed_instructions();
+                        cpu->execute(bytecode, entry_address, test_case.max_steps);
+                        stats.iteration_times.push_back(
+                            static_cast<double>(cpu->get_executed_instructions()));
+                    } else {
+                        auto iter_start = std::chrono::high_resolution_clock::now();
+                        cpu->execute(bytecode, entry_address, test_case.max_steps);
+                        cpu->sync_from_legacy_registers();
+                        auto iter_end = std::chrono::high_resolution_clock::now();
+                        stats.iteration_times.push_back(
+                            std::chrono::duration<double, std::milli>(iter_end - iter_start).count());
+                    }
+
+                    // Keep the last executed CPU for assertion evaluation.
+                    last_cpu = std::move(cpu);
+                }
+            } catch (const std::exception& e) {
+                if (expect_error) {
+                    error_occurred = true;
+                } else {
+                    throw;
+                }
+            }
+
+            if (expect_error) {
+                Logging::DebugHandler::instance().set_suppress_output(false);
+            }
+
+            stats.calculate_statistics();
+            result.benchmark_stats = stats;
+            result.set_benchmark(true);
+
+            // Evaluate assertions against the last executed CPU, exactly like
+            // the normal path evaluates them against its single CPU.
+            if (last_cpu) {
+                last_cpu->sync_from_legacy_registers();
+                for (const auto& stmt : test_case.body) {
+                    if (stmt->type == Assembler::ASTNodeType::TEST_ASSERTION) {
+                        const auto* assertion = static_cast<const Assembler::TestAssertion*>(stmt.get());
+                        auto assertion_result = evaluate_assertion(*assertion, *last_cpu, error_occurred);
+                        result.add_assertion(assertion_result);
+                    }
+                }
+            }
+
+            // Display timing: wall-clock average for time mode, scaled-down
+            // instruction average for instructions mode.
+            result.set_execution_time(stats.measure_type == "time"
+                ? stats.avg_time_ms : stats.avg_time_ms / 1000.0);
+
+            Config::architecture = arch_before_cpu;
+            return result;
+        } catch (const std::exception& e) {
+            Config::architecture = arch_before_cpu;
+            result.set_error(fmt::format("Benchmark execution failed: {}", e.what()));
+            return result;
+        }
+    }
+
     auto start_time = std::chrono::high_resolution_clock::now();
 
     // The caller's architecture, restored before every return below. Tests
@@ -1048,6 +1288,160 @@ void TestExecutor::print_results(const std::vector<TestResult>& results) {
         std::cout << fmt::format("\033[31m{} test(s) failed\033[0m\n", failed);
 
         // Failure details under the summary
+        std::cout << "\n\033[31m\u2501\u2501\u2501 Failures \u2501\u2501\u2501" << reset << "\n";
+        for (const auto& r : results) {
+            if (r.skipped || r.passed) continue;
+            std::cout << fmt::format("\033[1m{}\033[0m", r.test_name);
+            if (!r.category.empty()) std::cout << fmt::format(" ({})", r.category);
+            std::cout << "\n";
+            if (!r.error_message.empty()) {
+                std::cout << fmt::format("  Error: {}\n", r.error_message);
+            }
+            for (const auto& a : r.assertions) {
+                if (a.passed) continue;
+                std::cout << fmt::format("  \033[31m\u2717\033[0m {} at line {}: {}\n",
+                                         a.assertion_type, a.line, a.message);
+            }
+        }
+    }
+}
+
+void TestExecutor::print_benchmark_results(const std::vector<TestResult>& results) {
+    // Unit-test style grouped output for benchmarks: category headers with
+    // one stats line per benchmark, a skipped block, then a summary.
+    // Mirrors print_results (and TestFramework::print_results).
+    struct CatData {
+        int passed = 0;
+        int total = 0;
+        std::vector<TestResult> results;
+    };
+    std::map<std::string, CatData> category_data;
+
+    size_t passed = 0, failed = 0, skipped = 0, total = 0;
+    std::vector<std::string> skipped_names;
+    double combined_time = 0.0;
+    const TestResult* fastest = nullptr;
+    const TestResult* slowest = nullptr;
+    const TestResult* instr_best = nullptr;
+
+    for (const auto& result : results) {
+        if (result.skipped) {
+            skipped++;
+            skipped_names.push_back(result.test_name);
+            continue;
+        }
+        if (!result.is_benchmark) continue;
+
+        total++;
+        combined_time += result.execution_time_ms;
+        if (result.passed) {
+            ++passed;
+        } else {
+            ++failed;
+        }
+
+        // Fastest/slowest aggregates run over passed results only, split by
+        // measure mode (time averages in ms, instruction averages in ins).
+        if (result.passed) {
+            if (result.benchmark_stats.measure_type == "time") {
+                if (!fastest || result.benchmark_stats.avg_time_ms < fastest->benchmark_stats.avg_time_ms) {
+                    fastest = &result;
+                }
+                if (!slowest || result.benchmark_stats.avg_time_ms > slowest->benchmark_stats.avg_time_ms) {
+                    slowest = &result;
+                }
+            } else {
+                if (!instr_best || result.benchmark_stats.avg_time_ms < instr_best->benchmark_stats.avg_time_ms) {
+                    instr_best = &result;
+                }
+            }
+        }
+
+        std::string cat = result.category.empty() ? result.source_fallback_category : result.category;
+        if (cat.empty()) cat = "General";
+        auto& data = category_data[cat];
+        data.total++;
+        if (result.passed) data.passed++;
+        data.results.push_back(result);
+    }
+
+    const char* reset = "\033[0m";
+
+    // Category-grouped tree (skipped when quiet)
+    if (!Config::quiet_assembly_test) {
+        for (const auto& [cat, data] : category_data) {
+            const char* cat_color = (data.passed == data.total) ? "\033[36m" : "\033[33m";
+            std::cout << fmt::format("\n{}\u2501\u2501\u2501 {} ({}/{}) \u2501\u2501\u2501{}\n",
+                                     cat_color, cat, data.passed, data.total, reset);
+
+            for (const auto& r : data.results) {
+                if (r.skipped) continue;
+                const char* color = r.passed ? "\033[32m" : "\033[31m";
+                const char* sym = r.passed ? "\u2713" : "\u2717";
+                const char* status = r.passed ? "\033[32mPASS\033[0m" : "\033[31mFAIL\033[0m";
+
+                std::string body = fmt::format(" {} ", r.test_name);
+                int pad = 50 - static_cast<int>(body.size());
+                if (pad < 1) pad = 1;
+
+                std::string segments;
+                if (r.benchmark_stats.measure_type == "instructions") {
+                    segments = fmt::format("avg {:.0f} ins  min {:.0f} ins  max {:.0f} ins  med {:.0f} ins  \u03c3 {:.1f} ins",
+                                           r.benchmark_stats.avg_time_ms, r.benchmark_stats.min_time_ms,
+                                           r.benchmark_stats.max_time_ms, r.benchmark_stats.median_time_ms,
+                                           r.benchmark_stats.stddev_ms);
+                } else {
+                    segments = fmt::format("avg {:.3f}ms  min {:.3f}ms  max {:.3f}ms  med {:.3f}ms  \u03c3 {:.3f}ms",
+                                           r.benchmark_stats.avg_time_ms, r.benchmark_stats.min_time_ms,
+                                           r.benchmark_stats.max_time_ms, r.benchmark_stats.median_time_ms,
+                                           r.benchmark_stats.stddev_ms);
+                }
+
+                std::cout << color << sym << reset << body << std::string(pad, '-')
+                          << " " << status << "  " << segments
+                          << fmt::format("  \033[90m[{} iters, {} warmup, {}]\033[0m",
+                                         r.benchmark_stats.iterations,
+                                         r.benchmark_stats.warmup_iterations,
+                                         r.benchmark_stats.measure_type);
+                if (!r.passed && !r.error_message.empty()) {
+                    std::string err = r.error_message;
+                    if (err.size() > 60) err = err.substr(0, 57) + "...";
+                    std::cout << fmt::format(" \u2500\u2500 {}", err);
+                }
+                std::cout << "\n";
+            }
+        }
+
+        if (skipped > 0) {
+            std::cout << fmt::format("\n\033[33m\u2298 {} benchmark(s) skipped:{}\n", skipped, reset);
+            for (const auto& name : skipped_names) {
+                std::cout << fmt::format("    {}{}{}\n", "\033[90m", name, reset);
+            }
+        }
+    }
+
+    // One-line summary (mirrors "Unit Tests: N passed / M")
+    std::string bracket;
+    if (fastest && slowest) {
+        bracket = fmt::format("fastest {} {:.3f}ms \u00b7 slowest {} {:.3f}ms \u00b7 combined {:.1f}ms",
+                              fastest->test_name, fastest->benchmark_stats.avg_time_ms,
+                              slowest->test_name, slowest->benchmark_stats.avg_time_ms,
+                              combined_time);
+    } else {
+        bracket = fmt::format("combined {:.1f}ms", combined_time);
+    }
+    if (instr_best) {
+        bracket += fmt::format(" \u00b7 instr totals: {} {:.0f} ins (fastest)",
+                               instr_best->test_name, instr_best->benchmark_stats.avg_time_ms);
+    }
+
+    const char* summary_color = (failed == 0) ? "\033[32m" : "\033[33m";
+    std::cout << fmt::format("\n{}Benchmarks: {} passed / {}{} \033[90m[{}]\033[0m\n",
+                             summary_color, passed, total, reset, bracket);
+    if (failed > 0) {
+        std::cout << fmt::format("\033[31m{} benchmark(s) failed\033[0m\n", failed);
+
+        // Failure details under the summary (same structure as print_results)
         std::cout << "\n\033[31m\u2501\u2501\u2501 Failures \u2501\u2501\u2501" << reset << "\n";
         for (const auto& r : results) {
             if (r.skipped || r.passed) continue;

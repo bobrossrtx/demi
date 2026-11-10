@@ -1,8 +1,12 @@
-; ========================================  
+; ========================================
 ; Test: .p2align directive
 ; Verifies power-of-2 alignment with fill
+; Layout: 0x100=0x01, 0x101-0x10F=0xCC padding,
+;         0x110=0xAA (aligned to 2^4=16)
 ; ========================================
-.test name="p2align_directive" description="Tests .p2align alignment"
+.test "p2align_directive" {
+    .description "Tests .p2align alignment"
+    .category "Directives"
 
 .section .data
 .org 0x100
@@ -13,14 +17,13 @@ aligned: DB 0xAA         ; should be at 0x110 (aligned to 16)
 .section .text
 .global _start
 _start:
-    ; Verify padding bytes at 0x101-0x10F are 0xCC
-    LOAD_IMM RAX, 0x101
-    LOAD RAX, [RAX]
-    DEBUG ASSERT RAX, 0xCC
-    LOAD_IMM RAX, 0x10F
-    LOAD RAX, [RAX]
-    DEBUG ASSERT RAX, 0xCC
-    ; Verify aligned marker at 0x110
-    LOAD_IMM RAX, [aligned]
-    DEBUG ASSERT RAX, 0xAA
     HALT
+
+    ; one data byte at 0x100
+    .assert_mem 0x100, 0x01
+    ; padding bytes 0x101-0x10F are 0xCC
+    .assert_mem 0x101, 0xCC
+    .assert_mem 0x10F, 0xCC
+    ; aligned marker at 0x110
+    .assert_mem 0x110, 0xAA
+}
