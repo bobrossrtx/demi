@@ -130,6 +130,10 @@ public:
     inline static bool profiling = false;  // Opcode profiling enabled
     inline static int error_count = 0;
 
+    // FZ-001: instruction budget for guest execution. 0 = unlimited.
+    // Default 1e9 bounds a runaway guest to minutes of CPU, not forever.
+    inline static uint64_t max_steps = 1000000000ULL;
+
     // Architecture detection and warning state
     inline static Architecture architecture = Architecture::AUTO;
     inline static AssemblyTarget assembly_target = AssemblyTarget::DemiBytecode;

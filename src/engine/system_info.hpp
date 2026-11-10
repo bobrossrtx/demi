@@ -235,15 +235,30 @@ public:
         std::string suffix = size_str.substr(pos);
         for (auto& c : suffix) c = static_cast<char>(std::toupper(c));
 
+        // MEM-001: the suffix multiply must not overflow size_t. A value
+        // like 18014398509481984KB used to wrap silently into a tiny (or 1MB
+        // default) allocation. Any size that cannot be represented exactly
+        // is an error — matching the CLI's fail-loud policy.
+        uint64_t multiplier = 1;
         if (suffix == "K" || suffix == "KB") {
-            return value * 1024;
+            multiplier = 1024ULL;
         } else if (suffix == "M" || suffix == "MB") {
-            return value * 1024 * 1024;
+            multiplier = 1024ULL * 1024;
         } else if (suffix == "G" || suffix == "GB") {
-            return value * 1024 * 1024 * 1024;
+            multiplier = 1024ULL * 1024 * 1024;
         } else {
             throw std::invalid_argument("Unknown memory size suffix: " + suffix);
         }
+
+        if (value > (0xFFFFFFFFFFFFFFFFULL / multiplier)) {
+            throw std::invalid_argument("Memory size overflow: '" + size_str + "' exceeds addressable memory");
+        }
+        uint64_t bytes = value * multiplier;
+        if (bytes == 0 || bytes > 0xFFFFFFFFULL) {
+            throw std::invalid_argument("Memory size out of range: '" + size_str +
+                                        "' (must be 1 byte .. 4GB, the VM addressing limit)");
+        }
+        return static_cast<size_t>(bytes);
     }
 
     /**

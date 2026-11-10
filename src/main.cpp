@@ -1042,6 +1042,18 @@ public:
                 }
             });
 
+        // FZ-001: instruction budget. --max-steps 0 = unlimited (trusted
+        // workloads only). Default 1e9 bounds a runaway guest to minutes.
+        parser.add_value_arg("max_steps", "--max-steps", "", "Set instruction budget for execution (0 = unlimited; default: 1000000000)", "Execution",
+            [this](const std::string& value) {
+                try {
+                    Config::max_steps = std::stoull(value);
+                } catch (const std::exception&) {
+                    std::cerr << "Error: invalid --max-steps value '" << value << "'" << std::endl;
+                    exit(1);
+                }
+            });
+
         parser.add_action_arg("x86", "-x86", "", "Force x86 (32-bit) mode", "Execution",
             [this]() { Config::architecture = Architecture::X86; });
 
@@ -1549,6 +1561,7 @@ public:
 
         CPU cpu(resolve_memory_size());
         cpu.reset();
+        cpu.set_allow_ioctl(Config::allow_ioctl);
         // ── Sandbox setup ──
         std::unique_ptr<demi::sandbox::SyscallDispatcher> _sandbox_disp;
         std::unique_ptr<demi::sandbox::VirtualFileSystem> _sandbox_vfs;
@@ -1557,6 +1570,7 @@ public:
             _sandbox_vfs = std::make_unique<demi::sandbox::VirtualFileSystem>(
                 "/tmp/demi_vfs", !(false));
             cpu.set_sandbox_environment(_sandbox_disp.get(), _sandbox_vfs.get());
+            cpu.set_allow_ioctl(Config::allow_ioctl);
             // Config::quiet is a runtime toggle (--quiet flag). When set,
             // sandbox status output is suppressed — intentional, not dead code.
             if (!Config::quiet && !Config::test_mode) {
@@ -1603,7 +1617,7 @@ public:
     if (Config::debug_step) {
         run_step_debug(program, 0);
     } else {
-        cpu.execute(program, 0);
+        cpu.execute(program, 0, static_cast<size_t>(Config::max_steps));
     }
 
         // Print CPU state
@@ -1751,8 +1765,9 @@ public:
             // Execute on VM
             CPU cpu(resolve_memory_size());
             cpu.reset();
+            cpu.set_allow_ioctl(Config::allow_ioctl);
             initialize_devices(&cpu);  // register console, devices
-            cpu.execute(result.bytecode, 0);
+            cpu.execute(result.bytecode, 0, static_cast<size_t>(Config::max_steps));
             return;
         }
 
@@ -1981,6 +1996,7 @@ public:
         // Initialize CPU and devices
         CPU cpu(resolve_memory_size());
         cpu.reset();
+        cpu.set_allow_ioctl(Config::allow_ioctl);
         // ── Sandbox setup ──
         std::unique_ptr<demi::sandbox::SyscallDispatcher> _sandbox_disp;
         std::unique_ptr<demi::sandbox::VirtualFileSystem> _sandbox_vfs;
@@ -1989,6 +2005,7 @@ public:
             _sandbox_vfs = std::make_unique<demi::sandbox::VirtualFileSystem>(
                 "/tmp/demi_vfs", !(false));
             cpu.set_sandbox_environment(_sandbox_disp.get(), _sandbox_vfs.get());
+            cpu.set_allow_ioctl(Config::allow_ioctl);
             // Config::quiet is a runtime toggle (--quiet flag). When set,
             // sandbox status output is suppressed — intentional, not dead code.
             if (!Config::quiet && !Config::test_mode) {
@@ -2034,7 +2051,7 @@ public:
             if (Config::debug_step) {
                 run_step_debug(bytecode, entry_addr);
             } else {
-                cpu.execute(bytecode, entry_addr);
+                cpu.execute(bytecode, entry_addr, static_cast<size_t>(Config::max_steps));
             }
             DEBUG_INFO(Logging::DebugCategory::CPU_EXECUTION, "cpu.execute() completed successfully{}", "");
 
@@ -2081,7 +2098,20 @@ public:
 };
 
 int main(int argc, char *argv[]) {
-    DemiApp app(argc, argv);
-    app.run();
-    return app.exit_code();
+    // FZ-006: top-level catch-all. Uncaught exceptions from CLI modes
+    // (CPUException from guest programs, std::bad_alloc from oversized
+    // inputs, std::runtime_error from size checks) previously escaped main
+    // and terminated with SIGABRT + core dump. Every failure path must end
+    // as a clean error message with a nonzero exit code.
+    try {
+        DemiApp app(argc, argv);
+        app.run();
+        return app.exit_code();
+    } catch (const std::exception& e) {
+        std::cerr << "Error: " << e.what() << std::endl;
+        return 1;
+    } catch (...) {
+        std::cerr << "Error: internal error (unknown exception)" << std::endl;
+        return 1;
+    }
 }

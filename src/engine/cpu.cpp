@@ -882,6 +882,21 @@ void CPU::save_interrupt_state() {
 }
 
 void CPU::restore_interrupt_state() {
+    // FZ-003: validate the interrupt context BEFORE popping anything. IRET
+    // from guest-controlled stack data previously restored all 16 registers
+    // from unauthenticated stack bytes (register-control primitive) and only
+    // then decremented the nesting counter. A guest can push a fake frame
+    // and execute IRET without a matching interrupt entry; the check must
+    // gate the pops, not follow them.
+    if (!interrupt_controller_.in_interrupt_context()) {
+        Logging::ErrorHandler::instance().report_runtime(
+            Logging::ErrorCode::CPU_INVALID_OPCODE,
+            fmt::format("IRET without matching interrupt entry at PC=0x{:08X} — registers not restored", get_pc()),
+            get_pc(),
+            "IRET outside interrupt context");
+        throw CPUException("IRET without matching interrupt entry");
+    }
+
     uint64_t sp = get_sp();
 
     // Validate stack before restoring interrupt state
@@ -893,7 +908,7 @@ void CPU::restore_interrupt_state() {
             "Stack underflow (interrupt restore)");
         return;
     }
-    
+
     // Restore general-purpose registers (in reverse order)
     for (int i = 15; i >= 0; i--) {
         Register reg = static_cast<Register>(i);
@@ -1001,7 +1016,7 @@ void CPU::handle_syscall(bool& running) {
             return;
             
         case Syscall::SYS_READ:
-            if (arg2 < memory.size() && static_cast<size_t>(arg2) + static_cast<size_t>(arg3) <= memory.size()) {
+            if (validate_buffer(arg2, arg3, memory.size())) {
                 if (stdin_hook_ && arg1 == 0) {
                     std::vector<uint8_t> data;
                     stdin_hook_(arg3, data);
@@ -1087,7 +1102,7 @@ void CPU::handle_syscall(bool& running) {
             break;
             
         case Syscall::SYS_WRITE:
-            if (arg2 < memory.size() && static_cast<size_t>(arg2) + static_cast<size_t>(arg3) <= memory.size()) {
+            if (validate_buffer(arg2, arg3, memory.size())) {
                 if (stdout_hook_ && (arg1 == 1 || arg1 == 2)) {
                     std::vector<uint8_t> data(&memory[arg2], &memory[static_cast<size_t>(arg2) + static_cast<size_t>(arg3)]);
                     stdout_hook_(arg1, data);
@@ -1233,15 +1248,9 @@ void CPU::handle_syscall(bool& running) {
                     int handle = virtual_fds_[arg1];
                     result = vd->close(handle);
                     virtual_fds_.erase(arg1);
-                } else if (!is_vm_fd(arg1) && arg1 > 2) {
-                // Non-sandbox: pass any fd through to the real kernel
-#ifdef _WIN32
-                result = ::_close(arg1);
-#else
-                result = ::close(arg1);
-#endif
-                if (result == -1) result = -errno;
-            } else {
+            } else if (is_vm_fd(arg1)) {
+                // Guest-opened fd (via sys_open) — tracked in vm_opened_fds_,
+                // safe to close and untrack.
 #ifdef _WIN32
                 result = ::_close(arg1);
 #else
@@ -1250,6 +1259,18 @@ void CPU::handle_syscall(bool& running) {
                 if (result == 0) {
                     vm_opened_fds_.erase(arg1);
                 }
+            } else {
+                // SC-003: reserved fds (0/1/2 = std streams, plus any fd the
+                // engine owns — bytecode file, log file, device fds) and
+                // unknown numbers are engine-owned. The guest may only close
+                // fds it opened itself. A guest closing stdout used to kill
+                // the host's output; a guest closing the bytecode-file fd
+                // could corrupt the engine's own reads.
+                Logging::DebugHandler::instance().report(
+                    Logging::DebugCategory::CPU_EXECUTION,
+                    fmt::format("[SYSCALL] close(fd={}) refused: reserved or unknown fd", arg1),
+                    Logging::DebugLevel::INFO);
+                result = -EBADF;
             }
             Logging::DebugHandler::instance().report(
                 Logging::DebugCategory::CPU_EXECUTION,
@@ -1275,7 +1296,7 @@ void CPU::handle_syscall(bool& running) {
             return;
         }
         case Syscall::SYS_GETDENTS: {
-            if (arg2 >= memory.size() || arg3 == 0 || arg2 + arg3 > memory.size()) {
+            if (arg3 == 0 || !validate_buffer(arg2, arg3, memory.size())) {
                 set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
                 return;
             }
@@ -1340,7 +1361,37 @@ void CPU::handle_syscall(bool& running) {
             set_register_32(Register::RAX, static_cast<uint32_t>(result_lseek));
             return;
         }
-        case Syscall::SYS_IOCTL:
+        case Syscall::SYS_IOCTL: {
+            // SC-005: raw ioctl reaches the kernel with VM-controlled request
+            // and argument — TIOCSTI is a documented host terminal-injection
+            // primitive. Two gates:
+            //   1. The request denylist is unconditional (dangerous family).
+            //   2. ioctl requires --allow-ioctl in ALL modes, not just sandbox.
+#ifndef TIOCSTI
+#define TIOCSTI 0x5412
+#endif
+#ifndef TIOCLINUX
+#define TIOCLINUX 0x541C
+#endif
+            const uint64_t request = arg2;
+            if (request == TIOCSTI || request == TIOCLINUX) {
+                Logging::ErrorHandler::instance().report_runtime(
+                    Logging::ErrorCode::CPU_GENERIC,
+                    fmt::format("Denied dangerous ioctl request 0x{:X} on fd {}", request, arg1),
+                    get_pc(),
+                    "SC-005: terminal-injection ioctl family denied unconditionally");
+                result = -EINVAL;
+                break;
+            }
+            if (!allow_ioctl_) {
+                Logging::ErrorHandler::instance().report_runtime(
+                    Logging::ErrorCode::CPU_GENERIC,
+                    fmt::format("ioctl(fd={}, request=0x{:X}) denied — requires --allow-ioctl", arg1, request),
+                    get_pc(),
+                    "SC-005: raw ioctl is gated in all modes");
+                result = -EPERM;
+                break;
+            }
             if (arg1 <= 2 || is_vm_fd(arg1)) {
 #ifdef _WIN32
                 result = -ENOSYS;
@@ -1348,10 +1399,11 @@ void CPU::handle_syscall(bool& running) {
                 result = syscall(SYS_ioctl, arg1, arg2, arg3);
 #endif
             } else {
-                // Non-sandbox: pass any fd through to the real kernel
                 result = syscall(SYS_ioctl, arg1, arg2, arg3);
                 if (result == -1) result = -errno;
             }
+            break;
+        }
             Logging::DebugHandler::instance().report(
                 Logging::DebugCategory::CPU_EXECUTION,
                 fmt::format("[SYSCALL] {}(fd={}, request={}, arg={}) = {}",
@@ -1408,13 +1460,19 @@ void CPU::handle_syscall(bool& running) {
         case Syscall::SYS_ALLOC: {
             // Bump allocate arg1 bytes from heap. Returns address or -1 if OOM.
             // Addresses are 64-bit (see CPU addressing model in cpu.hpp).
+            // Overflow-safe: a guest-supplied size near 2^64 must not wrap the
+            // alignment computation into a tiny allocation (SC-002 class).
             uint64_t size = arg1;
+            if (size > memory.size()) {
+                result = -1; // OOM (allocation larger than entire VM memory)
+                break;
+            }
             uint64_t addr = heap_ptr_;
-            // Align to 4 bytes
+            // Align to 4 bytes — safe: size <= mem_size (<= 4GB), no wrap.
             uint64_t aligned_size = (size + 3) & ~3ULL;
-            if (addr + aligned_size <= memory.size()) {
+            if (validate_buffer(addr, aligned_size, memory.size())) {
                 heap_ptr_ = addr + aligned_size;
-                result = addr;
+                result = static_cast<long>(addr);
             } else {
                 result = -1; // OOM
             }
@@ -1441,36 +1499,43 @@ void CPU::handle_syscall(bool& running) {
 
         case Syscall::SYS_MEMCPY: {
             // mem.copy(dst=R3, src=R1, n=R2)
-            uint32_t dst = arg1, src = arg2, n = arg3;
-            if (dst + n <= memory.size() && src + n <= memory.size()) {
-                std::memmove(&memory[dst], &memory[src], n);
-                result = dst;
+            // Overflow-safe validation (SC-002): the old `dst + n <= size`
+            // check wrapped for VM-controlled pointers near 2^64/2^32 and
+            // passed the bounds check while memmove wrote outside the buffer.
+            if (validate_buffer(arg1, arg3, memory.size()) &&
+                validate_buffer(arg2, arg3, memory.size())) {
+                std::memmove(&memory[arg1], &memory[arg2], arg3);
+                result = static_cast<long>(arg1);
             } else {
-                result = -1;
+                result = -EFAULT;
             }
             break;
         }
         case Syscall::SYS_MEMSET: {
             // mem.set(addr=R3, val=R1, n=R2)
             // Addresses are 64-bit (see CPU addressing model in cpu.hpp).
-            uint64_t addr = arg1, n = arg3;
-            uint32_t val = arg2;
-            if (addr + n <= memory.size()) {
-                std::memset(&memory[addr], static_cast<int>(val & 0xFF), n);
-                result = addr;
+            // Overflow-safe validation (SC-002 class).
+            if (validate_buffer(arg1, arg3, memory.size())) {
+                std::memset(&memory[arg1], static_cast<int>(arg2 & 0xFF), arg3);
+                result = static_cast<long>(arg1);
             } else {
-                result = -1;
+                result = -EFAULT;
             }
             break;
         }
         case Syscall::SYS_STRLEN: {
             // str.len(addr=R3) — count bytes until null
+            // Overflow-safe: bail out as soon as the scan reaches memory end.
             uint64_t addr = arg1;
+            if (addr >= memory.size()) {
+                result = -EFAULT;
+                break;
+            }
             uint64_t len = 0;
-            while (addr + len < memory.size() && memory[addr + len] != 0) {
+            while (len < memory.size() - addr && memory[addr + len] != 0) {
                 len++;
             }
-            result = (addr + len < memory.size()) ? static_cast<long>(len) : -1;
+            result = static_cast<long>(len);
             break;
         }
 
@@ -1605,8 +1670,9 @@ void CPU::handle_syscall(bool& running) {
         }
         case Syscall::SYS_FILE_READ: {
             // file.read(fd, buf_addr, n) → bytes_read
+            // Overflow-safe validation (SC-002 class).
             int fd = static_cast<int>(arg1);
-            if (arg2 + arg3 <= memory.size()) {
+            if (validate_buffer(arg2, arg3, memory.size())) {
                 ssize_t n = read(fd, &memory[arg2], arg3);
                 result = static_cast<long>(n);
             } else {
@@ -1616,8 +1682,9 @@ void CPU::handle_syscall(bool& running) {
         }
         case Syscall::SYS_FILE_WRITE: {
             // file.write(fd, buf_addr, n) → bytes_written
+            // Overflow-safe validation (SC-002 class).
             int fd = static_cast<int>(arg1);
-            if (arg2 + arg3 <= memory.size()) {
+            if (validate_buffer(arg2, arg3, memory.size())) {
                 ssize_t n = write(fd, &memory[arg2], arg3);
                 result = static_cast<long>(n);
             } else {

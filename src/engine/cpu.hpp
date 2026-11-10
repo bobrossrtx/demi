@@ -531,6 +531,13 @@ public:
     void write_mem64(uint64_t addr, uint64_t value);
     uint64_t read_mem64(uint64_t addr) const;
 
+    // Overflow-safe buffer validation for syscall handlers (SC-002 class):
+    // `addr + len` is never computed, so no wraparound can pass the check.
+    // Returns true iff [addr, addr+len) lies entirely within VM memory.
+    static bool validate_buffer(uint64_t addr, uint64_t len, size_t mem_size) {
+        return addr <= mem_size && len <= mem_size - addr;
+    }
+
     // Debug-only memory access validation (no-op in release builds)
     // Returns true if access is valid, false if out-of-bounds
     bool validate_memory_read(uint64_t addr, size_t size = 1) const;
@@ -663,6 +670,11 @@ public:
     void register_vm_fd(int fd) { vm_opened_fds_.insert(fd); }
     bool is_vm_fd(int fd) const { return vm_opened_fds_.count(fd) > 0; }
 
+    // SC-005: raw ioctl is gated behind --allow-ioctl in ALL modes (not just
+    // sandbox), and the dangerous request family is always denied.
+    void set_allow_ioctl(bool v) { allow_ioctl_ = v; }
+    bool allow_ioctl() const { return allow_ioctl_; }
+
     uint64_t get_executed_instructions() const { return executed_instructions_; }
     void reset_executed_instructions() { executed_instructions_ = 0; }
 
@@ -701,6 +713,7 @@ private:
 
     // Timer device for periodic interrupts
     std::shared_ptr<vhw::TimerDevice> timer_device_;
+    bool allow_ioctl_ = false;  // SC-005: raw ioctl gate (all modes)
 
     // Heap bump allocator pointer (64-bit; starts after code+stack at 0x10000)
     uint64_t heap_ptr_ = 0x10000;
