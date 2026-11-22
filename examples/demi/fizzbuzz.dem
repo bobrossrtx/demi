@@ -15,24 +15,11 @@ pub fn main() -> i32 {
     while i <= 15 {
         let r = fizzbuzz(i);
         if r == 100 {
-            Console.print_i32(70);  // F
-            Console.print_i32(73);  // I
-            Console.print_i32(90);  // Z
-            Console.print_i32(90);  // Z
-            Console.print_i32(66);  // B
-            Console.print_i32(85);  // U
-            Console.print_i32(90);  // Z
-            Console.print_i32(90);  // Z
+            Console.print("FIZZBUZZ");
         } else if r == 200 {
-            Console.print_i32(70);  // F
-            Console.print_i32(73);  // I
-            Console.print_i32(90);  // Z
-            Console.print_i32(90);  // Z
+            Console.print("FIZZ");
         } else if r == 300 {
-            Console.print_i32(66);  // B
-            Console.print_i32(85);  // U
-            Console.print_i32(90);  // Z
-            Console.print_i32(90);  // Z
+            Console.print("BUZZ");
         } else {
             Console.print_int(r);
         }
