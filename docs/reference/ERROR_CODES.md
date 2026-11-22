@@ -70,6 +70,8 @@ Diagnostics render at different depths depending on the CLI flags:
 | `0xE206` | SEM_BAD_CALL_TARGET | The call target is not a function | Check the expression |
 | `0xE207` | SEM_IMMUTABLE_ASSIGN | Assignment to a variable declared without `mut` | Declare the variable `let mut` |
 | `0xE208` | SEM_PRIVATE_ACCESS | A private field/method/namespace function used outside its class or namespace | Make it `pub`, or move the access inside |
+| `0xE209` | SEM_OVERRIDE_WITHOUT_DYNAMIC | `[override]` with no matching `[dynamic]` base — only dynamic functions can be overridden | Mark the base `[dynamic]`, or remove the `[override]` |
+| `0xE20A` | SEM_OVERRIDE_SIGNATURE_MISMATCH | `[override]` parameters do not match the `[dynamic]` base | Match the base's parameter list |
 
 ### Codegen / IR — `0xE3xx`
 
@@ -127,6 +129,24 @@ Diagnostics render at different depths depending on the CLI flags:
 | `0xE901` | WARN_INCLUDE_NO_NATIVE | A file-form `#include` has no `library.conf` up its directory tree — declarations only | Point the include at a library tree; calling these externs will fail (`0xE601`) |
 | `0xE902` | WARN_UNSIZED_MEMORY | Assembler memory operand without a size hint | Add `byte`/`word`/`dword`/`qword` before `[mem]` |
 | `0xE903` | WARN_UNREACHABLE_CODE | Code follows a `return`/`halt` terminator | Delete the dead code |
+
+## Dynamic functions and overrides
+
+`[dynamic]` marks a function as replaceable; `[override]` replaces it. The
+last `[override]` in the module wins; an `[override]` with no `[dynamic]`
+base is `0xE209`, a signature mismatch is `0xE20A`.
+
+- `[dynamic] fn f(...) { body }` — the replaceable default.
+- `[dynamic] fn f(...);` — no body: an extern. `[dynamic]` binds from an
+  installed Demi library by symbol (`ns_function`); `[dynamic("libc.so.6")]`
+  or `[dynamic("/path/lib.so")]` binds the plain C symbol from that shared
+  object (VM mode only — native builds reject bare shared objects).
+- `[override] fn f(...) { body }` — replaces the dynamic base, or a library
+  extern declared in a matching namespace (pure replacement: the original
+  implementation becomes unreachable).
+- A bare call resolves to a uniquely-declared dotted name (`print` →
+  `console.print`) when exactly one namespace declares it; program
+  functions shadow library externs.
 
 ## Namespaces and classes
 

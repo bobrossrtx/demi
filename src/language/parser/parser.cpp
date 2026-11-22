@@ -82,6 +82,7 @@ std::unique_ptr<DemiModule> Parser::parse() {
     auto mod = std::make_unique<DemiModule>();
     while (!is_at_end()) {
         try {
+            parse_attributes();
             if (match(TokenType::KW_IMPORT)) {
                 parse_import(*mod);
             } else if (match(TokenType::DELIM_HASH)) {
@@ -348,6 +349,35 @@ std::unique_ptr<DemiExternFunction> Parser::parse_extern_fn(const std::string& n
 
 // namespace name { ... } at the top level of a regular module is not
 // meaningful — headers carry their own parse loop. Skip the block politely.
+// [dynamic] / [override] / [dynamic(lib)] attributes before a function
+// declaration. Multiple bracket groups accumulate; a later group wins per
+// flag. `dynamic` optionally carries a library name for body-less extern
+// bindings: [dynamic(mylib)] or [dynamic("path/to/lib.so")].
+void Parser::parse_attributes() {
+    while (match(TokenType::DELIM_LBRACKET)) {
+        Token attr = consume_ident_like("Expected attribute name");
+        if (attr.lexeme == "dynamic") {
+            pending_is_dynamic_ = true;
+            if (match(TokenType::DELIM_LPAREN)) {
+                if (check(TokenType::LIT_STRING)) {
+                    pending_extern_library_ = advance().string_value;
+                } else {
+                    pending_extern_library_ = consume_ident_like(
+                        "Expected library name or path in [dynamic(...)]").lexeme;
+                }
+                consume(TokenType::DELIM_RPAREN, "Expected ')' after library");
+            }
+        } else if (attr.lexeme == "override") {
+            pending_is_override_ = true;
+        } else {
+            errors_.push_back("Unknown attribute '" + attr.lexeme + "' at line "
+                              + std::to_string(attr.line) + ":" + std::to_string(attr.column)
+                              + " (expected 'dynamic' or 'override')");
+        }
+        consume(TokenType::DELIM_RBRACKET, "Expected ']' after attribute");
+    }
+}
+
 // Program-level namespace: `namespace N { fn f() {} class C {} }`. Every
 // contained item gets the prefix "N." so calls resolve as N.f(...), and
 // nested namespaces compose (N.M.f). Types referenced inside the namespace
@@ -361,6 +391,7 @@ void Parser::parse_program_namespace(DemiModule& mod) {
 
     while (!check(TokenType::DELIM_RBRACE) && !is_at_end()) {
         try {
+            parse_attributes();
             if (match(TokenType::KW_NAMESPACE)) {
                 parse_program_namespace(mod);
             } else if (match(TokenType::KW_PUB)) {
@@ -420,6 +451,7 @@ std::unique_ptr<DemiStruct> Parser::parse_class(bool is_pub) {
     namespace_prefix_ += name.lexeme + ".";
 
     while (!check(TokenType::DELIM_RBRACE) && !is_at_end()) {
+        parse_attributes();
         // Visibility: `pub` (explicit public) or `private` (explicit);
         // fields default private, methods default public.
         bool pub_kw = match(TokenType::KW_PUB);
@@ -463,6 +495,12 @@ std::unique_ptr<DemiFunction> Parser::parse_function(bool is_pub) {
     func->is_public = is_pub;
     func->line = fn_tok.line;
     func->column = fn_tok.column;
+    func->is_dynamic = pending_is_dynamic_;
+    func->is_override = pending_is_override_;
+    func->extern_library = pending_extern_library_;
+    pending_is_dynamic_ = false;
+    pending_is_override_ = false;
+    pending_extern_library_.clear();
     
     // Parameters
     if (!check(TokenType::DELIM_RPAREN)) {
@@ -479,7 +517,15 @@ std::unique_ptr<DemiFunction> Parser::parse_function(bool is_pub) {
         func->return_type = std::make_unique<DemiType>(TypeKind::Void);
     }
     
+    // [dynamic] functions may be body-less (`fn f(...);`) — an extern
+    // bound to a shared object at load time.
+    if (func->is_dynamic && check(TokenType::OP_SEMI)) {
+        advance();
+        func->has_body = false;
+        return func;
+    }
     func->body.push_back(parse_block());
+    func->has_body = true;
     return func;
 }
 

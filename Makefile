@@ -280,6 +280,10 @@ test-demi:
 test-libraries:
 	@bash tests/regression_libraries.sh
 
+# [dynamic] / [override] regression tests
+test-dynamics:
+	@bash tests/regression_dynamics.sh
+
 # Build the DASM-implemented standard library into a shared object
 stdlib:
 	@mkdir -p stdlib/build
@@ -534,6 +538,7 @@ help:
 		echo "  make test-examples    - Run x64 example regression tests"; \
 		echo "  make test-demi        - Run Demi language regression tests"; \
 		echo "  make test-libraries   - Run library system regression tests"; \
+		echo "  make test-dynamics    - Run dynamic/override regression tests"; \
 		echo ""; \
 		echo "📊 Performance:"; \
 		echo "  make benchmark    - Run performance benchmarks"; \

@@ -1044,7 +1044,13 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                         // Semantic validated the method; emit unconditionally —
                         // pending_calls_ resolves forward references (methods
                         // are generated after main when declared later).
-                        if (true) {
+                        // Instance call? obj is a class-typed variable —
+                        // its value (the instance address) becomes R0/self
+                        // and args start at R1. Plain namespaced functions
+                        // have no self: args start at R0.
+                        const bool instance_call = expr.left->left->expr_type &&
+                            expr.left->left->expr_type->kind == TypeKind::Struct;
+                        {
                             std::vector<int> live_regs;
                             for (int reg = 8; reg < next_local_reg_; ++reg) {
                                 live_regs.push_back(reg);
@@ -1052,16 +1058,18 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             for (int reg : live_regs) {
                                 emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
                             }
-                            // R0 = the instance (obj evaluated first)
-                            int self_reg = alloc_temp();
-                            generate_expr(*expr.left->left, self_reg);
-                            emit_opcode(OP_MOV); emit_byte(0); emit_byte(static_cast<uint8_t>(self_reg));
-                            // Args into R1+
+                            if (instance_call) {
+                                // R0 = the instance (obj evaluated first)
+                                int self_reg = alloc_temp();
+                                generate_expr(*expr.left->left, self_reg);
+                                emit_opcode(OP_MOV); emit_byte(0); emit_byte(static_cast<uint8_t>(self_reg));
+                            }
+                            const uint8_t arg_base = instance_call ? 1 : 0;
                             for (size_t i = 0; i < expr.args.size() && i < 7; i++) {
                                 int arg_reg = alloc_temp();
                                 generate_expr(*expr.args[i], arg_reg);
-                                if (arg_reg != static_cast<int>(i + 1)) {
-                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i + 1)); emit_byte(static_cast<uint8_t>(arg_reg));
+                                if (arg_reg != static_cast<int>(i + arg_base)) {
+                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i + arg_base)); emit_byte(static_cast<uint8_t>(arg_reg));
                                 }
                             }
                             auto it2 = symbols_.find(vm_name);

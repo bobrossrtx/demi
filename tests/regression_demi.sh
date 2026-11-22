@@ -30,6 +30,7 @@ TESTS=(
   "math|49 27"
   "point|30"
   "classes|Counter: 510"
+  "dynamics|chained: 16"
 )
 
 mkdir -p "$BIN_DIR"

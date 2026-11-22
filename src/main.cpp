@@ -2020,6 +2020,11 @@ public:
                         code = DC::SEM_BAD_CALL_TARGET;
                     else if (e.message.find("is private") != std::string::npos)
                         code = DC::SEM_PRIVATE_ACCESS;
+                    else if (e.message.find("[override]") != std::string::npos &&
+                             e.message.find("signature mismatch") != std::string::npos)
+                        code = DC::SEM_OVERRIDE_SIG_MISMATCH;
+                    else if (e.message.find("[override]") != std::string::npos)
+                        code = DC::SEM_OVERRIDE_NO_BASE;
                     else if (e.message.rfind("Cannot dereference", 0) == 0)
                         code = DC::SEM_TYPE_MISMATCH;
                     auto& diag = DemiLanguage::DiagnosticEngine::instance();

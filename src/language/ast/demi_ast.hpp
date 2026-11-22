@@ -212,6 +212,15 @@ struct DemiFunction {
     std::unique_ptr<DemiType> return_type;
     std::vector<std::unique_ptr<DemiStmt>> body;
     bool is_public = false;
+    // [dynamic] / [override] attributes:
+    //   [dynamic] fn f { body }   — replaceable default implementation
+    //   [dynamic] fn f;           — extern bound to a shared object at
+    //                               load time (extern_library names it)
+    //   [override] fn f { body }  — replaces the [dynamic] base's body
+    bool is_dynamic = false;
+    bool is_override = false;
+    bool has_body = false;
+    std::string extern_library;   // [dynamic(lib)] — owning shared object
 };
 
 // === Struct ===

@@ -1,6 +1,7 @@
 #pragma once
 #include "../ast/demi_ast.hpp"
 #include <string>
+#include <algorithm>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -38,6 +39,12 @@ public:
     
     // For module-level lookups (skip local scopes)
     Symbol* lookup_module_level(const std::string& name);
+
+    // Resolve a bare name to a unique dotted declaration: `print` →
+    // `console.print` when exactly one scope entry ends with ".print".
+    // Returns nullptr when zero or multiple candidates exist; on success
+    // *qualified (if set) receives the full declared name.
+    Symbol* lookup_unique_suffix(const std::string& name, std::string* qualified = nullptr);
     
     size_t scope_depth() const { return scopes_.size(); }
 
@@ -75,11 +82,18 @@ private:
     // The class whose method is currently being analyzed ('' = none) — used
     // to enforce private member visibility.
     std::string current_class_;
+    // Overridden extern call names → the program function replacing them
+    // ([override] of a library function).
+    std::unordered_map<std::string, std::string> override_aliases_;
     
     void error(size_t line, size_t col, const std::string& msg);
     
     // Module-level pass: declare structs, enums, function signatures
     void declare_module_symbols(DemiModule& mod);
+
+    // Merge [override] bodies into their [dynamic] bases and register
+    // body-less [dynamic] functions as externs (see definition).
+    void resolve_dynamic_overrides(DemiModule& mod);
     
     // Per-function pass: type-check body
     void analyze_function(DemiFunction& func);

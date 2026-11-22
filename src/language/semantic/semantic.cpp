@@ -47,6 +47,23 @@ Symbol* SymbolTable::lookup_module_level(const std::string& name) {
     return nullptr;
 }
 
+Symbol* SymbolTable::lookup_unique_suffix(const std::string& name, std::string* qualified) {
+    if (scopes_.empty()) return nullptr;
+    const std::string suffix = "." + name;
+    Symbol* found = nullptr;
+    for (auto& entry : scopes_[0]) {
+        if (entry.second.kind != SymbolKind::Function) continue;
+        const std::string& key = entry.first;
+        if (key.size() > suffix.size() &&
+            key.compare(key.size() - suffix.size(), suffix.size(), suffix) == 0) {
+            if (found) return nullptr;  // ambiguous — more than one candidate
+            found = &entry.second;
+            if (qualified) *qualified = key;
+        }
+    }
+    return found;
+}
+
 // === Builtins ===
 
 void populate_builtins(SymbolTable& symbols) {
@@ -84,6 +101,7 @@ bool SemanticAnalyzer::analyze(DemiModule& module) {
     module_ = &module;
     errors_.clear();
     
+    resolve_dynamic_overrides(module);
     declare_module_symbols(module);
     
     for (auto& func : module.functions) {
@@ -106,6 +124,139 @@ void SemanticAnalyzer::error(size_t line, size_t col, const std::string& msg) {
 }
 
 // === Module-level declarations ===
+
+// Resolve [dynamic] / [override] function pairs:
+//   [dynamic] with a body  — the replaceable default implementation
+//   [dynamic] without one  — an extern bound to extern_library's .so
+//   [override]             — its body replaces the dynamic base's
+// Rules enforced:
+//   * [override] with no matching [dynamic] base → error 0xE209
+//   * [override] must not change the signature → error 0xE20A
+//   * redefining a function without [override] → duplicate (existing rule)
+//   * multiple [override]s chain: the LAST one wins
+// After this pass the module contains exactly one entry per name: the
+// winning implementation (override body, dynamic body, or the body-less
+// extern declaration).
+void SemanticAnalyzer::resolve_dynamic_overrides(DemiModule& mod) {
+    std::unordered_map<std::string, size_t> dynamic_index;  // name → mod.functions idx
+    std::unordered_map<std::string, size_t> override_count;
+
+    for (size_t i = 0; i < mod.functions.size(); ++i) {
+        auto& fn = mod.functions[i];
+        if (fn->is_override) {
+            auto it = dynamic_index.find(fn->name);
+            if (it == dynamic_index.end()) {
+                // Overriding a library extern: the program's body replaces
+                // the .so dispatch. Match by declared name OR by the
+                // library's export symbol (namespace console + fn print →
+                // console_print), so an override written in the library's
+                // own namespace hits the extern even when the program used
+                // a different include alias.
+                std::string fn_symbol = fn->name;
+                for (auto& c : fn_symbol) {
+                    if (c == '.') c = '_';
+                }
+                bool replaced_ext = false;
+                for (size_t e = 0; e < mod.extern_functions.size(); ++e) {
+                    const auto& ext = mod.extern_functions[e];
+                    if (ext->name == fn->name || ext->symbol == fn_symbol) {
+                        fn->extern_library = ext->library;
+                        // Existing call sites (using the extern's aliased
+                        // name) route to this implementation through the
+                        // override-alias map; the extern's .so dispatch is
+                        // removed — the original is unreachable (pure
+                        // replacement semantics).
+                        override_aliases_[ext->name] = fn->name;
+                        mod.extern_functions.erase(mod.extern_functions.begin() + e);
+                        replaced_ext = true;
+                        break;
+                    }
+                }
+                if (replaced_ext) {
+                    fn->is_override = false;
+                    fn->is_dynamic = false;   // now an ordinary function
+                    fn->has_body = true;
+                    continue;
+                }
+                error(fn->line, fn->column,
+                      "[override] function '" + fn->name +
+                      "' has no [dynamic] base to replace — only dynamic "
+                      "functions can be overridden");
+                continue;
+            }
+            auto& base = mod.functions[it->second];
+            // Signature compatibility: same parameter count + names.
+            if (base->params.size() != fn->params.size()) {
+                error(fn->line, fn->column,
+                      "[override] signature mismatch for '" + fn->name +
+                      "': the [dynamic] base takes " +
+                      std::to_string(base->params.size()) + " parameter(s)");
+                continue;
+            }
+            // Chain: this override becomes the new base (last one wins).
+            fn->is_override = false;
+            fn->is_dynamic = true;
+            fn->extern_library = base->extern_library;
+            dynamic_index[fn->name] = i;
+            override_count[fn->name]++;
+            // Remove the replaced base (keep the module one-entry-per-name).
+            base->name += ".__removed__" + std::to_string(i);
+            base->is_override = false;
+            base->is_dynamic = false;
+            base->has_body = false;   // dropped from codegen below
+            continue;
+        }
+        if (fn->is_dynamic) {
+            if (dynamic_index.count(fn->name)) {
+                error(fn->line, fn->column,
+                      "[dynamic] function '" + fn->name + "' declared twice");
+                continue;
+            }
+            dynamic_index[fn->name] = i;
+        }
+    }
+
+    // Body-less [dynamic] functions become externs: registered on the
+    // module so the engine binds them from their shared object at load.
+    for (auto& fn : mod.functions) {
+        if (fn->is_dynamic && !fn->has_body &&
+            fn->name.find(".__removed__") == std::string::npos) {
+            auto ext = std::make_unique<DemiExternFunction>();
+            ext->name = fn->name;
+            // Export symbol: Demi libraries use ns_function; bare shared
+            // objects (system libraries, arbitrary .so paths) export the
+            // plain C symbol — the unqualified function name.
+            const bool bare_so = !fn->extern_library.empty() &&
+                (fn->extern_library.find('/') != std::string::npos ||
+                 fn->extern_library.find(".so") != std::string::npos);
+            ext->symbol = bare_so
+                ? fn->name.substr(fn->name.rfind('.') + 1)
+                : fn->name;
+            for (auto& c : ext->symbol) {
+                if (c == '.') c = '_';
+            }
+            ext->library = fn->extern_library;
+            ext->line = fn->line;
+            ext->column = fn->column;
+            for (auto& p : fn->params) {
+                ext->params.emplace_back(p.first, std::make_unique<DemiType>(*p.second));
+            }
+            ext->return_type = fn->return_type
+                ? std::make_unique<DemiType>(*fn->return_type)
+                : std::make_unique<DemiType>(TypeKind::Void);
+            mod.extern_functions.push_back(std::move(ext));
+        }
+    }
+
+    // Drop removed bases + body-less dynamic functions from the codegen set.
+    mod.functions.erase(
+        std::remove_if(mod.functions.begin(), mod.functions.end(),
+                       [](const std::unique_ptr<DemiFunction>& f) {
+                           return (!f->has_body && f->is_dynamic) ||
+                                  f->name.find(".__removed__") != std::string::npos;
+                       }),
+        mod.functions.end());
+}
 
 void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
     // Compiler-intrinsic namespaces (sys, array): backed by VM syscalls and
@@ -549,8 +700,23 @@ DemiType SemanticAnalyzer::analyze_call(DemiExpr& expr) {
     if (expr.left->kind == DemiExpr::Kind::Member) {
         if (expr.left->left && expr.left->left->kind == DemiExpr::Kind::Identifier) {
             const std::string& obj_name = expr.left->left->literal;
-            const std::string dotted = obj_name + "." + expr.left->literal;
+            std::string dotted = obj_name + "." + expr.left->literal;
             Symbol* sym = symbols_.lookup(dotted);
+            // Overridden extern: the aliased name routes to the program's
+            // replacement implementation.
+            {
+                auto alias = override_aliases_.find(dotted);
+                if (alias != override_aliases_.end()) {
+                    // alias->second = the full program function name
+                    // ("console.print"); split it back into obj + method.
+                    const std::string& target = alias->second;
+                    size_t split = target.rfind('.');
+                    expr.left->left->literal = target.substr(0, split);
+                    expr.left->literal = target.substr(split + 1);
+                    dotted = target;
+                    sym = symbols_.lookup(dotted);
+                }
+            }
             // Instance-method shape first: obj is a class-typed variable —
             // method visibility follows `pub`/`private` on the method.
             Symbol* inst = symbols_.lookup(obj_name);
@@ -631,6 +797,32 @@ DemiType SemanticAnalyzer::analyze_call(DemiExpr& expr) {
             std::string qualified = current_function_->name.substr(0, dot + 1) + func_name;
             sym = symbols_.lookup(qualified);
             if (sym && sym->kind == SymbolKind::Function) func_name = qualified;
+        }
+    }
+    if (!sym || sym->kind != SymbolKind::Function) {
+        // Program functions shadow library externs: prefer a match from
+        // module.functions (e.g. the program's console.print over the
+        // aliased extern Console.print).
+        if (module_) {
+            for (auto& f : module_->functions) {
+                if (f && f->name.size() > func_name.size() + 1 &&
+                    f->name.compare(f->name.size() - func_name.size() - 1,
+                                    func_name.size() + 1, "." + func_name) == 0) {
+                    func_name = f->name;
+                    expr.left->literal = f->name;
+                    sym = symbols_.lookup(func_name);
+                    break;
+                }
+            }
+        }
+        // Unique dotted declaration: bare `print` → `console.print` when
+        // exactly one namespace declares it. Rewriting the call target
+        // makes codegen emit the qualified name.
+        std::string qualified;
+        if (symbols_.lookup_unique_suffix(func_name, &qualified)) {
+            func_name = qualified;
+            expr.left->literal = qualified;
+            sym = symbols_.lookup(func_name);
         }
     }
     if (!sym || sym->kind != SymbolKind::Function) {

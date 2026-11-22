@@ -108,6 +108,11 @@ std::optional<std::vector<void*>> load_library_symbols(
                 if (fs::exists(alt)) so = alt;
             }
             handle = dlopen(so.c_str(), RTLD_NOW | RTLD_LOCAL);
+        } else if (!lib.empty() && (lib.find('/') != std::string::npos ||
+                                    lib.find(".so") != std::string::npos)) {
+            // A bare shared-object path or system library name
+            // ([dynamic("libc.so.6")], [dynamic("/path/libfoo.so")]).
+            handle = dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL);
         }
         handles[lib] = handle;  // cache misses too, to report once
         return handle;

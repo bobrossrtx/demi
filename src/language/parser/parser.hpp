@@ -58,6 +58,18 @@ private:
     // `namespace Ns { ... }`), applied to function/class/struct names.
     std::string namespace_prefix_;
 
+    // Pending [dynamic] / [override] attributes, captured by
+    // parse_attributes() and consumed by parse_function().
+    bool pending_is_dynamic_ = false;
+    bool pending_is_override_ = false;
+    std::string pending_extern_library_;
+
+    // [dynamic] / [override] / [dynamic(lib)] before a function
+    // declaration. Attributes stack across declaration contexts: each
+    // declaration context (program, namespace, class body) calls this
+    // before dispatching to `pub`/`fn`.
+    void parse_attributes();
+
     // Include resolution (see set_include_resolver)
     IncludeResolver include_resolver_;
     LibraryResolver library_resolver_;

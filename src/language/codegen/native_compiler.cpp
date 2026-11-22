@@ -69,6 +69,18 @@ std::string find_library_source(const std::string& library) {
 std::optional<ExternLibrary> build_extern_library(
     const std::vector<std::string>& symbols_needed,
     const std::vector<std::string>& symbol_libraries) {
+    // Bare shared-object bindings ([dynamic("libc.so.6")] etc.) dispatch
+    // through dlopen at VM load; the static blob linker cannot embed them —
+    // a native build would need runtime dlopen stubs.
+    for (const auto& l : symbol_libraries) {
+        if (!l.empty() && (l.find('/') != std::string::npos ||
+                           l.find(".so") != std::string::npos)) {
+            std::cerr << "Error: extern bound to bare shared object '" << l
+                      << "' — not supported in native compilation yet "
+                      << "(VM mode only)" << std::endl;
+            return std::nullopt;
+        }
+    }
     // One blob per involved library, laid out sequentially: each library's
     // sections are contiguous, its PC32 relocations resolve blob-internally,
     // and its symbols index into its own segment. Cross-library references
