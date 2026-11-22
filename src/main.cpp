@@ -1784,6 +1784,14 @@ private:
     bool show_version = false;
     bool had_failure_ = false;
 
+    // A program needs a main function for the entry trampoline.
+    static bool symbols_has_main(const DemiLanguage::DemiModule& mod) {
+        for (const auto& f : mod.functions) {
+            if (f && f->name == "main") return true;
+        }
+        return false;
+    }
+
     // Read one source line for diagnostic excerpts (1-based; empty when the
     // file or line is unavailable).
     static std::string read_source_line(const std::string& path, size_t line) {
@@ -1980,6 +1988,17 @@ public:
             }
             SemanticAnalyzer sema;
             sema.analyze(*mod);
+            // The entry trampoline CALLs main — a program without one
+            // crashes obscurely (call-depth overflow chasing address 0).
+            if (!sema.has_errors() && !symbols_has_main(*mod)) {
+                DemiLanguage::DiagnosticEngine::instance().error(
+                    DemiLanguage::DiagnosticCode::SEM_UNDEFINED_FUNCTION,
+                    "no 'main' function defined — every Demi program needs a "
+                    "pub fn main() -> i32 entry point", Config::assembly_file);
+                flush_diagnostics();
+                had_failure_ = true;
+                return;
+            }
             if (sema.has_errors()) {
                 for (auto& e : sema.get_errors()) {
                     // Pick the code from the message's leading phrase; the
@@ -1999,6 +2018,8 @@ public:
                         code = DC::SEM_TYPE_MISMATCH;
                     else if (e.message.rfind("Invalid", 0) == 0)
                         code = DC::SEM_BAD_CALL_TARGET;
+                    else if (e.message.find("is private") != std::string::npos)
+                        code = DC::SEM_PRIVATE_ACCESS;
                     else if (e.message.rfind("Cannot dereference", 0) == 0)
                         code = DC::SEM_TYPE_MISMATCH;
                     auto& diag = DemiLanguage::DiagnosticEngine::instance();

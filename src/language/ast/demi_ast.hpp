@@ -220,8 +220,14 @@ struct DemiStruct {
     std::string name;
     size_t line = 0;    // 1-based source position (0 = unknown)
     size_t column = 0;
-    std::vector<std::pair<std::string, std::unique_ptr<DemiType>>> fields;
+    // Fields with visibility (classes default private; structs public).
+    std::vector<std::tuple<std::string, std::unique_ptr<DemiType>, bool>> fields; // name, type, is_public
     bool is_public = false;
+    // Class support: a `class` declaration is a DemiStruct with methods.
+    // Methods are DemiFunctions named "ClassName.method"; `self` binds the
+    // instance address as the implicit first parameter.
+    std::vector<std::unique_ptr<struct DemiFunction>> methods;
+    bool is_class = false;
 };
 
 // === Enum ===

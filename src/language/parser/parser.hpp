@@ -54,6 +54,10 @@ private:
     Token consume(TokenType type, const std::string& error_msg);
     void synchronize();  // panic mode recovery
 
+    // Active program-level namespace prefix ("Ns." when inside
+    // `namespace Ns { ... }`), applied to function/class/struct names.
+    std::string namespace_prefix_;
+
     // Include resolution (see set_include_resolver)
     IncludeResolver include_resolver_;
     LibraryResolver library_resolver_;
@@ -64,6 +68,11 @@ private:
     void parse_include(DemiModule& mod, int depth);
     void parse_hash_include(DemiModule& mod, int depth);
     void parse_namespace(DemiModule& mod);
+    // Program-level namespace: `namespace N { fn f() {} }` prefixes every
+    // contained item's name (N.f) so calls resolve as N.f(...).
+    void parse_program_namespace(DemiModule& mod);
+    // `class C { fields; methods; }` — a DemiStruct with is_class set.
+    std::unique_ptr<DemiStruct> parse_class(bool is_pub);
     // Header-body parser: namespace blocks + bodyless fn declarations
     std::vector<std::unique_ptr<DemiExternFunction>> parse_header();
     std::unique_ptr<DemiExternFunction> parse_extern_fn(const std::string& ns_prefix);
@@ -91,6 +100,7 @@ private:
     std::unique_ptr<DemiExpr> parse_precedence(int min_precedence);
     std::unique_ptr<DemiExpr> parse_primary();
     std::unique_ptr<DemiExpr> parse_struct_literal(const std::string& name);
+    std::unique_ptr<DemiExpr> parse_struct_literal_fields(std::unique_ptr<DemiExpr> expr);
     std::unique_ptr<DemiExpr> parse_array_literal();
 
     // RL-001/RL-002: parenthesized expressions recurse through

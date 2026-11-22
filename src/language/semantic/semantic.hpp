@@ -1,6 +1,7 @@
 #pragma once
 #include "../ast/demi_ast.hpp"
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 #include <memory>
@@ -68,6 +69,12 @@ private:
     DemiModule* module_ = nullptr;
     DemiFunction* current_function_ = nullptr;
     std::vector<SemanticError> errors_;
+    // struct/class name → ordered field names + types (for Member access)
+    std::unordered_map<std::string,
+        std::vector<std::tuple<std::string, std::unique_ptr<DemiType>, bool>>> struct_table_;
+    // The class whose method is currently being analyzed ('' = none) — used
+    // to enforce private member visibility.
+    std::string current_class_;
     
     void error(size_t line, size_t col, const std::string& msg);
     

@@ -187,7 +187,7 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
     // field i of a struct sits at byte offset i*4.
     for (auto& st : module.structs) {
         std::vector<std::string> fields;
-        for (auto& f : st->fields) fields.push_back(f.first);
+        for (auto& f : st->fields) fields.push_back(std::get<0>(f));
         struct_fields_[st->name] = std::move(fields);
     }
 
@@ -1030,6 +1030,62 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             }
                             break;
                         }
+                        // Dotted VM-function call. Two shapes:
+                        //   - namespaced function:  test.Function(...)  →
+                        //     the dotted name IS the function name
+                        //   - instance method:      c.bump(...) →
+                        //     "Class.method" where Class comes from the
+                        //     instance expression's semantic type
+                        std::string vm_name = obj + "." + method;
+                        if (expr.left->left->expr_type &&
+                            expr.left->left->expr_type->kind == TypeKind::Struct) {
+                            vm_name = expr.left->left->expr_type->name + "." + method;
+                        }
+                        // Semantic validated the method; emit unconditionally —
+                        // pending_calls_ resolves forward references (methods
+                        // are generated after main when declared later).
+                        if (true) {
+                            std::vector<int> live_regs;
+                            for (int reg = 8; reg < next_local_reg_; ++reg) {
+                                live_regs.push_back(reg);
+                            }
+                            for (int reg : live_regs) {
+                                emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
+                            }
+                            // R0 = the instance (obj evaluated first)
+                            int self_reg = alloc_temp();
+                            generate_expr(*expr.left->left, self_reg);
+                            emit_opcode(OP_MOV); emit_byte(0); emit_byte(static_cast<uint8_t>(self_reg));
+                            // Args into R1+
+                            for (size_t i = 0; i < expr.args.size() && i < 7; i++) {
+                                int arg_reg = alloc_temp();
+                                generate_expr(*expr.args[i], arg_reg);
+                                if (arg_reg != static_cast<int>(i + 1)) {
+                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i + 1)); emit_byte(static_cast<uint8_t>(arg_reg));
+                                }
+                            }
+                            auto it2 = symbols_.find(vm_name);
+                            if (it2 != symbols_.end() && it2->second != 0) {
+                                // Already generated (backward reference)
+                                emit_opcode(OP_CALL);
+                                emit_u32(it2->second);
+                            } else {
+                                // Forward reference — patched after all
+                                // functions are generated.
+                                uint32_t call_opcode_offset = static_cast<uint32_t>(code_.size());
+                                emit_opcode(OP_CALL);
+                                pending_calls_.emplace_back(call_opcode_offset, vm_name);
+                                emit_u32(0);
+                            }
+                            for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
+                                emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                            }
+                            if (dest_reg != 0) {
+                                emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                            }
+                            break;
+                        }
+
                         // Unknown namespace member: not declared via any
                         // include and not an intrinsic. Semantic analysis
                         // already reports it; emit no code here.
@@ -1039,6 +1095,12 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
             }
 
             if (!func_name.empty()) {
+                // Bare-name call inside a namespace: qualify with the
+                // current function's namespace prefix (helper.secret()).
+                if (!extern_ids_.count(func_name) && current_func_.find('.') != std::string::npos) {
+                    std::string ns = current_func_.substr(0, current_func_.find('.') + 1);
+                    if (symbols_.count(ns + func_name)) func_name = ns + func_name;
+                }
                 // Bare-name extern call (declared without a namespace)
                 auto ext_it = extern_ids_.find(func_name);
                 if (ext_it != extern_ids_.end()) {
@@ -1092,8 +1154,9 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                         emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i)); emit_byte(static_cast<uint8_t>(arg_regs[i]));
                     }
                 }
-                // CALL to function label
-                func_name = expr.left->literal;
+                // CALL to function label — func_name may have been
+                // namespace-qualified above; do not clobber it with the raw
+                // source name.
                 auto it = symbols_.find(func_name);
                 if (it != symbols_.end() && it->second != 0) {
                     // Already generated (backward reference) — direct address

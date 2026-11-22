@@ -87,8 +87,14 @@ bool SemanticAnalyzer::analyze(DemiModule& module) {
     declare_module_symbols(module);
     
     for (auto& func : module.functions) {
+        // Track the enclosing class for private-member visibility: methods
+        // are named "Class.method".
+        auto dot = func->name.rfind('.');
+        current_class_ = (dot != std::string::npos && dot > 0)
+            ? func->name.substr(0, dot) : "";
         analyze_function(*func);
     }
+    current_class_.clear();
     
     return !has_errors();
 }
@@ -119,6 +125,7 @@ void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
         Symbol s;
         s.kind = SymbolKind::Function;
         s.name = name;
+        s.is_public = true;   // intrinsics are always callable
         for (const auto& p : sig.first) {
             s.params.emplace_back(p, std::make_unique<DemiType>(TypeKind::Primitive, "i32"));
         }
@@ -126,7 +133,8 @@ void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
         symbols_.declare(name, std::move(s));
     }
 
-    // Declare structs
+    // Declare structs/classes + record their field tables for Member
+    // access typing and visibility checks.
     for (auto& st : mod.structs) {
         Symbol s;
         s.kind = SymbolKind::Struct;
@@ -135,6 +143,12 @@ void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
         s.type = std::make_unique<DemiType>(TypeKind::Struct, st->name);
         if (!symbols_.declare(st->name, std::move(s))) {
             error(st->line, st->column, "Duplicate struct: " + st->name);
+        }
+        auto& table = struct_table_[st->name];
+        for (auto& f : st->fields) {
+            table.emplace_back(std::get<0>(f),
+                               std::make_unique<DemiType>(*std::get<1>(f)),
+                               std::get<2>(f));
         }
     }
     
@@ -147,13 +161,34 @@ void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
         symbols_.declare(en->name, std::move(s));
     }
     
+    // Declare class methods as "Class.method" functions so instance calls
+    // (c.inc()) and type-qualified calls resolve like normal functions.
+    for (auto& st : mod.structs) {
+        for (auto& method : st->methods) {
+            if (!method) continue;
+            Symbol s;
+            s.kind = SymbolKind::Function;
+            s.name = method->name;   // already "Class.method" from the parser
+            s.is_public = method->is_public;
+            for (auto& p : method->params) {
+                s.params.emplace_back(p.first, std::make_unique<DemiType>(*p.second));
+            }
+            s.return_type = method->return_type
+                ? std::make_unique<DemiType>(*method->return_type)
+                : std::make_unique<DemiType>(TypeKind::Void);
+            if (!symbols_.declare(s.name, std::move(s))) {
+                error(method->line, method->column, "Duplicate function: " + s.name);
+            }
+        }
+    }
+
     // Declare extern functions from .demh includes — keyed by their dotted
     // namespace path so `console.print(...)` resolves like a normal call.
     for (auto& ext : mod.extern_functions) {
         Symbol s;
         s.kind = SymbolKind::Function;
         s.name = ext->name;
-        s.is_public = false;
+        s.is_public = true;   // library externs are always callable
         for (auto& p : ext->params) {
             s.params.emplace_back(p.first, std::make_unique<DemiType>(*p.second));
         }
@@ -321,6 +356,11 @@ DemiType SemanticAnalyzer::analyze_expr(DemiExpr& expr) {
         case DemiExpr::Kind::LiteralChar:
         case DemiExpr::Kind::LiteralBool:
             return analyze_literal(expr);
+
+        case DemiExpr::Kind::StructLiteral:
+            // Counter { ... } → the class/struct's type
+            expr.expr_type = std::make_unique<DemiType>(TypeKind::Struct, expr.struct_name);
+            return DemiType(TypeKind::Struct, expr.struct_name);
         
         case DemiExpr::Kind::Identifier: {
             Symbol* sym = symbols_.lookup(expr.literal);
@@ -332,6 +372,39 @@ DemiType SemanticAnalyzer::analyze_expr(DemiExpr& expr) {
                 expr.expr_type = std::make_unique<DemiType>(*sym->type);
                 return *sym->type;
             }
+            return DemiType(TypeKind::Primitive, "i32");
+        }
+        
+        case DemiExpr::Kind::Member: {
+            // Field access: base.expr_type names the struct/class; look up
+            // the field for its offset + visibility. `self.field` inside a
+            // method always has access; private fields elsewhere are an
+            // error.
+            DemiType base = analyze_expr(*expr.left);
+            if (base.kind != TypeKind::Struct) {
+                error(expr.left->line, expr.left->column,
+                      "Cannot access member '" + expr.literal + "' on non-struct type " + base.name);
+                return DemiType(TypeKind::Primitive, "i32");
+            }
+            auto it = struct_table_.find(base.name);
+            if (it == struct_table_.end()) {
+                error(expr.line, expr.column,
+                      "Unknown struct/class: " + base.name);
+                return DemiType(TypeKind::Primitive, "i32");
+            }
+            for (const auto& [fname, ftype, fpublic] : it->second) {
+                if (fname == expr.literal) {
+                    if (!fpublic && base.name != current_class_) {
+                        error(expr.line, expr.column,
+                              "Field '" + fname + "' is private in class " + base.name);
+                        return DemiType(TypeKind::Primitive, "i32");
+                    }
+                    expr.expr_type = std::make_unique<DemiType>(*ftype);
+                    return *ftype;
+                }
+            }
+            error(expr.line, expr.column,
+                  "Unknown field '" + expr.literal + "' in " + base.name);
             return DemiType(TypeKind::Primitive, "i32");
         }
         
@@ -469,21 +542,75 @@ DemiType SemanticAnalyzer::analyze_call(DemiExpr& expr) {
         return DemiType(TypeKind::Primitive, "i32");
     }
 
-    // Method calls (e.g. console.println): the object must be a namespace
-    // declared through an #include'd library header, or one of the two
-    // intrinsic namespaces (sys, array) backed by VM syscalls. Anything
-    // else is an error — there is no hidden builtin stdlib.
+    // Dotted calls (e.g. console.println, test.Function, c.inc): resolve in
+    // order — (1) declared dotted function (library extern, namespaced
+    // function, or class method), (2) instance method on a class-typed
+    // variable, (3) error.
     if (expr.left->kind == DemiExpr::Kind::Member) {
         if (expr.left->left && expr.left->left->kind == DemiExpr::Kind::Identifier) {
-            const std::string& ns_name = expr.left->left->literal;
-            const std::string dotted = ns_name + "." + expr.left->literal;
+            const std::string& obj_name = expr.left->left->literal;
+            const std::string dotted = obj_name + "." + expr.left->literal;
             Symbol* sym = symbols_.lookup(dotted);
-            if (!sym || sym->kind != SymbolKind::Function) {
+            // Instance-method shape first: obj is a class-typed variable —
+            // method visibility follows `pub`/`private` on the method.
+            Symbol* inst = symbols_.lookup(obj_name);
+            bool instance_call = inst && inst->type && inst->type->kind == TypeKind::Struct;
+            if (sym && sym->kind == SymbolKind::Function && !instance_call) {
+                // Declared dotted function: library extern or namespaced
+                // function. Namespace privacy: a non-pub function inside
+                // `namespace N` is callable only from within N.
+                if (!sym->is_public && current_function_) {
+                    std::string callee_ns = dotted.substr(0, dotted.find('.'));
+                    // Caller's namespace = the prefix of the current
+                    // function's qualified name ("" at file scope).
+                    std::string caller_ns;
+                    auto cdot = current_function_->name.find('.');
+                    if (cdot != std::string::npos)
+                        caller_ns = current_function_->name.substr(0, cdot);
+                    if (caller_ns != callee_ns) {
+                        error(expr.left->left->line, expr.left->left->column,
+                              "Function '" + dotted + "' is private to namespace " + callee_ns);
+                        return DemiType(TypeKind::Primitive, "i32");
+                    }
+                }
+                for (auto& arg : expr.args) analyze_expr(*arg);
+                if (sym->return_type) {
+                    expr.expr_type = std::make_unique<DemiType>(*sym->return_type);
+                    return *sym->return_type;
+                }
+                return DemiType(TypeKind::Void);
+            }
+            // Instance method: obj must be a variable of class type and the
+            // method must exist on that class.
+            if (inst && inst->type && inst->type->kind == TypeKind::Struct) {
+                Symbol* method = symbols_.lookup(inst->type->name + "." + expr.left->literal);
+                if (method && method->kind == SymbolKind::Function) {
+                    // Private methods are callable only inside their class.
+                    if (!method->is_public && inst->type->name != current_class_) {
+                        error(expr.left->left->line, expr.left->left->column,
+                              "Method '" + expr.left->literal + "' is private in class "
+                              + inst->type->name);
+                        return DemiType(TypeKind::Primitive, "i32");
+                    }
+                    // Bind the instance's class type so codegen resolves the
+                    // method's mangled name (Class.method).
+                    expr.left->left->expr_type =
+                        std::make_unique<DemiType>(*inst->type);
+                    for (auto& arg : expr.args) analyze_expr(*arg);
+                    if (method->return_type) {
+                        expr.expr_type = std::make_unique<DemiType>(*method->return_type);
+                        return *method->return_type;
+                    }
+                    return DemiType(TypeKind::Void);
+                }
                 error(expr.left->left->line, expr.left->left->column,
-                      "Unknown library call: " + dotted +
-                      " (missing #include or not a compiler intrinsic)");
+                      "Unknown method '" + expr.left->literal + "' on class " + inst->type->name);
                 return DemiType(TypeKind::Primitive, "i32");
             }
+            error(expr.left->left->line, expr.left->left->column,
+                  "Unknown library call: " + dotted +
+                  " (missing #include or not a compiler intrinsic)");
+            return DemiType(TypeKind::Primitive, "i32");
         }
         for (auto& arg : expr.args) analyze_expr(*arg);
         return DemiType(TypeKind::Void);
@@ -496,6 +623,16 @@ DemiType SemanticAnalyzer::analyze_call(DemiExpr& expr) {
     
     std::string func_name = expr.left->literal;
     Symbol* sym = symbols_.lookup(func_name);
+    if ((!sym || sym->kind != SymbolKind::Function) && current_function_) {
+        // Inside `namespace N`, a bare call resolves to N.func — the parser
+        // prefixed the declaration.
+        auto dot = current_function_->name.find('.');
+        if (dot != std::string::npos) {
+            std::string qualified = current_function_->name.substr(0, dot + 1) + func_name;
+            sym = symbols_.lookup(qualified);
+            if (sym && sym->kind == SymbolKind::Function) func_name = qualified;
+        }
+    }
     if (!sym || sym->kind != SymbolKind::Function) {
         error(expr.left->line, expr.left->column, "Undefined function: " + func_name);
         return DemiType(TypeKind::Primitive, "i32");

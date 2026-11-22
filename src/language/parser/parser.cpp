@@ -87,12 +87,14 @@ std::unique_ptr<DemiModule> Parser::parse() {
             } else if (match(TokenType::DELIM_HASH)) {
                 parse_hash_include(*mod, 0);
             } else if (match(TokenType::KW_NAMESPACE)) {
-                parse_namespace(*mod);
+                parse_program_namespace(*mod);
             } else if (match(TokenType::KW_PUB)) {
                 if (check(TokenType::KW_FN))
                     mod->functions.push_back(parse_function(true));
                 else if (check(TokenType::KW_STRUCT))
                     mod->structs.push_back(parse_struct(true));
+                else if (check(TokenType::KW_CLASS))
+                    mod->structs.push_back(parse_class(true));
                 else if (check(TokenType::KW_ENUM))
                     mod->enums.push_back(parse_enum(true));
                 else {
@@ -105,6 +107,8 @@ std::unique_ptr<DemiModule> Parser::parse() {
                 mod->functions.push_back(parse_function(false));
             } else if (check(TokenType::KW_STRUCT)) {
                 mod->structs.push_back(parse_struct(false));
+            } else if (check(TokenType::KW_CLASS)) {
+                mod->structs.push_back(parse_class(false));
             } else if (check(TokenType::KW_ENUM)) {
                 mod->enums.push_back(parse_enum(false));
             } else {
@@ -116,6 +120,15 @@ std::unique_ptr<DemiModule> Parser::parse() {
         } catch (const std::runtime_error&) {
             synchronize();
         }
+    }
+    // Class methods are functions: hoist them into the module function
+    // list so semantic/codegen treat them like any other function. Their
+    // names are already "Class.method".
+    for (auto& st : mod->structs) {
+        for (auto& method : st->methods) {
+            if (method) mod->functions.push_back(std::move(method));
+        }
+        st->methods.clear();
     }
     return mod;
 }
@@ -335,12 +348,107 @@ std::unique_ptr<DemiExternFunction> Parser::parse_extern_fn(const std::string& n
 
 // namespace name { ... } at the top level of a regular module is not
 // meaningful — headers carry their own parse loop. Skip the block politely.
-void Parser::parse_namespace(DemiModule& mod) {
-    (void)mod;
-    consume(TokenType::IDENTIFIER, "Expected namespace name");
+// Program-level namespace: `namespace N { fn f() {} class C {} }`. Every
+// contained item gets the prefix "N." so calls resolve as N.f(...), and
+// nested namespaces compose (N.M.f). Types referenced inside the namespace
+// do NOT get the prefix — users write plain type names.
+void Parser::parse_program_namespace(DemiModule& mod) {
+    Token name = consume(TokenType::IDENTIFIER, "Expected namespace name");
     consume(TokenType::DELIM_LBRACE, "Expected '{' after namespace name");
-    while (!check(TokenType::DELIM_RBRACE) && !is_at_end()) advance();
+
+    const std::string saved = namespace_prefix_;
+    namespace_prefix_ += name.lexeme + ".";
+
+    while (!check(TokenType::DELIM_RBRACE) && !is_at_end()) {
+        try {
+            if (match(TokenType::KW_NAMESPACE)) {
+                parse_program_namespace(mod);
+            } else if (match(TokenType::KW_PUB)) {
+                if (check(TokenType::KW_FN))
+                    mod.functions.push_back(parse_function(true));
+                else if (check(TokenType::KW_STRUCT))
+                    mod.structs.push_back(parse_struct(true));
+                else if (check(TokenType::KW_CLASS))
+                    mod.structs.push_back(parse_class(true));
+                else if (check(TokenType::KW_ENUM))
+                    mod.enums.push_back(parse_enum(true));
+                else {
+                    errors_.push_back("Expected fn/struct/class/enum after pub at line "
+                                      + std::to_string(peek().line) + ":" + std::to_string(peek().column)
+                                      + " (got '" + peek().lexeme + "')");
+                    synchronize();
+                }
+            } else if (check(TokenType::KW_FN)) {
+                mod.functions.push_back(parse_function(false));
+            } else if (check(TokenType::KW_STRUCT)) {
+                mod.structs.push_back(parse_struct(false));
+            } else if (check(TokenType::KW_CLASS)) {
+                mod.structs.push_back(parse_class(false));
+            } else if (check(TokenType::KW_ENUM)) {
+                mod.enums.push_back(parse_enum(false));
+            } else {
+                errors_.push_back("Unexpected token in namespace: '" + peek().lexeme
+                                  + "' at line " + std::to_string(peek().line) + ":"
+                                  + std::to_string(peek().column));
+                advance();
+            }
+        } catch (const std::runtime_error&) {
+            synchronize();
+        }
+    }
     consume(TokenType::DELIM_RBRACE, "Expected '}' to close namespace");
+    namespace_prefix_ = saved;
+}
+
+// `class C { ... }` — fields (default private) + methods (default public).
+// Methods become DemiFunctions named "C.method" living in st->methods; the
+// codegen moves them into the module function list. `self` is declared
+// implicitly inside each method as the instance address.
+std::unique_ptr<DemiStruct> Parser::parse_class(bool is_pub) {
+    Token class_tok = consume(TokenType::KW_CLASS, "Expected 'class'");
+    Token name = consume(TokenType::IDENTIFIER, "Expected class name");
+    consume(TokenType::DELIM_LBRACE, "Expected '{' after class name");
+
+    auto st = std::make_unique<DemiStruct>();
+    st->name = namespace_prefix_ + name.lexeme;
+    st->is_public = is_pub;
+    st->is_class = true;
+    st->line = class_tok.line;
+    st->column = class_tok.column;
+
+    const std::string saved = namespace_prefix_;
+    namespace_prefix_ += name.lexeme + ".";
+
+    while (!check(TokenType::DELIM_RBRACE) && !is_at_end()) {
+        // Visibility: `pub` (explicit public) or `private` (explicit);
+        // fields default private, methods default public.
+        bool pub_kw = match(TokenType::KW_PUB);
+        bool priv_kw = match(TokenType::KW_PRIVATE);
+        bool is_public = pub_kw || (!priv_kw && !check(TokenType::KW_FN));
+
+        if (check(TokenType::KW_FN)) {
+            auto method = parse_function(pub_kw);   // methods default public
+            // Implicit `self` parameter: the instance address arrives in R0.
+            method->params.insert(method->params.begin(),
+                {"self", std::make_unique<DemiType>(TypeKind::Struct, st->name)});
+            st->methods.push_back(std::move(method));
+        } else if (pub_kw || priv_kw || check(TokenType::IDENTIFIER)) {
+            // A field: [pub|private] name : type ;
+            Token field_name = consume_ident_like("Expected field name");
+            consume(TokenType::OP_COLON, "Expected ':' after field name");
+            auto field_type = parse_type();
+            consume(TokenType::OP_SEMI, "Expected ';' after field type");
+            st->fields.emplace_back(field_name.lexeme, std::move(field_type), is_public);
+        } else {
+            errors_.push_back("Unexpected token in class body: '" + peek().lexeme
+                              + "' at line " + std::to_string(peek().line) + ":"
+                              + std::to_string(peek().column));
+            advance();
+        }
+    }
+    consume(TokenType::DELIM_RBRACE, "Expected '}' to close class body");
+    namespace_prefix_ = saved;
+    return st;
 }
 
 // === Functions ===
@@ -351,7 +459,7 @@ std::unique_ptr<DemiFunction> Parser::parse_function(bool is_pub) {
     consume(TokenType::DELIM_LPAREN, "Expected '(' after function name");
     
     auto func = std::make_unique<DemiFunction>();
-    func->name = name.lexeme;
+    func->name = namespace_prefix_ + name.lexeme;
     func->is_public = is_pub;
     func->line = fn_tok.line;
     func->column = fn_tok.column;
@@ -435,7 +543,7 @@ std::unique_ptr<DemiStruct> Parser::parse_struct(bool is_pub) {
     consume(TokenType::DELIM_LBRACE, "Expected '{' after struct name");
     
     auto st = std::make_unique<DemiStruct>();
-    st->name = name.lexeme;
+    st->name = namespace_prefix_ + name.lexeme;
     st->is_public = is_pub;
     st->line = name.line;
     st->column = name.column;
@@ -445,7 +553,7 @@ std::unique_ptr<DemiStruct> Parser::parse_struct(bool is_pub) {
         consume(TokenType::OP_COLON, "Expected ':' after field name");
         auto field_type = parse_type();
         consume(TokenType::OP_SEMI, "Expected ';' after field type");
-        st->fields.emplace_back(field_name.lexeme, std::move(field_type));
+        st->fields.emplace_back(field_name.lexeme, std::move(field_type), true);
     }
     consume(TokenType::DELIM_RBRACE, "Expected '}' after struct body");
     return st;
@@ -767,6 +875,7 @@ std::unique_ptr<DemiExpr> Parser::parse_primary() {
         case TokenType::KW_TRUE:     return DemiExpr::make_literal_bool(true);
         case TokenType::KW_FALSE:    return DemiExpr::make_literal_bool(false);
         case TokenType::KW_NULL:     return DemiExpr::make_literal_int(0, "null");
+        case TokenType::KW_SELF:     return DemiExpr::make_identifier("self");
         case TokenType::DELIM_LBRACKET: return parse_array_literal();
         case TokenType::IDENTIFIER: {
             // Check for struct literal: Name { field: val, ... }
@@ -821,7 +930,13 @@ std::unique_ptr<DemiExpr> Parser::parse_struct_literal(const std::string& name) 
     auto expr = std::make_unique<DemiExpr>();
     expr->kind = DemiExpr::Kind::StructLiteral;
     expr->struct_name = name;
-    
+    return parse_struct_literal_fields(std::move(expr));
+}
+
+// Field-list parser shared by `Name { ... }` and `Ns.Name { ... }`; the
+// caller builds the node (and its dotted struct_name) and owns the member
+// path expression when called from the '.' infix.
+std::unique_ptr<DemiExpr> Parser::parse_struct_literal_fields(std::unique_ptr<DemiExpr> expr) {
     consume(TokenType::DELIM_LBRACE, "Expected '{'");
     while (!check(TokenType::DELIM_RBRACE) && !is_at_end()) {
         Token field = consume(TokenType::IDENTIFIER, "Expected field name");
@@ -889,6 +1004,7 @@ Parser::ParseRule Parser::get_rule(TokenType type) {
         case TokenType::IDENTIFIER: case TokenType::DELIM_LPAREN:
         case TokenType::DELIM_LBRACKET:
         case TokenType::OP_AT: case TokenType::KW_REGISTER:
+        case TokenType::KW_SELF:   // self — the class instance inside methods
             rule.prefix = [this]() { return parse_primary(); };
             break;
         case TokenType::OP_MINUS:
@@ -987,6 +1103,18 @@ Parser::ParseRule Parser::get_rule(TokenType type) {
                 auto e = std::make_unique<DemiExpr>();
                 e->kind = DemiExpr::Kind::Member;
                 e->left = std::move(obj); e->literal = member.lexeme;
+                // Dotted struct literal: Namespace.Class { ... } — the brace
+                // after a member path is a literal, not a block (the for-in
+                // suppression only applies to bare identifiers).
+                if (check(TokenType::DELIM_LBRACE) && !suppress_struct_literal_) {
+                    // The literal's struct_name = the full dotted path
+                    std::string path;
+                    if (e->left && e->left->kind == DemiExpr::Kind::Identifier)
+                        path = e->left->literal + "." + e->literal;
+                    else
+                        path = e->literal;
+                    return parse_struct_literal(path);
+                }
                 return e;
             };
             rule.precedence = PREC_POSTFIX;

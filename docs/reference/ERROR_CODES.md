@@ -69,6 +69,7 @@ Diagnostics render at different depths depending on the CLI flags:
 | `0xE205` | SEM_TYPE_MISMATCH | Assigned or returned type does not match the declaration | Fix the types (or cast with `as`) |
 | `0xE206` | SEM_BAD_CALL_TARGET | The call target is not a function | Check the expression |
 | `0xE207` | SEM_IMMUTABLE_ASSIGN | Assignment to a variable declared without `mut` | Declare the variable `let mut` |
+| `0xE208` | SEM_PRIVATE_ACCESS | A private field/method/namespace function used outside its class or namespace | Make it `pub`, or move the access inside |
 
 ### Codegen / IR — `0xE3xx`
 
@@ -126,6 +127,14 @@ Diagnostics render at different depths depending on the CLI flags:
 | `0xE901` | WARN_INCLUDE_NO_NATIVE | A file-form `#include` has no `library.conf` up its directory tree — declarations only | Point the include at a library tree; calling these externs will fail (`0xE601`) |
 | `0xE902` | WARN_UNSIZED_MEMORY | Assembler memory operand without a size hint | Add `byte`/`word`/`dword`/`qword` before `[mem]` |
 | `0xE903` | WARN_UNREACHABLE_CODE | Code follows a `return`/`halt` terminator | Delete the dead code |
+
+## Namespaces and classes
+
+`namespace N { ... }` prefixes contained functions/classes (`N.f`, `N.C`);
+`class C { fields; methods }` compiles methods to `C.method` functions with
+an implicit `self` first parameter (the instance address). Fields default
+private, methods default public; `pub`/`private` override. Non-pub items are
+callable only from inside their namespace/class — violations are `0xE208`.
 
 ## Shape of a diagnostic
 
