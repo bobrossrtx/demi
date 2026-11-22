@@ -809,11 +809,22 @@ void AssemblerEngine::first_pass(const Program& program) {
             } else if (directive.name == ".equ") {
                 handle_equ_directive(directive.arguments);
                 // .equ doesn't change current_address
-            } else if (directive.name == ".dw") {
+            } else if (directive.name == ".dw" || directive.name == ".word") {
                 current_address += directive.arguments.size() * 2;
                 if (current_address > highest_address) highest_address = current_address;
-            } else if (directive.name == ".dd") {
+            } else if (directive.name == ".dd" || directive.name == ".long") {
                 current_address += directive.arguments.size() * 4;
+                if (current_address > highest_address) highest_address = current_address;
+            } else if (directive.name == ".dq" || directive.name == ".quad") {
+                current_address += directive.arguments.size() * 8;
+                if (current_address > highest_address) highest_address = current_address;
+            } else if (directive.name == ".byte") {
+                // Byte list: each non-string operand is one byte.
+                for (const auto& arg : directive.arguments) {
+                    if (!dynamic_cast<const StringLiteralExpression*>(arg.get())) {
+                        current_address += 1;
+                    }
+                }
                 if (current_address > highest_address) highest_address = current_address;
             } else if (directive.name == ".string") {
                 for (const auto& arg : directive.arguments) {
@@ -892,17 +903,17 @@ void AssemblerEngine::first_pass(const Program& program) {
             } else if (directive.name == ".text") {
                 // Calculate .data section size before switching to .text
                 if (current_section == ".data" && has_explicit_sections) {
-                    data_section_size = current_address - data_section_base;
+                    data_section_size = current_address - data_region_start;
                 }
                 handle_text_section();
             }
         }
     }
-    
+
     // Calculate final section sizes
     if (has_explicit_sections) {
         if (current_section == ".data") {
-            data_section_size = current_address - data_section_base;
+            data_section_size = current_address - data_region_start;
         } else if (current_section == ".text") {
             text_section_size = current_address - text_section_base;
         }
@@ -1007,10 +1018,14 @@ void Assembler::AssemblerEngine::process_directive(const Assembler::Directive& d
     } else if (directive.name == ".equ") {
         // EQU is already processed in first_pass, skip it here
         return;
-    } else if (directive.name == ".dw") {
+    } else if (directive.name == ".dw" || directive.name == ".word") {
         handle_dw_directive(directive.arguments);
-    } else if (directive.name == ".dd") {
+    } else if (directive.name == ".dd" || directive.name == ".long") {
         handle_dd_directive(directive.arguments);
+    } else if (directive.name == ".dq" || directive.name == ".quad") {
+        handle_dq_directive(directive.arguments);
+    } else if (directive.name == ".byte") {
+        handle_db_directive(directive.arguments);
     } else if (directive.name == ".string") {
         handle_string_directive(directive.arguments);
     } else if (directive.name == ".align") {
@@ -1845,6 +1860,30 @@ bool Assembler::AssemblerEngine::pad_to_address(uint32_t target) {
 }
 
 void Assembler::AssemblerEngine::emit_byte(uint8_t byte) {
+    // Keep the bytecode stream in sync with the logical address cursor:
+    // after .org/.bss/.skip gaps, current_address can be ahead of the bytes
+    // emitted so far. Padding here guarantees data directives (DB/.byte/
+    // .dw/.dd/...) land exactly at their label's first-pass address instead
+    // of at the raw stream end.
+    if (current_address > bytecode.size()) {
+        pad_to_address(current_address);
+    }
+    if (current_address < bytecode.size()) {
+        // Backwards placement (.data .org below code): write at the address
+        // instead of appending. Existing nonzero bytes mean the data would
+        // overwrite code — refuse rather than corrupt.
+        uint8_t& slot = bytecode[current_address];
+        if (slot != 0x00) {
+            std::stringstream ss;
+            ss << "Data at 0x" << std::hex << std::uppercase << current_address
+               << " overlaps already-emitted code/data";
+            add_error(ss.str());
+            return;
+        }
+        slot = byte;
+        current_address++;
+        return;
+    }
     bytecode.push_back(byte);
     current_address++;
 }
@@ -1916,6 +1955,15 @@ bool Assembler::AssemblerEngine::resolve_memory_operand_address(const MemoryRefe
         return false;
     }
 
+    // The parser records [dval] as base=dval AND symbol=dval (a mirror copy,
+    // see parse's `symbol = make_unique<IdentifierExpression>(ident->name)`
+    // alongside base). Accumulating both would add the symbol address twice,
+    // so remember which identifier came from the base and skip its mirror.
+    std::string base_symbol_name;
+    if (auto base_ident = dynamic_cast<const IdentifierExpression*>(mem.base.get())) {
+        base_symbol_name = base_ident->name;
+    }
+
     auto accumulate_term = [&](const Expression* term) -> bool {
         if (!term) {
             return true;
@@ -1927,6 +1975,13 @@ bool Assembler::AssemblerEngine::resolve_memory_operand_address(const MemoryRefe
         }
 
         if (auto ident = dynamic_cast<const IdentifierExpression*>(term)) {
+            // Skip the parser's mirror of the base identifier — it was
+            // already accumulated via mem.base above.
+            if (!base_symbol_name.empty() && ident->name == base_symbol_name &&
+                term == mem.symbol.get()) {
+                return true;
+            }
+
             if (is_symbol_ref && symbol_name != ident->name) {
                 add_error("Multiple symbolic terms in one absolute memory operand are not supported", mem.line, mem.column);
                 return false;
@@ -2119,11 +2174,17 @@ size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemo
                effective_mnemonic == "INB" || effective_mnemonic == "OUTW" || effective_mnemonic == "INW" ||
                effective_mnemonic == "OUTL" || effective_mnemonic == "INL" || effective_mnemonic == "OUTSTR" ||
                effective_mnemonic == "INSTR" ||
-               effective_mnemonic == "SWAP" || effective_mnemonic == "SHL" ||
+               effective_mnemonic == "SHL" ||
                effective_mnemonic == "SHR" || effective_mnemonic == "SHL64" ||
                effective_mnemonic == "SHR64" || effective_mnemonic == "SAL" ||
                effective_mnemonic == "SAR") {
         return 3; // opcode + register + port/immediate/register
+    } else if (effective_mnemonic == "SWAP") {
+        // SWAP always uses the 6-byte form: opcode + register + imm32 address
+        // (handle_swap reads a 4-byte address regardless of CPU mode). The
+        // old 3-byte entry skewed first/second-pass layouts and mispatched
+        // every forward reference after a SWAP.
+        return 6;
     } else if (effective_mnemonic == "LOADEX" || effective_mnemonic == "STOREX") {
         return 10; // opcode + register + 8-byte address
     }
@@ -2275,6 +2336,22 @@ void Assembler::AssemblerEngine::handle_dd_directive(const std::vector<std::uniq
     }
 }
 
+void Assembler::AssemblerEngine::handle_dq_directive(const std::vector<std::unique_ptr<Assembler::Expression>>& args) {
+    for (const auto& arg : args) {
+        bool is_symbol;
+        std::string symbol_name;
+        int64_t value = evaluate_expression(*arg, is_symbol, symbol_name);
+
+        if (is_symbol) {
+            emit_forward_ref(symbol_name, 8);
+        } else {
+            for (int i = 0; i < 8; i++) {
+                emit_byte(static_cast<uint8_t>((static_cast<uint64_t>(value) >> (i * 8)) & 0xFF));
+            }
+        }
+    }
+}
+
 void Assembler::AssemblerEngine::handle_string_directive(const std::vector<std::unique_ptr<Assembler::Expression>>& args) {
     for (const auto& arg : args) {
         if (auto str_lit = dynamic_cast<const Assembler::StringLiteralExpression*>(arg.get())) {
@@ -2344,14 +2421,22 @@ void Assembler::AssemblerEngine::handle_org_directive(const std::vector<std::uni
     // Check if .org is moving backwards
     if (new_address < current_address) {
         bool is_section_base_override = false;
-        if (current_section == ".data" && current_address == data_section_base) {
+        if (current_section == ".data" && current_address == data_region_start) {
             is_section_base_override = true;
             data_section_base = new_address;
+            data_region_start = new_address;
         } else if (current_section == ".text" && current_address == text_section_base) {
             is_section_base_override = true;
-            // Don't overlap with .data section data
-            uint32_t data_end = data_section_base + data_section_size;
-            if (new_address < data_end) {
+            // Don't overlap with .data section data. The .data region is
+            // [data_region_start, data_region_start + data_section_size) —
+            // data_section_base alone is where the cursor happened to sit
+            // (often the shared 0x100), which would count text bytes as data.
+            // Overlap only exists when the placed data region actually starts
+            // at or below the .org target; data living entirely above the
+            // target leaves room for text there.
+            uint32_t data_start = data_region_start;
+            uint32_t data_end = data_start + data_section_size;
+            if (data_section_size > 0 && data_start <= new_address && new_address < data_end) {
                 text_section_base = data_end;
             } else {
                 text_section_base = new_address;
@@ -2571,6 +2656,12 @@ void Assembler::AssemblerEngine::handle_data_section() {
     if (current_address < data_section_base) {
         current_address = data_section_base;
     }
+    // Remember where the .data region actually begins so section-size
+    // accounting measures only data bytes. The cursor is shared with .text;
+    // measuring from data_section_base would count any code emitted at the
+    // same base as "data" and inflate data_section_size (which .org's
+    // anti-overlap clamp then uses to push .text forward).
+    data_region_start = current_address;
 }
 
 void Assembler::AssemblerEngine::handle_text_section() {

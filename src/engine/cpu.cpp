@@ -763,6 +763,12 @@ bool CPU::handle_pending_interrupts(const std::vector<uint8_t>& program, bool& r
         handle_syscall(running);
         return true;
     }
+
+    // Handle external stdlib calls (INT 0x81)
+    if (vector == 0x81) {
+        handle_extcall(running);
+        return true;
+    }
     
     // Read handler address from IVT in memory
     // IVT base address + (vector * 4) gives us the handler address location
@@ -947,6 +953,53 @@ void CPU::restore_interrupt_state() {
         fmt::format("[CPU] Restored interrupt state, returning to 0x{:08X} (SP: 0x{:08X} -> 0x{:08X})",
             return_address, sp, get_sp()),
         Logging::DebugLevel::DETAIL);
+}
+
+// Invoke a stdlib function with the stdlib native ABI:
+//   rdi/rsi/rdx/rcx = args, r14 = ABI block, r15 = VM memory base, rax = ret
+// The register-asm vars pin r14/r15; the callee preserves them (SysV).
+static uint64_t call_extern_shim(void* fn, void* abi_block, void* mem_base,
+                                 uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
+    register void* r14_in __asm__("r14") = abi_block;
+    register void* r15_in __asm__("r15") = mem_base;
+    uint64_t ret;
+    __asm__ volatile(
+        "call *%[fn]"
+        : "=a"(ret)
+        : [fn] "r"(fn), "D"(a0), "S"(a1), "d"(a2), "c"(a3), "r"(r14_in), "r"(r15_in)
+        : "r8", "r9", "r10", "r11", "memory");
+    return ret;
+}
+
+void CPU::handle_extcall(bool& running) {
+    // R6 (RSI) = extern function id; args in R0-R3.
+    uint64_t id = get_register_64(Register::RSI);
+    if (getenv("DEMI_EXT_DEBUG"))
+        fprintf(stderr, "[extcall] id=%llu r0=%llu r1=%llu r2=%llu r3=%llu\n",
+                (unsigned long long)id, (unsigned long long)get_register_64(Register::RAX),
+                (unsigned long long)get_register_64(Register::RCX),
+                (unsigned long long)get_register_64(Register::RDX),
+                (unsigned long long)get_register_64(Register::RBX));
+    if (id >= extern_symbols_.size() || !extern_symbols_[id]) {
+        Logging::ErrorHandler::instance().report_runtime(
+            Logging::ErrorCode::CPU_GENERIC,
+            fmt::format("[EXTCALL] Unresolved extern function id {} ({} registered)",
+                id, extern_symbols_.size()),
+            get_pc(),
+            id >= extern_symbols_.size() ? "extern id out of range" : "extern symbol is null");
+        running = false;
+        set_register_64(Register::RAX, 0);
+        return;
+    }
+    void* fn = extern_symbols_[id];
+    if (getenv("DEMI_EXT_DEBUG"))
+        fprintf(stderr, "[extcall] fn=%p\n", fn);
+    uint64_t a0 = get_register_64(Register::RAX);
+    uint64_t a1 = get_register_64(Register::RCX);
+    uint64_t a2 = get_register_64(Register::RDX);
+    uint64_t a3 = get_register_64(Register::RBX);
+    uint64_t result = call_extern_shim(fn, abi_block_, memory.data(), a0, a1, a2, a3);
+    set_register_64(Register::RAX, result);
 }
 
 void CPU::handle_syscall(bool& running) {

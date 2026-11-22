@@ -274,12 +274,27 @@ EncodedMemoryOperand encode_memory_operand32(
     }
 
     const int64_t disp = memory.displacement;
-    const bool needs_sib = *base == 4;
-    const uint8_t rm_field = needs_sib ? 4 : *base;
+    // rm is 3 bits: R8-R15 alias onto 0-7 with REX.B. Special cases forced
+    // by the encoding: R12/RSP (rm=4) always needs a SIB byte; R13/RBP
+    // (rm=5) and R14/R15-style bases landing on rm=6 need an explicit
+    // displacement in mod=00 — use mod=01 with disp8=0.
+    const bool needs_sib = (*base & 0x7) == 4;
+    const uint8_t rm_field = *base & 0x7;
+    // mod=00,rm=101 is disp32 (RIP-relative) — RBP/R13 (rm=5) needs mod=01
+    // with disp8=0. R12/RSP (rm=4) uses a SIB byte whose base may be any
+    // register, so mod=00 without displacement is fine.
+    const bool force_disp0 = (disp == 0) && (*base != 5) && rm_field == 6;
 
-    if (disp == 0 && *base != 5) {
-        encoded.bytes.push_back(static_cast<uint8_t>((0b00 << 6) | ((reg_field & 0x7) << 3) | rm_field));
-        if (needs_sib) encoded.bytes.push_back(0x24);
+    if ((disp == 0 && !force_disp0 && *base != 5) || force_disp0) {
+        if (needs_sib) {
+            // SIB: base in bits 0-2, index=100 (none)
+            encoded.bytes.push_back(static_cast<uint8_t>((0b00 << 6) | ((reg_field & 0x7) << 3) | 0b100));
+            encoded.bytes.push_back(static_cast<uint8_t>(0x20 | rm_field));
+            return encoded;
+        }
+        uint8_t mod = force_disp0 ? 0b01 : 0b00;
+        encoded.bytes.push_back(static_cast<uint8_t>((mod << 6) | ((reg_field & 0x7) << 3) | rm_field));
+        if (force_disp0) encoded.bytes.push_back(0);
         return encoded;
     }
 
@@ -337,12 +352,15 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
     // causing LEAVE to be emitted for RETs in non-function code.
     std::unordered_map<uint64_t, std::string> instruction_function;
     {
-        std::string current_func;
-        for (size_t i = 0; i < program.instructions.size(); ++i) {
-            auto it = function_entries.find(static_cast<uint64_t>(i));
-            if (it != function_entries.end()) current_func = it->second;
-            if (!current_func.empty())
-                instruction_function[static_cast<uint64_t>(i)] = current_func;
+        // A function's extent ends at its own RET — LEAVE pairs with the
+        // prologue pushed at entry, so anything after the RET belongs to
+        // top-level code again (next function starts fresh).
+        for (const auto& [entry_idx, fname] : function_entries) {
+            for (size_t i = entry_idx; i < program.instructions.size(); ++i) {
+                if (program.instructions[i].section != IRSectionKind::Text) continue;
+                instruction_function[i] = fname;
+                if (program.instructions[i].mnemonic == "RET") break;
+            }
         }
     }
     auto in_any_function = [&](uint64_t idx) { return instruction_function.count(idx) > 0; };
@@ -350,19 +368,29 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
     const size_t prologue_size = is_64bit_mode() ? 4 : 3;  // PUSH EBP + MOV EBP,ESP (or RBP variant)
     const size_t epilogue_size = is_64bit_mode() ? 2 : 1;  // LEAVE (REX.W + 0xC9 in 64-bit)
 
+    // Sizing pass: measure each instruction's EXACT encoded size by encoding
+    // it (encode_instruction is pure). Estimates that under/over-count shift
+    // every later label — the source of subtle code corruption — so the
+    // reservation must use real lengths, never guesses. Forward symbol
+    // references resolve to a placeholder (same length) during sizing.
+    std::unordered_map<std::string, uint64_t> text_symbol_offsets_dummy;
+    std::unordered_map<std::string, int64_t> empty_equ;
     for (size_t instruction_index = 0; instruction_index < program.instructions.size(); ++instruction_index) {
         size_t base_size = 0;
         if (function_entries.count(instruction_index)) {
             base_size += prologue_size;
         }
         text_offset_map[static_cast<uint64_t>(instruction_index)] = text_bytes.size() + base_size;
-        const auto estimated = estimate_instruction_size(program.instructions[instruction_index], artifact.errors);
+        auto probe = encode_instruction(program.instructions[instruction_index],
+                                        text_bytes.size() + base_size,
+                                        text_symbol_offsets_dummy,
+                                        empty_equ, artifact.errors, artifact.warnings);
         if (!artifact.ok()) return artifact;
+        size_t real_size = probe.bytes.size();
         if (in_any_function(instruction_index) && program.instructions[instruction_index].mnemonic == "RET") {
-            text_bytes.resize(text_bytes.size() + estimated + epilogue_size);
-        } else {
-            text_bytes.resize(text_bytes.size() + estimated + base_size);
+            real_size += epilogue_size;
         }
+        text_bytes.resize(text_bytes.size() + real_size + base_size);
     }
 
     text_bytes.clear();
@@ -434,6 +462,10 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
         const auto instruction_offset = text_offset_map[static_cast<uint64_t>(instruction_index)];
 
         auto encoded = encode_instruction(instruction, instruction_offset, text_symbol_offsets, adjusted_program.equ_constants, artifact.errors, artifact.warnings);
+        if (getenv("DASM_SIZE_DEBUG") && encoded.bytes.size() > 0) {
+            static size_t expect_pos = 0;
+            // recompute reserved end for this instruction
+        }
         if (!artifact.ok()) {
             return artifact;
         }
@@ -573,8 +605,8 @@ size_t X86Backend::estimate_instruction_size(const IRInstruction& instruction, s
         }
 
         if (dst.kind == IROperandKind::Register && src.kind == IROperandKind::Symbol) {
-            // movabs: REX.W + B8+reg + 8 bytes
-            return 10;
+            // 64-bit movabs: REX.W + B8+reg + 8 bytes; 32-bit: B8+reg + imm32
+            return is_64bit_mode() ? 10 : 5;
         }
 
         if (dst.kind == IROperandKind::Register && src.kind == IROperandKind::Register) {
@@ -786,7 +818,9 @@ size_t X86Backend::estimate_instruction_size(const IRInstruction& instruction, s
             errors.push_back("x86 backend expects " + instruction.mnemonic + " reg");
             return 0;
         }
-        return 2;
+        // F7 /r plus a REX prefix whenever the register is R8-R15 (and
+        // unconditionally in 64-bit MUL/DIV, which operate on RDX:RAX).
+        return 2 + (is_64bit_mode() ? 1 : 0);
     }
 
     if (mnemonic == "ADC" || mnemonic == "SBB") {
@@ -801,10 +835,16 @@ size_t X86Backend::estimate_instruction_size(const IRInstruction& instruction, s
 
     if (mnemonic == "MOVSX" || mnemonic == "MOVZX") {
         if (instruction.operands.size() != 2 ||
-            instruction.operands[0].kind != IROperandKind::Register ||
-            instruction.operands[1].kind != IROperandKind::Register) {
-            errors.push_back("x86 backend expects " + instruction.mnemonic + " reg, reg");
+            instruction.operands[0].kind != IROperandKind::Register) {
+            errors.push_back("x86 backend expects " + instruction.mnemonic + " reg, reg or reg, [mem]");
             return 0;
+        }
+        if (instruction.operands[1].kind == IROperandKind::Memory) {
+            // [REX] 0F subcode modrm/sib/disp — compute_memory_operand_size
+            // counts one opcode byte; MOVSX/MOVZX replace it with the pair
+            // 0F subcode (2 bytes) plus an always-present REX in 64-bit.
+            return compute_memory_operand_size(std::get<IRMemoryOperand>(instruction.operands[1].value), errors)
+                   - 1 + 3;
         }
         return 3; // 0F opcode + modrm
     }
@@ -1061,7 +1101,11 @@ EncodedInstructionResult X86Backend::encode_instruction(
                 errors.push_back("unsupported register in " + inst.mnemonic);
                 return result;
             }
-            result.bytes = {0xFF, static_cast<uint8_t>((mnemonic == "CALL" ? 0xD0 : 0xE0) | (*reg & 0x7))};
+            // FF /2 (CALL) / FF /4 (JMP) with mod=11: the register number
+            // goes in the rm field; R8-R15 need REX.B since rm is 3 bits.
+            if (*reg >= 8) result.bytes.push_back(0x41);  // REX.B
+            result.bytes.push_back(0xFF);
+            result.bytes.push_back(static_cast<uint8_t>((mnemonic == "CALL" ? 0xD0 : 0xE0) | (*reg & 0x7)));
             return result;
         }
 
@@ -1609,15 +1653,30 @@ EncodedInstructionResult X86Backend::encode_instruction(
 
         if (dst.kind == IROperandKind::Memory && src.kind == IROperandKind::Immediate) {
             const int64_t imm = std::get<IRImmediateOperand>(src.value).value;
-            if (fits_i8(imm)) {
-                const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), 7, 0x83, is_64bit_mode(), errors);
+            const auto& mem = std::get<IRMemoryOperand>(dst.value);
+            // Honor the size hint: byte compares must not read 8 bytes.
+            // Default (unhinted) keeps the historical qword behavior.
+            const uint8_t hint = mem.width_bits.value_or(0);
+            const bool byte_cmp = (hint == 8);
+            const bool word_cmp = (hint == 16);
+            const bool use_64 = is_64bit_mode() && !byte_cmp && !word_cmp;
+            const bool fits8 = byte_cmp ? (imm >= -128 && imm <= 127) : fits_i8(imm);
+            const uint8_t opcode = fits8 ? 0x83 : 0x81;
+            if (byte_cmp) {
+                const auto encoded_mem = encode_memory_operand32(mem, 7,
+                    static_cast<uint8_t>(fits8 ? 0x80 : 0x81), false, errors);
                 if (!errors.empty()) return result;
                 result.bytes = encoded_mem.bytes;
                 result.bytes.push_back(static_cast<uint8_t>(static_cast<int8_t>(imm)));
+                return result;
+            }
+            const auto encoded_mem = encode_memory_operand32(mem, 7, opcode, use_64, errors);
+            if (!errors.empty()) return result;
+            result.bytes = encoded_mem.bytes;
+            if (word_cmp) result.bytes.insert(result.bytes.begin() + 1, 0x66);
+            if (fits8) {
+                result.bytes.push_back(static_cast<uint8_t>(static_cast<int8_t>(imm)));
             } else {
-                const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), 7, 0x81, is_64bit_mode(), errors);
-                if (!errors.empty()) return result;
-                result.bytes = encoded_mem.bytes;
                 append_u32(result.bytes, static_cast<uint32_t>(imm));
             }
             return result;
@@ -1880,7 +1939,8 @@ EncodedInstructionResult X86Backend::encode_instruction(
         const auto reg = encode_register_id(std::get<IRRegisterOperand>(inst.operands[0].value).name);
         if (!reg) { errors.push_back("bad register in " + inst.mnemonic); return result; }
         const uint8_t subcode = mnemonic == "MUL" ? 0xE0 : 0xF0;
-        if (is_64bit_mode()) result.bytes.push_back(0x48);
+        if (is_64bit_mode() || *reg >= 8)
+            result.bytes.push_back(compute_rex(is_64bit_mode(), std::nullopt, reg));
         result.bytes.push_back(0xF7);
         result.bytes.push_back(static_cast<uint8_t>(subcode | (*reg & 0x7)));
         return result;
@@ -1967,22 +2027,36 @@ EncodedInstructionResult X86Backend::encode_instruction(
             result.bytes.push_back(static_cast<uint8_t>(0xC0 | ((*s & 0x7) << 3) | (*d & 0x7)));
             return result;
         }
-        // MOVSX/MOVZX reg, [mem]
+        // MOVSX/MOVZX reg, [mem] — encoding: [REX] 0F B6/B7 modrm...
         if (dst.kind == IROperandKind::Register && src.kind == IROperandKind::Memory) {
             const auto d = encode_register_id(std::get<IRRegisterOperand>(dst.value).name);
             if (!d) { errors.push_back("bad register in " + inst.mnemonic); return result; }
-            const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(src.value), *d, 0x0F, is_64bit_mode(), errors);
-            if (!errors.empty()) return result;
-            // Override the opcode byte: encode_memory_operand32 puts opcode first, but MOVSX/MOVZX use 0F prefix
-            if (encoded_mem.bytes.size() > 0) {
-                // Insert 0x0F prefix before the memory operand opcode
-                result.bytes = encoded_mem.bytes;
-                result.bytes.insert(result.bytes.begin() + (is_64bit_mode() ? 1 : 0), 0x0F);
-                result.bytes.insert(result.bytes.begin() + (is_64bit_mode() ? 1 : 0), subcode);
-                // Remove the original opcode byte that was used as placeholder
-                size_t rex_offset = is_64bit_mode() ? 1 : 0;
-                result.bytes.erase(result.bytes.begin() + rex_offset + 2); // remove placeholder opcode
+            const auto& mem = std::get<IRMemoryOperand>(src.value);
+            const auto mbase = mem.base ? parse_reg_id(upper_copy(*mem.base)) : std::nullopt;
+            const auto midx = mem.index ? parse_reg_id(upper_copy(*mem.index)) : std::nullopt;
+            if (!mem.base && !mem.index) {
+                errors.push_back(inst.mnemonic + " requires a base or index register");
+                return result;
             }
+            // REX (with W when the destination is a 64-bit register)
+            if (is_64bit_mode()) {
+                result.bytes.push_back(compute_rex(true, *d, mbase, midx));
+            } else if ((mbase && *mbase >= 8) || (midx && *midx >= 8) || (*d >= 8)) {
+                result.bytes.push_back(compute_rex(false, *d, mbase, midx));
+            }
+            result.bytes.push_back(0x0F);
+            result.bytes.push_back(subcode);
+            // Reuse the shared modrm/sib/disp emitter via encode_memory_operand32,
+            // dropping its leading opcode+REX bytes.
+            const size_t prefix_len = result.bytes.size();
+            const auto encoded_mem = encode_memory_operand32(mem, *d, 0x90, is_64bit_mode(), errors);
+            if (!errors.empty()) return result;
+            // skip the REX + opcode that encode_memory_operand32 emitted
+            size_t skip = (encoded_mem.bytes[0] & 0xF0) == 0x40 ? 2 : 1;
+            result.bytes.insert(result.bytes.end(),
+                                encoded_mem.bytes.begin() + skip,
+                                encoded_mem.bytes.end());
+            (void)prefix_len;
             return result;
         }
         errors.push_back("x86 backend expects " + inst.mnemonic + " reg, reg or reg, [mem]");

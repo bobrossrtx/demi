@@ -112,7 +112,11 @@ std::vector<uint8_t> emit_section_payload(const IRProgram& program, IRSectionKin
 
         if (record.directive == ".dw") {
             for (const auto& value : record.values) {
-                write16(out, static_cast<uint16_t>(std::get<IRImmediateOperand>(value.value).value));
+                if (value.kind == IROperandKind::Immediate) {
+                    write16(out, static_cast<uint16_t>(std::get<IRImmediateOperand>(value.value).value));
+                } else {
+                    write16(out, 0);
+                }
             }
             continue;
         }
@@ -130,7 +134,13 @@ std::vector<uint8_t> emit_section_payload(const IRProgram& program, IRSectionKin
 
         if (record.directive == ".dq") {
             for (const auto& value : record.values) {
-                write64(out, static_cast<uint64_t>(std::get<IRImmediateOperand>(value.value).value));
+                if (value.kind == IROperandKind::Immediate) {
+                    write64(out, static_cast<uint64_t>(std::get<IRImmediateOperand>(value.value).value));
+                } else {
+                    // Symbol operand: the relocation (recorded in lowering)
+                    // fills the word at link time; emit a zero placeholder.
+                    write64(out, 0);
+                }
             }
             continue;
         }

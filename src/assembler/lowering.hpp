@@ -26,6 +26,7 @@ private:
     void record_instruction_relocations(const IRInstruction& instruction, IRProgram& ir_program, uint64_t offset);
     void record_data_record_relocations(const IRDataRecord& record, IRProgram& ir_program, uint64_t offset);
     void maybe_record_operand_relocation(const IROperand& operand, IRSectionKind section, uint64_t offset, size_t operand_index, IRProgram& ir_program);
+    static size_t data_value_size(const std::string& directive);
     uint64_t& current_offset();
     const uint64_t& current_offset() const;
     size_t estimate_data_record_size(const IRDataRecord& record) const;

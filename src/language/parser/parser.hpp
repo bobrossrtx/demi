@@ -11,10 +11,29 @@ namespace DemiLanguage {
 class Parser {
 public:
     explicit Parser(std::vector<Token> tokens);
-    
+
     std::unique_ptr<DemiModule> parse();
     const std::vector<std::string>& get_errors() const { return errors_; }
     bool has_errors() const { return !errors_.empty(); }
+
+    // Include resolution: receives the filename from `include "x.demh";` and
+    // returns the file's contents (or empty on failure). main.cpp installs
+    // one that searches the source file's directory + ./stdlib.
+    using IncludeResolver = std::function<std::string(const std::string&)>;
+    void set_include_resolver(IncludeResolver resolver) {
+        include_resolver_ = std::move(resolver);
+    }
+
+    // Library resolution for `#include Alias = <lib.module>`: receives the
+    // library name and dotted module path, returns the header's source and
+    // fills *version from the library's library.conf (or empty on failure).
+    // main.cpp installs one that searches ./stdlib, $DEMI_LIBRARY_PATH and
+    // ~/.local/lib/demi/libraries.
+    using LibraryResolver = std::function<std::string(
+        const std::string& library, const std::string& module_path, std::string* version)>;
+    void set_library_resolver(LibraryResolver resolver) {
+        library_resolver_ = std::move(resolver);
+    }
 
 private:
     std::vector<Token> tokens_;
@@ -31,11 +50,23 @@ private:
     bool check(TokenType type) const;
     bool match(TokenType type);
     bool match_any(std::initializer_list<TokenType> types);
+    Token consume_ident_like(const std::string& error_msg);
     Token consume(TokenType type, const std::string& error_msg);
     void synchronize();  // panic mode recovery
 
+    // Include resolution (see set_include_resolver)
+    IncludeResolver include_resolver_;
+    LibraryResolver library_resolver_;
+    std::vector<std::string> included_files_;  // cycle guard
+
     // Declarations
     void parse_import(DemiModule& mod);
+    void parse_include(DemiModule& mod, int depth);
+    void parse_hash_include(DemiModule& mod, int depth);
+    void parse_namespace(DemiModule& mod);
+    // Header-body parser: namespace blocks + bodyless fn declarations
+    std::vector<std::unique_ptr<DemiExternFunction>> parse_header();
+    std::unique_ptr<DemiExternFunction> parse_extern_fn(const std::string& ns_prefix);
     std::unique_ptr<DemiFunction> parse_function(bool is_pub);
     std::unique_ptr<DemiStruct> parse_struct(bool is_pub);
     std::unique_ptr<DemiEnum> parse_enum(bool is_pub);

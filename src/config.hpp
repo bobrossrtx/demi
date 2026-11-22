@@ -109,6 +109,9 @@ public:
     inline static bool benchmark_measure_explicit = false;    // CLI --benchmark-measure overrides per-file .measure
     inline static std::string benchmark_filter = "";          // --benchmark-filter (name substring)
     inline static size_t benchmark_max = 50;                  // --benchmark-max (cap on benchmarks run)
+    inline static bool run_dem_benchmarks_requested = false;  // --benchmark-dem seen (deferred dispatch)
+    inline static std::vector<std::string> dem_benchmark_inputs; // Paths for --benchmark-dem (empty -> benchmarks/demi/)
+    inline static bool dem_benchmark_compile = false;         // --benchmark-compile: also measure the compile pipeline per .dem
     inline static bool test_debug = false;  // Test debug mode - verbose output for test diagnostics
     inline static bool sandbox_enabled = false;  // --sandbox: enable sandbox mode
     inline static bool allow_read  = false;     // --allow-read: allow host file reads in sandbox

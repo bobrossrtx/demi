@@ -133,9 +133,30 @@ void BranchPredictor::update(const BranchOutcome& outcome) {
 }
 
 bool BranchPredictor::is_branch_instruction(uint8_t opcode) {
-    // Create temporary instance to access member methods
-    BranchPredictor temp;
-    return temp.is_conditional_branch(opcode) || temp.is_unconditional_branch(opcode);
+    // Static opcode classification: no predictor state is involved, so this
+    // must not construct a temporary BranchPredictor. Each construction
+    // zero-fills a 4096-entry PHT + 256-entry BTB (~36k host instructions),
+    // and the dispatchers call this on every non-fused instruction.
+    switch (static_cast<Opcode>(opcode)) {
+        case Opcode::JZ:
+        case Opcode::JNZ:
+        case Opcode::JS:
+        case Opcode::JNS:
+        case Opcode::JC:
+        case Opcode::JNC:
+        case Opcode::JO:
+        case Opcode::JNO:
+        case Opcode::JG:
+        case Opcode::JL:
+        case Opcode::JGE:
+        case Opcode::JLE:
+        case Opcode::JMP:
+        case Opcode::CALL:
+        case Opcode::RET:
+            return true;
+        default:
+            return false;
+    }
 }
 
 uint16_t BranchPredictor::get_ghr_index(uint32_t pc) const {

@@ -385,8 +385,14 @@ void LoweringContext::record_data_record_relocations(const IRDataRecord& record,
     if (record.directive == ".string" || record.directive == ".asciz" || record.directive == "DB") {
         return;
     }
+    // Each operand sits at record_start + (byte size of all preceding values),
+    // so the relocation points at the exact word it patches. Without this,
+    // `.dd a, b, sym` would patch a's slot instead of sym's.
+    uint64_t operand_offset = offset;
     for (size_t operand_index = 0; operand_index < record.values.size(); ++operand_index) {
-        maybe_record_operand_relocation(record.values[operand_index], record.section, offset, operand_index, ir_program);
+        maybe_record_operand_relocation(record.values[operand_index], record.section,
+                                        operand_offset, operand_index, ir_program);
+        operand_offset += data_value_size(record.directive);
     }
 }
 
@@ -469,6 +475,15 @@ const uint64_t& LoweringContext::current_offset() const {
         case IRSectionKind::Custom: return custom_offset_;
     }
     return text_offset_;
+}
+
+size_t LoweringContext::data_value_size(const std::string& directive) {
+    // Byte size of one value slot for the sized data directives that carry
+    // relocations (DB/.string values are bytes handled elsewhere).
+    if (directive == ".dw") return 2;
+    if (directive == ".dd") return 4;
+    if (directive == ".dq") return 8;
+    return 1;
 }
 
 size_t LoweringContext::estimate_data_record_size(const IRDataRecord& record) const {

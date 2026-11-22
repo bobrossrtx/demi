@@ -224,6 +224,33 @@ struct DemiEnum {
     bool is_public = false;
 };
 
+// === Extern function ===
+// A function declared by a .demh header: signature only, implemented in the
+// stdlib shared object. `name` is the dotted namespace path ("console.print");
+// `symbol` is the native export name ("console_print").
+
+struct DemiExternFunction {
+    std::string name;      // dotted path, e.g. "console.print"
+    std::string symbol;    // native export name, e.g. "console_print"
+    std::string library;   // owning library name (empty = file include with
+                           // no library backend — declarations only)
+    std::vector<std::pair<std::string, std::unique_ptr<DemiType>>> params;
+    std::unique_ptr<DemiType> return_type;
+};
+
+// One resolved #include directive:
+//   #include Console = <stdlib.io.console>   (library module)
+//   #include Config = ("config/app.demh")    (standalone header file)
+struct DemiLibraryInclude {
+    std::string alias;        // code-facing prefix: Console.println(...)
+    std::string library;      // library_name from library.conf (module form)
+    std::string module_path;  // dotted module path: io.console (module form)
+    std::string file_path;    // header file (file form)
+    bool is_file = false;
+    // Metadata read from the library's library.conf (module form only)
+    std::string library_version;
+};
+
 // === Module ===
 
 struct DemiModule {
@@ -232,6 +259,13 @@ struct DemiModule {
     std::vector<std::unique_ptr<DemiFunction>> functions;
     std::vector<std::unique_ptr<DemiStruct>> structs;
     std::vector<std::unique_ptr<DemiEnum>> enums;
+    // Functions declared through #include'd library headers. Order defines
+    // the EXTCALL id. `name` carries the alias-dotted path the program
+    // writes (Console.println); `symbol` is the library's native export
+    // (console_print); `library` names the owning library for .so loading.
+    std::vector<std::unique_ptr<DemiExternFunction>> extern_functions;
+    // The resolved #include directives, for diagnostics and metadata.
+    std::vector<DemiLibraryInclude> library_includes;
 };
 
 } // namespace DemiLanguage

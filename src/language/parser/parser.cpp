@@ -1,7 +1,14 @@
 #include "parser.hpp"
+#include "../codegen/library_manager.hpp"
+#include "../../config.hpp"
+#include "../lexer/lexer.hpp"
+#include <algorithm>
 #include <functional>
 #include <stdexcept>
 #include <sstream>
+#include <fstream>
+#include <sstream>
+#include <filesystem>
 
 namespace DemiLanguage {
 
@@ -22,6 +29,20 @@ bool Parser::match(TokenType type) {
 bool Parser::match_any(std::initializer_list<TokenType> types) {
     for (auto t : types) if (check(t)) { advance(); return true; }
     return false;
+}
+
+Token Parser::consume_ident_like(const std::string& error_msg) {
+    // Identifiers plus keyword tokens that the stdlib headers use as names
+    // (sys.alloc, sys.free).
+    if (check(TokenType::IDENTIFIER) || check(TokenType::KW_ALLOC) ||
+        check(TokenType::KW_FREE)) {
+        return advance();
+    }
+    std::stringstream ss;
+    ss << error_msg << " at line " << peek().line << ":" << peek().column
+       << " (got '" << peek().lexeme << "')";
+    errors_.push_back(ss.str());
+    return peek();
 }
 
 Token Parser::consume(TokenType type, const std::string& error_msg) {
@@ -63,6 +84,10 @@ std::unique_ptr<DemiModule> Parser::parse() {
         try {
             if (match(TokenType::KW_IMPORT)) {
                 parse_import(*mod);
+            } else if (match(TokenType::DELIM_HASH)) {
+                parse_hash_include(*mod, 0);
+            } else if (match(TokenType::KW_NAMESPACE)) {
+                parse_namespace(*mod);
             } else if (match(TokenType::KW_PUB)) {
                 if (check(TokenType::KW_FN))
                     mod->functions.push_back(parse_function(true));
@@ -99,6 +124,213 @@ void Parser::parse_import(DemiModule& mod) {
     Token str = consume(TokenType::LIT_STRING, "Expected string after import");
     mod.imports.push_back(str.string_value);
     consume(TokenType::OP_SEMI, "Expected ';' after import");
+}
+
+// include "name.demh"; — parse a header file and collect its declarations.
+// The header's functions become extern (stdlib) functions with dotted
+// namespace paths ("console.print") and native export symbols
+// ("console_print"). Includes nest: a header may include others; a cycle
+// guard prevents re-entry.
+// #include Alias = <library.module.path>   — installed library module
+// #include Alias = ("path/to/header.demh") — standalone header file
+// The alias becomes the code-facing prefix for everything the header
+// declares: a header namespace `console` with alias `Console` is called as
+// Console.println(...) and dispatched to the console_print export.
+void Parser::parse_hash_include(DemiModule& mod, int depth) {
+    if (depth > 8) {
+        errors_.push_back("#include nesting too deep (possible include cycle)");
+        synchronize();
+        return;
+    }
+    consume(TokenType::KW_INCLUDE, "Expected 'include' after '#'");
+    Token alias = consume(TokenType::IDENTIFIER, "Expected alias name after #include");
+    consume(TokenType::OP_ASSIGN, "Expected '=' after alias name");
+
+    DemiLibraryInclude inc;
+    inc.alias = alias.lexeme;
+
+    std::string source;
+    if (match(TokenType::OP_LT)) {
+        // Library module: <library.module.path>
+        inc.library = consume(TokenType::IDENTIFIER, "Expected library name in <...>").lexeme;
+        while (match(TokenType::OP_DOT)) {
+            if (!inc.module_path.empty()) inc.module_path += ".";
+            inc.module_path += consume_ident_like("Expected module path segment after '.'").lexeme;
+        }
+        consume(TokenType::OP_GT, "Expected '>' to close the module path");
+        match(TokenType::OP_SEMI);  // trailing ';' optional
+        inc.is_file = false;
+        if (!library_resolver_) {
+            errors_.push_back("#include <" + inc.library + "." + inc.module_path + "> failed: no library resolver installed");
+            return;
+        }
+        source = library_resolver_(inc.library, inc.module_path, &inc.library_version);
+        if (source.empty()) {
+            errors_.push_back("#include <" + inc.library + "." + inc.module_path + "> failed: library module not found");
+            return;
+        }
+    } else if (match(TokenType::DELIM_LPAREN)) {
+        // File form: ("path/to/header.demh")
+        Token str = consume(TokenType::LIT_STRING, "Expected header path string");
+        consume(TokenType::DELIM_RPAREN, "Expected ')' after header path");
+        match(TokenType::OP_SEMI);  // trailing ';' optional
+        inc.is_file = true;
+        inc.file_path = str.string_value;
+        // If the header's directory carries a library.conf, bind the
+        // declarations to that library so the engine can load its native
+        // shared object. Otherwise they are declarations-only.
+        {
+            std::vector<std::filesystem::path> candidates;
+            candidates.emplace_back(str.string_value);
+            if (!Config::assembly_file.empty()) {
+                candidates.emplace_back(
+                    std::filesystem::path(Config::assembly_file).parent_path() / str.string_value);
+            }
+            // The header may sit in a module subdirectory (e.g. stdlib/io/)
+            // while library.conf lives at the library root — walk up a few
+            // levels to find it.
+            for (const auto& header : candidates) {
+                std::filesystem::path dir = header.parent_path();
+                for (int up = 0; up < 4 && !dir.empty(); ++up) {
+                    auto conf = read_library_conf((dir / "library.conf").string());
+                    if (conf) {
+                        inc.library = conf->name;
+                        inc.library_version = conf->version;
+                        break;
+                    }
+                    dir = dir.parent_path();
+                }
+                if (!inc.library.empty()) break;
+            }
+
+        }
+        if (!include_resolver_) {
+            errors_.push_back("#include (\"" + str.string_value + "\") failed: no include resolver installed");
+            return;
+        }
+        source = include_resolver_(str.string_value);
+        if (source.empty()) {
+            errors_.push_back("#include (\"" + str.string_value + "\") failed: file not found or empty");
+            return;
+        }
+    } else {
+        errors_.push_back("Expected <library.module> or (\"path\") after '=' in #include at line "
+                          + std::to_string(peek().line) + ":" + std::to_string(peek().column));
+        synchronize();
+        return;
+    }
+
+    // C-header semantics: each header is processed once per module.
+    std::string dedup_key = inc.is_file ? inc.file_path : (inc.library + "/" + inc.module_path);
+    if (std::find(included_files_.begin(), included_files_.end(), dedup_key)
+        != included_files_.end()) {
+        return;
+    }
+    included_files_.push_back(dedup_key);
+
+    Lexer lexer(source);
+    auto toks = lexer.tokenize();
+    if (lexer.has_errors()) {
+        for (auto& e : lexer.get_errors()) errors_.push_back("include lexer: " + e);
+        return;
+    }
+    Parser sub(std::move(toks));
+    sub.set_include_resolver(include_resolver_);
+    sub.set_library_resolver(library_resolver_);
+    sub.included_files_ = included_files_;
+    auto header = sub.parse_header();
+    for (auto& e : sub.errors_) errors_.push_back("include parse: " + e);
+
+    // Rewrite declarations under the alias: the header's namespace path is
+    // internal to the library; the program only ever sees alias.method.
+    // The native export symbol keeps the library's own naming.
+    for (auto& fn : header) {
+        std::string method = fn->name;
+        size_t dot = method.rfind('.');
+        if (dot != std::string::npos) method = method.substr(dot + 1);
+        fn->name = inc.alias + "." + method;
+        fn->library = inc.library;  // empty = declarations-only (no native)
+        mod.extern_functions.push_back(std::move(fn));
+    }
+    mod.library_includes.push_back(std::move(inc));
+}
+
+// Parse a header body: only namespace blocks and bodyless fn declarations
+// are legal. Returns the collected extern functions.
+std::vector<std::unique_ptr<DemiExternFunction>> Parser::parse_header() {
+    std::vector<std::unique_ptr<DemiExternFunction>> out;
+    while (!is_at_end()) {
+        try {
+            if (match(TokenType::KW_NAMESPACE)) {
+                Token name = consume(TokenType::IDENTIFIER, "Expected namespace name");
+                consume(TokenType::DELIM_LBRACE, "Expected '{' after namespace name");
+                while (!check(TokenType::DELIM_RBRACE) && !is_at_end()) {
+                    if (match(TokenType::KW_FN)) {
+                        auto fn = parse_extern_fn(name.lexeme);
+                        if (fn) out.push_back(std::move(fn));
+                    } else {
+                        errors_.push_back("Only 'fn' declarations are allowed inside a namespace (got '"
+                                          + peek().lexeme + "')");
+                        advance();
+                    }
+                }
+                consume(TokenType::DELIM_RBRACE, "Expected '}' to close namespace");
+            } else if (check(TokenType::KW_FN)) {
+                advance();
+                auto fn = parse_extern_fn("");
+                if (fn) out.push_back(std::move(fn));
+            } else if (match(TokenType::KW_INCLUDE)) {
+                // nested includes are not supported in headers (resolver
+                // depth applies to the top-level module)
+                errors_.push_back("Nested includes inside headers are not supported");
+                synchronize();
+            } else {
+                errors_.push_back("Unexpected token in header: '" + peek().lexeme + "'");
+                synchronize();
+            }
+        } catch (const std::runtime_error&) {
+            synchronize();
+        }
+    }
+    return out;
+}
+
+// Bodyless function declaration: `fn name(params) -> type;`
+// Called with KW_FN already consumed. ns_prefix non-empty → dotted name.
+std::unique_ptr<DemiExternFunction> Parser::parse_extern_fn(const std::string& ns_prefix) {
+    // Header declarations may use keywords as names (e.g. sys.alloc) —
+    // accept those the same way as identifiers.
+    Token name = consume_ident_like("Expected function name");
+    consume(TokenType::DELIM_LPAREN, "Expected '(' after function name");
+
+    auto fn = std::make_unique<DemiExternFunction>();
+    fn->name = ns_prefix.empty() ? name.lexeme : ns_prefix + "." + name.lexeme;
+    fn->symbol = ns_prefix.empty() ? name.lexeme : ns_prefix + "_" + name.lexeme;
+
+    if (!check(TokenType::DELIM_RPAREN)) {
+        do {
+            fn->params.push_back(parse_param());
+        } while (match(TokenType::OP_COMMA));
+    }
+    consume(TokenType::DELIM_RPAREN, "Expected ')' after parameters");
+
+    if (match(TokenType::OP_ARROW)) {
+        fn->return_type = parse_type();
+    } else {
+        fn->return_type = std::make_unique<DemiType>(TypeKind::Void);
+    }
+    consume(TokenType::OP_SEMI, "Expected ';' after declaration");
+    return fn;
+}
+
+// namespace name { ... } at the top level of a regular module is not
+// meaningful — headers carry their own parse loop. Skip the block politely.
+void Parser::parse_namespace(DemiModule& mod) {
+    (void)mod;
+    consume(TokenType::IDENTIFIER, "Expected namespace name");
+    consume(TokenType::DELIM_LBRACE, "Expected '{' after namespace name");
+    while (!check(TokenType::DELIM_RBRACE) && !is_at_end()) advance();
+    consume(TokenType::DELIM_RBRACE, "Expected '}' to close namespace");
 }
 
 // === Functions ===

@@ -179,6 +179,9 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
     struct_fields_.clear();
     next_local_reg_ = 8;
     locals_watermark_ = 8;
+    extern_ids_.clear();
+    extern_ids_result_.clear();
+    extern_libraries_result_.clear();
 
     // Record struct layouts for Member read/write lowering (item 6):
     // field i of a struct sits at byte offset i*4.
@@ -187,7 +190,26 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
         for (auto& f : st->fields) fields.push_back(f.first);
         struct_fields_[st->name] = std::move(fields);
     }
-    
+
+    // Extern functions from .demh includes: dotted name → EXTCALL id.
+    // sys.* and array.* stay compiler intrinsics (INT 0x80 subcalls) — they
+    // are declared in .demh for type checking only, so they are not
+    // registered for external dispatch. Their result slot stays empty to
+    // keep ids aligned with declaration order.
+    static const char* kIntrinsicNamespaces[] = {"sys.", "array."};
+    for (size_t i = 0; i < module.extern_functions.size(); ++i) {
+        const std::string& name = module.extern_functions[i]->name;
+        bool intrinsic = false;
+        for (const char* ns : kIntrinsicNamespaces) {
+            if (name.rfind(ns, 0) == 0) { intrinsic = true; break; }
+        }
+        if (!intrinsic) {
+            extern_ids_[name] = static_cast<int>(i);
+        }
+        extern_ids_result_.push_back(intrinsic ? std::string() : module.extern_functions[i]->symbol);
+        extern_libraries_result_.push_back(intrinsic ? std::string() : module.extern_functions[i]->library);
+    }
+
     // Emit entry trampoline: CALL main, then HALT
     emit_opcode(OP_CALL);
     emit_u32(0); // placeholder — patched later
@@ -226,10 +248,28 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
     result.entry_label = "main";
     result.symbol_offsets = std::move(symbols_);
     result.rodata = std::move(rodata_pool_);
+    result.extern_symbols = std::move(extern_ids_result_);
+    result.extern_libraries = std::move(extern_libraries_result_);
     return result;
 }
 
 // === Function generation ===
+
+// Registers an external call must preserve across the callee: the named
+// locals of the current function. Temps are statement-scoped and dead by
+// the time a statement-level call fires, and the callee's own R8+ usage is
+// restored by the push/pop pair, so saving the whole R8..next_local_reg_
+// window is unnecessary (and explodes the code size for register-heavy
+// functions).
+std::vector<int> IRGenerator::collect_saved_regs() const {
+    std::vector<int> regs;
+    for (const auto& [name, reg] : var_regs_) {
+        if (reg >= 8) regs.push_back(reg);
+    }
+    std::sort(regs.begin(), regs.end());
+    regs.erase(std::unique(regs.begin(), regs.end()), regs.end());
+    return regs;
+}
 
 void IRGenerator::generate_function(const DemiFunction& func) {
     current_func_ = func.name;
@@ -290,8 +330,8 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
         stmt.return_expr->left && stmt.return_expr->left->kind == DemiExpr::Kind::Member &&
         stmt.return_expr->left->left &&
         stmt.return_expr->left->left->kind == DemiExpr::Kind::Identifier &&
-        stmt.return_expr->left->left->literal == "console" &&
         stmt.return_expr->left->literal == "print_i32" &&
+        extern_ids_.count(stmt.return_expr->left->left->literal + ".print_i32") &&
         !stmt.return_expr->args.empty() &&
         stmt.return_expr->args[0]->kind == DemiExpr::Kind::LiteralInt) {
         std::string bytes;
@@ -310,7 +350,7 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
                 next->return_expr->left->kind != DemiExpr::Kind::Member ||
                 !next->return_expr->left->left ||
                 next->return_expr->left->left->kind != DemiExpr::Kind::Identifier ||
-                next->return_expr->left->left->literal != "console" ||
+                next->return_expr->left->left->literal != stmt.return_expr->left->left->literal ||
                 next->return_expr->left->literal != "print_i32" ||
                 next->return_expr->args.empty() ||
                 next->return_expr->args[0]->kind != DemiExpr::Kind::LiteralInt) {
@@ -670,31 +710,11 @@ done_stmt:
 void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
     switch (expr.kind) {
         case DemiExpr::Kind::LiteralString: {
-            // NATIVE target: strings live in the .rodata blob appended after
-            // the compiled image — LEA_RODATA resolves to its real address.
-            // Pool layout: length-prefixed, NUL-terminated.
-            // VM target: no rodata section — keep the byte-store lowering.
-            if (native_target_) {
-                auto it = string_pool_offsets_.find(expr.literal);
-                uint32_t offset;
-                if (it != string_pool_offsets_.end()) {
-                    offset = it->second;
-                } else {
-                    // Pool entry: NUL-terminated data. The offset map points
-                    // at the DATA (not a length prefix) so LEA_RODATA targets
-                    // are directly OUTSTR-compatible.
-                    offset = static_cast<uint32_t>(rodata_pool_.size());
-                    for (char c : expr.literal) rodata_pool_.push_back(static_cast<uint8_t>(c));
-                    rodata_pool_.push_back(0);
-                    string_pool_offsets_[expr.literal] = offset;
-                }
-                emit_opcode(OP_LEA_RODATA);
-                emit_byte(static_cast<uint8_t>(dest_reg));
-                emit_u32(offset);
-                break;
-            }
-            // VM lowering: write bytes into VM memory via STORE instructions.
-            // Heap-based allocation so strings don't overlap.
+            // Both targets lower strings to VM-memory byte stores: pointer
+            // arguments must be VM-space offsets everywhere (the extern ABI
+            // translates them with a single flat base register), so the
+            // native image keeps no separate .rodata string pool for .dem
+            // programs. Heap-based allocation so strings don't overlap.
             int addr = string_heap_;
             int len = static_cast<int>(expr.literal.size());
 
@@ -885,145 +905,44 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                     if (expr.left->left && expr.left->left->kind == DemiExpr::Kind::Identifier) {
                         std::string obj = expr.left->left->literal;
                         std::string method = expr.left->literal;
-                        if (obj == "console" && method == "println") {
-                            // print string arg + newline
-                            if (!expr.args.empty()) {
-                                generate_expr(*expr.args[0], 0); // arg into R0
+                        std::string dotted = obj + "." + method;
+                        auto ext_it = extern_ids_.find(dotted);
+                        if (ext_it != extern_ids_.end()) {
+                            // Extern (stdlib) call: save live locals, move
+                            // args into R0-R3, set R6 = id, INT 0x81.
+                            std::vector<int> live_regs = collect_saved_regs();
+                            for (int reg : live_regs) {
+                                emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
                             }
-                            emit_opcode(0x39); emit_byte(0); emit_byte(1); // OUTSTR R0, port 1
-                            // newline
-                            int nl_reg = alloc_temp();
-                            emit_load_imm(nl_reg, '\n');
-                            emit_opcode(0x31); emit_byte(static_cast<uint8_t>(nl_reg)); emit_u32(1); // OUT R_nl, 1
-                            emit_load_imm(dest_reg, 0);
-                            break;
-                        }
-                        if (obj == "console" && method == "print") {
-                            if (!expr.args.empty()) {
-                                // String arg: generate code to get string address in R0
-                                // For string literals, store string data inline and return address
-                                int str_reg = alloc_temp();
-                                generate_expr(*expr.args[0], str_reg);
-                                emit_opcode(OP_MOV); emit_byte(0); emit_byte(static_cast<uint8_t>(str_reg));
+                            std::vector<int> arg_regs;
+                            for (size_t i = 0; i < expr.args.size() && i < 4; i++) {
+                                int arg_reg = alloc_temp();
+                                generate_expr(*expr.args[i], arg_reg);
+                                arg_regs.push_back(arg_reg);
                             }
-                            emit_opcode(0x39); emit_byte(0); emit_byte(1); // OUTSTR R0, port 1
-                            emit_load_imm(dest_reg, 0);
-                            break;
-                        }
-                        if (obj == "console" && method == "print_i32") {
-                            if (!expr.args.empty()) {
-                                if (expr.args[0]->kind == DemiExpr::Kind::Identifier) {
-                                    int var_reg = get_var_reg(expr.args[0]->literal);
-                                    if (var_reg >= 0) {
-                                        emit_opcode(0x31); emit_byte(static_cast<uint8_t>(var_reg)); emit_byte(1);
-                                    } else {
-                                        generate_expr(*expr.args[0], 0);
-                                        emit_opcode(0x31); emit_byte(0); emit_byte(1);
-                                    }
-                                } else {
-                                    generate_expr(*expr.args[0], 0);
-                                    emit_opcode(0x31); emit_byte(0); emit_byte(1);
-                                }
-                            } else {
-                                emit_opcode(0x31); emit_byte(0); emit_byte(1);
-                            }
-                            emit_load_imm(dest_reg, 0);
-                            break;
-                        }
-                        if (obj == "console" && method == "print_hex") {
-                            // Print 32-bit integer as 8 hex digits
-                            // SHR uses 8-bit immediate shift (not register), so hardcode each shift
-                            if (!expr.args.empty()) {
-                                int val_reg = alloc_temp();
-                                generate_expr(*expr.args[0], val_reg);
-                                int nibble_reg = alloc_temp();
-                                int mask10_reg = alloc_temp();
-                                int ascA_reg = alloc_temp();
-                                int asc0_reg = alloc_temp();
-                                int result_reg = alloc_temp();
-                                emit_load_imm(mask10_reg, 10);
-                                emit_load_imm(ascA_reg, 'A');
-                                emit_load_imm(asc0_reg, '0');
-                                int shifts[] = {28, 24, 20, 16, 12, 8, 4, 0};
-                                for (int shift : shifts) {
-                                    // Copy val to nibble_reg
-                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(nibble_reg)); emit_byte(static_cast<uint8_t>(val_reg));
-                                    // SHR nibble, shift (immediate 8-bit)
-                                    emit_opcode(OP_SHR); emit_byte(static_cast<uint8_t>(nibble_reg)); emit_byte(static_cast<uint8_t>(shift));
-                                    // AND nibble, 0xF
-                                    emit_load_imm(result_reg, 0xF);
-                                    emit_opcode(OP_AND); emit_byte(static_cast<uint8_t>(nibble_reg)); emit_byte(static_cast<uint8_t>(result_reg));
-                                    // Convert to ASCII
-                                    emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(nibble_reg)); emit_byte(static_cast<uint8_t>(mask10_reg));
-                                    uint32_t jl_off = static_cast<uint32_t>(code_.size());
-                                    emit_opcode(OP_JL); emit_u32(0);
-                                    // nibble >= 10
-                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(result_reg)); emit_byte(static_cast<uint8_t>(nibble_reg));
-                                    emit_opcode(OP_SUB); emit_byte(static_cast<uint8_t>(result_reg)); emit_byte(static_cast<uint8_t>(mask10_reg));
-                                    emit_opcode(OP_ADD); emit_byte(static_cast<uint8_t>(result_reg)); emit_byte(static_cast<uint8_t>(ascA_reg));
-                                    uint32_t jmp_off = static_cast<uint32_t>(code_.size());
-                                    emit_opcode(OP_JMP); emit_u32(0);
-                                    // nibble < 10
-                                    uint32_t lt10_target = static_cast<uint32_t>(code_.size());
-                                    patch_jump(jl_off, lt10_target);
-                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(result_reg)); emit_byte(static_cast<uint8_t>(nibble_reg));
-                                    emit_opcode(OP_ADD); emit_byte(static_cast<uint8_t>(result_reg)); emit_byte(static_cast<uint8_t>(asc0_reg));
-                                    uint32_t done_target = static_cast<uint32_t>(code_.size());
-                                    patch_jump(jmp_off, done_target);
-                                    // OUT result, 1
-                                    emit_opcode(0x31); emit_byte(static_cast<uint8_t>(result_reg)); emit_byte(1);
+                            for (size_t i = 0; i < arg_regs.size(); i++) {
+                                if (arg_regs[i] != static_cast<int>(i)) {
+                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i)); emit_byte(static_cast<uint8_t>(arg_regs[i]));
                                 }
                             }
-                            emit_load_imm(dest_reg, 0);
+                            emit_load_imm(6, static_cast<uint32_t>(ext_it->second));  // R6 = id
+                            emit_opcode(0xCD); emit_byte(0x81);                        // INT 0x81
+                            for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
+                                emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                            }
+                            if (dest_reg != 0) {
+                                emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                            }
                             break;
                         }
-                        if (obj == "math" && method == "abs") {
-                            int val_reg = alloc_temp();
-                            generate_expr(*expr.args[0], val_reg);
-                            // if val >= 0, skip; else val = 0 - val (SUB from zero)
-                            int zero_reg = alloc_temp();
-                            emit_load_imm(zero_reg, 0);
-                            emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(val_reg)); emit_byte(static_cast<uint8_t>(zero_reg));
-                            uint32_t jge_off = static_cast<uint32_t>(code_.size());
-                            emit_opcode(OP_JGE); emit_u32(0);
-                            // negate: result = 0 - val  (load 0 into temp, SUB val from it)
-                            int tmp_reg = alloc_temp();
-                            emit_load_imm(tmp_reg, 0);
-                            emit_opcode(OP_SUB); emit_byte(static_cast<uint8_t>(tmp_reg)); emit_byte(static_cast<uint8_t>(val_reg));
-                            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(val_reg)); emit_byte(static_cast<uint8_t>(tmp_reg));
-                            uint32_t skip_off = static_cast<uint32_t>(code_.size());
-                            patch_jump(jge_off, skip_off);
-                            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(static_cast<uint8_t>(val_reg));
-                            break;
-                        }
-                        if (obj == "math" && method == "min") {
-                            int a_reg = alloc_temp();
-                            int b_reg = alloc_temp();
-                            generate_expr(*expr.args[0], a_reg);
-                            generate_expr(*expr.args[1], b_reg);
-                            emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(a_reg)); emit_byte(static_cast<uint8_t>(b_reg));
-                            uint32_t jle_off = static_cast<uint32_t>(code_.size());
-                            emit_opcode(OP_JLE); emit_u32(0);
-                            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(a_reg)); emit_byte(static_cast<uint8_t>(b_reg));
-                            uint32_t min_skip = static_cast<uint32_t>(code_.size());
-                            patch_jump(jle_off, min_skip);
-                            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(static_cast<uint8_t>(a_reg));
-                            break;
-                        }
-                        if (obj == "math" && method == "max") {
-                            int a_reg = alloc_temp();
-                            int b_reg = alloc_temp();
-                            generate_expr(*expr.args[0], a_reg);
-                            generate_expr(*expr.args[1], b_reg);
-                            emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(a_reg)); emit_byte(static_cast<uint8_t>(b_reg));
-                            uint32_t jge_off = static_cast<uint32_t>(code_.size());
-                            emit_opcode(OP_JGE); emit_u32(0);
-                            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(a_reg)); emit_byte(static_cast<uint8_t>(b_reg));
-                            uint32_t max_skip = static_cast<uint32_t>(code_.size());
-                            patch_jump(jge_off, max_skip);
-                            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(static_cast<uint8_t>(a_reg));
-                            break;
-                        }
+                        // --- Compiler intrinsics (no include required) ---
+                        // sys.* and array.* touch VM internals (heap,
+                        // clock, array headers) and are part of the
+                        // language runtime, not the DASM library. The
+                        // for-in desugaring emits array.len/array.get
+                        // directly. Everything else must be declared via
+                        // an #include'd library header and dispatched as
+                        // an extern call above.
                         if (obj == "sys" && method == "alloc") {
                             // SYS_ALLOC (200): bump allocate from VM heap
                             int size_reg = alloc_temp();
@@ -1056,100 +975,6 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             if (dest_reg != 0) {
                                 emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
                             }
-                            break;
-                        }
-                        if (obj == "math" && method == "clamp") {
-                            // math.clamp(x, lo, hi) = min(max(x, lo), hi)
-                            if (expr.args.size() >= 3) {
-                                int x_reg = alloc_temp();
-                                int lo_reg = alloc_temp();
-                                int hi_reg = alloc_temp();
-                                generate_expr(*expr.args[0], x_reg);
-                                generate_expr(*expr.args[1], lo_reg);
-                                generate_expr(*expr.args[2], hi_reg);
-                                // x = max(x, lo)
-                                emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(x_reg)); emit_byte(static_cast<uint8_t>(lo_reg));
-                                uint32_t jge1 = static_cast<uint32_t>(code_.size());
-                                emit_opcode(OP_JGE); emit_u32(0);
-                                emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(x_reg)); emit_byte(static_cast<uint8_t>(lo_reg));
-                                uint32_t s1 = static_cast<uint32_t>(code_.size());
-                                patch_jump(jge1, s1);
-                                // x = min(x, hi)
-                                emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(x_reg)); emit_byte(static_cast<uint8_t>(hi_reg));
-                                uint32_t jle1 = static_cast<uint32_t>(code_.size());
-                                emit_opcode(OP_JLE); emit_u32(0);
-                                emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(x_reg)); emit_byte(static_cast<uint8_t>(hi_reg));
-                                uint32_t s2 = static_cast<uint32_t>(code_.size());
-                                patch_jump(jle1, s2);
-                                emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(static_cast<uint8_t>(x_reg));
-                            }
-                            break;
-                        }
-                        if (obj == "math" && method == "sqrt_f") {
-                            // math.sqrt_f(x) — SYS_SQRT_F(215)
-                            if (!expr.args.empty()) {
-                                int v_reg = alloc_temp();
-                                generate_expr(*expr.args[0], v_reg);
-                                emit_load_imm(0, 215);
-                                emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(v_reg));
-                                emit_opcode(0xCD); emit_byte(0x80);
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
-                            }
-                            break;
-                        }
-                        if (obj == "mem" && method == "copy") {
-                            // mem.copy(dst, src, n): SYS_MEMCPY(204)
-                            if (expr.args.size() >= 3) {
-                                int dst_reg = alloc_temp(), src_reg = alloc_temp(), n_reg = alloc_temp();
-                                generate_expr(*expr.args[0], dst_reg);
-                                generate_expr(*expr.args[1], src_reg);
-                                generate_expr(*expr.args[2], n_reg);
-                                emit_load_imm(0, 204);
-                                emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(dst_reg));
-                                emit_opcode(OP_MOV); emit_byte(1); emit_byte(static_cast<uint8_t>(src_reg));
-                                emit_opcode(OP_MOV); emit_byte(2); emit_byte(static_cast<uint8_t>(n_reg));
-                                emit_opcode(0xCD); emit_byte(0x80);
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
-                            }
-                            break;
-                        }
-                        if (obj == "mem" && method == "zero") {
-                            // mem.zero(addr, n): SYS_MEMSET(205) with val=0
-                            if (expr.args.size() >= 2) {
-                                int addr_reg = alloc_temp(), n_reg = alloc_temp();
-                                generate_expr(*expr.args[0], addr_reg);
-                                generate_expr(*expr.args[1], n_reg);
-                                emit_load_imm(0, 205);
-                                emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(addr_reg));
-                                emit_load_imm(1, 0);
-                                emit_opcode(OP_MOV); emit_byte(2); emit_byte(static_cast<uint8_t>(n_reg));
-                                emit_opcode(0xCD); emit_byte(0x80);
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
-                            }
-                            break;
-                        }
-                        if (obj == "str" && method == "len") {
-                            // str.len(addr): SYS_STRLEN(206)
-                            if (!expr.args.empty()) {
-                                int addr_reg = alloc_temp();
-                                generate_expr(*expr.args[0], addr_reg);
-                                emit_load_imm(0, 206);
-                                emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(addr_reg));
-                                emit_opcode(0xCD); emit_byte(0x80);
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
-                            }
-                            break;
-                        }
-                        if (obj == "console" && method == "print_int") {
-                            // console.print_int(n) — SYS_PRINT_INT(207) via INT 0x80
-                            if (!expr.args.empty()) {
-                                int val_reg = alloc_temp();
-                                generate_expr(*expr.args[0], val_reg);
-                                emit_load_imm(0, 207);
-                                emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(val_reg));
-                                emit_opcode(0xCD); emit_byte(0x80);
-                            }
-                            emit_load_imm(dest_reg, 0);
                             break;
                         }
                         if (obj == "array" && method == "new") {
@@ -1205,69 +1030,43 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             }
                             break;
                         }
-                        if (obj == "file" && method == "open") {
-                            // file.open(path_addr, flags) — SYS_FILE_OPEN(211)
-                            if (expr.args.size() >= 2) {
-                                int p_reg = alloc_temp(), f_reg = alloc_temp();
-                                generate_expr(*expr.args[0], p_reg);
-                                generate_expr(*expr.args[1], f_reg);
-                                emit_load_imm(0, 211);
-                                emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(p_reg));
-                                emit_opcode(OP_MOV); emit_byte(1); emit_byte(static_cast<uint8_t>(f_reg));
-                                emit_opcode(0xCD); emit_byte(0x80);
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
-                            }
-                            break;
-                        }
-                        if (obj == "file" && method == "read") {
-                            // file.read(fd, buf, n) — SYS_FILE_READ(212)
-                            if (expr.args.size() >= 3) {
-                                int f_reg = alloc_temp(), b_reg = alloc_temp(), n_reg = alloc_temp();
-                                generate_expr(*expr.args[0], f_reg);
-                                generate_expr(*expr.args[1], b_reg);
-                                generate_expr(*expr.args[2], n_reg);
-                                emit_load_imm(0, 212);
-                                emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(f_reg));
-                                emit_opcode(OP_MOV); emit_byte(1); emit_byte(static_cast<uint8_t>(b_reg));
-                                emit_opcode(OP_MOV); emit_byte(2); emit_byte(static_cast<uint8_t>(n_reg));
-                                emit_opcode(0xCD); emit_byte(0x80);
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
-                            }
-                            break;
-                        }
-                        if (obj == "file" && method == "write") {
-                            // file.write(fd, buf, n) — SYS_FILE_WRITE(213)
-                            if (expr.args.size() >= 3) {
-                                int f_reg = alloc_temp(), b_reg = alloc_temp(), n_reg = alloc_temp();
-                                generate_expr(*expr.args[0], f_reg);
-                                generate_expr(*expr.args[1], b_reg);
-                                generate_expr(*expr.args[2], n_reg);
-                                emit_load_imm(0, 213);
-                                emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(f_reg));
-                                emit_opcode(OP_MOV); emit_byte(1); emit_byte(static_cast<uint8_t>(b_reg));
-                                emit_opcode(OP_MOV); emit_byte(2); emit_byte(static_cast<uint8_t>(n_reg));
-                                emit_opcode(0xCD); emit_byte(0x80);
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
-                            }
-                            break;
-                        }
-                        if (obj == "file" && method == "close") {
-                            if (!expr.args.empty()) {
-                                int f_reg = alloc_temp();
-                                generate_expr(*expr.args[0], f_reg);
-                                emit_load_imm(0, 214);
-                                emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(f_reg));
-                                emit_opcode(0xCD); emit_byte(0x80);
-                            }
-                            break;
-                        }
+                        // Unknown namespace member: not declared via any
+                        // include and not an intrinsic. Semantic analysis
+                        // already reports it; emit no code here.
+                        break;
                     }
-                    emit_load_imm(dest_reg, 0);
-                    break;
                 }
             }
-            
+
             if (!func_name.empty()) {
+                // Bare-name extern call (declared without a namespace)
+                auto ext_it = extern_ids_.find(func_name);
+                if (ext_it != extern_ids_.end()) {
+                    std::vector<int> live_regs = collect_saved_regs();
+                    for (int reg : live_regs) {
+                        emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
+                    }
+                    std::vector<int> arg_regs;
+                    for (size_t i = 0; i < expr.args.size() && i < 4; i++) {
+                        int arg_reg = alloc_temp();
+                        generate_expr(*expr.args[i], arg_reg);
+                        arg_regs.push_back(arg_reg);
+                    }
+                    for (size_t i = 0; i < arg_regs.size(); i++) {
+                        if (arg_regs[i] != static_cast<int>(i)) {
+                            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i)); emit_byte(static_cast<uint8_t>(arg_regs[i]));
+                        }
+                    }
+                    emit_load_imm(6, static_cast<uint32_t>(ext_it->second));
+                    emit_opcode(0xCD); emit_byte(0x81);
+                    for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
+                        emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                    }
+                    if (dest_reg != 0) {
+                        emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                    }
+                    break;
+                }
                 // The VM has a single flat register file — the callee WILL
                 // clobber R8+ (its own locals and temps). Save every register
                 // this function has used so far (locals + live temps) to the

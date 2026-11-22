@@ -1,6 +1,7 @@
 #include "elf_emitter.hpp"
 #include "../assembler/dwarf_emitter.hpp"
 #include <cstring>
+#include <iterator>
 #include <fstream>
 #include <iostream>
 #include <sys/stat.h>
@@ -99,8 +100,10 @@ void ELFEmitter::write_phdr(std::vector<uint8_t>& buf, uint32_t flags,
 // Stack layout after stub:
 //   RSP -> [memory: 64KB]   <- RSI   (VM low memory: code/data/strings/scratch)
 //          [regfile: 1104B] <- RDI
-// The compiled code additionally owns a mmap'd heap arena; its base is
-// recorded at [RSI+0x1FF8] by the stub (0 = not mapped).
+// The stub additionally mmaps a 1 MiB scratch arena and records its base at
+// [RSI+0x1FF8] (0 = not mapped). Demi-language programs no longer use it —
+// the .dem heap lives inside the VM memory region at 0x10000, matching
+// VM-mode addressing — but the mapping stays for low-level tooling.
 //
 // _start:
 //   sub rsp, 1104            ; allocate register file  (48 81 EC 50 04 00 00)
@@ -122,6 +125,107 @@ void ELFEmitter::write_phdr(std::vector<uint8_t>& buf, uint32_t flags,
 //   xor edi, edi             ; exit(0)                 (31 FF)
 //   mov eax, 60              ;                          (B8 3C 00 00 00)
 //   syscall                  ;                          (0F 05)
+//
+// Emit a hand-assembled fault handler + rt_sigaction registration for the
+// 64-bit stub. The handler is placed at the end of the code image; a static
+// function records where it landed so the caller can bind it. Handler body
+// (RDI = signum, RSI = siginfo_t*, RDX = ucontext_t*):
+//   lea  rsi, [rip+msg]      ; "demi: native fault, signal N (code 132)\n"
+//   mov  edx, msg_len
+//   mov  edi, 2
+//   mov  eax, 1              ; SYS_write
+//   syscall
+//   mov  edi, 132            ; 128 + SIGSEGV (highest-likelihood fault)
+//   mov  eax, 60             ; SYS_exit
+//   syscall
+// The signal number in the message is fixed per handler instance: the stub
+// registers one copy of this blob per signal with a patched digit byte.
+// Message offsets inside kFaultHandlerTemplate: the printable message starts
+// after the code bytes; the signal digit and the exit-code immediate are the
+// bytes patched per handler copy.
+//   code: lea(7) + mov edx(5) + mov edi(5) + mov eax(5) + syscall(2)
+//       + mov edi exit(5) + mov eax(5) + syscall(2) = 36 bytes
+//   message: "demi: native fault, signal N\n" + NUL = 30 bytes, digit at 27
+static constexpr size_t kHandlerCodeSize = 36;
+static constexpr size_t kMsgDigitOffset  = kHandlerCodeSize + 27;
+static constexpr size_t kExitCodeOffset  = 25;   // imm32 of "mov edi, <exit>"
+
+// lea rsi,[rip+rel32] sits at blob offset 0 with RIP = 7 after the instruction;
+// the message begins at kHandlerCodeSize, so the displacement is (36 - 7).
+static constexpr uint32_t kMsgLeaRel32 = static_cast<uint32_t>(kHandlerCodeSize - 7);
+
+static const uint8_t kFaultHandlerTemplate[] = {
+    0x48, 0x8D, 0x35, 0x00, 0x00, 0x00, 0x00,   // lea rsi, [rip+rel32] (patched)
+    0xBA, 0x1D, 0x00, 0x00, 0x00,               // mov edx, 29 (message length w/o NUL)
+    0xBF, 0x02, 0x00, 0x00, 0x00,               // mov edi, 2
+    0xB8, 0x01, 0x00, 0x00, 0x00,               // mov eax, 1 (SYS_write)
+    0x0F, 0x05,                                 // syscall
+    0xBF, 0x84, 0x00, 0x00, 0x00,               // mov edi, 132 (patched exit)
+    0xB8, 0x3C, 0x00, 0x00, 0x00,               // mov eax, 60 (SYS_exit)
+    0x0F, 0x05,                                 // syscall
+    // message (30 bytes incl. NUL, digit at index 27):
+    // "demi: native fault, signal N\n"
+    0x64, 0x65, 0x6D, 0x69, 0x3A, 0x20, 0x6E, 0x61, 0x74, 0x69, 0x76, 0x65,
+    0x20, 0x66, 0x61, 0x75, 0x6C, 0x74, 0x2C, 0x20, 0x73, 0x69, 0x67, 0x6E,
+    0x61, 0x6C, 0x20, 0x35, 0x0A, 0x00,
+};
+
+// Register a handler for `signum` using rt_sigaction with SA_SIGINFO |
+// SA_RESTORER; `handler_vaddr` is the absolute address of the handler blob
+// and `restorer_vaddr` the __restore_rt trampoline. Emits the raw syscall
+// with the sigaction struct + restorer pointer staged on the stack.
+// rt_sigaction(int signum, const struct sigaction *act, NULL, 8)
+// struct kernel_sigaction (x86-64): handler(8), flags(8), restorer(8),
+// mask(8) = 32 bytes; SA_SIGINFO=4, SA_RESTORER=0x04000000.
+static void emit_rt_sigaction(std::vector<uint8_t>& stub,
+                              uint32_t signum,
+                              uint64_t handler_vaddr,
+                              uint64_t restorer_vaddr) {
+    constexpr uint64_t SA_SIGINFO  = 0x00000004ull;
+    constexpr uint64_t SA_RESTORER = 0x04000000ull;
+    const uint64_t flags = SA_SIGINFO | SA_RESTORER;
+
+    // sub rsp, 64                 48 83 EC 40  — struct + alignment scratch
+    stub.insert(stub.end(), {0x48, 0x83, 0xEC, 0x40});
+    // mov [rsp+0],  handler       48 B8+imm64 / 48 89 04 24
+    stub.insert(stub.end(), {0x48, 0xB8});
+    for (int i = 0; i < 8; i++) stub.push_back((handler_vaddr >> (i * 8)) & 0xFF);
+    stub.insert(stub.end(), {0x48, 0x89, 0x04, 0x24});
+    // mov [rsp+8],  flags         48 C7 44 24 08 imm32
+    stub.insert(stub.end(), {0x48, 0xC7, 0x44, 0x24, 0x08});
+    stub.push_back(flags & 0xFF);
+    stub.push_back((flags >> 8) & 0xFF);
+    stub.push_back((flags >> 16) & 0xFF);
+    stub.push_back((flags >> 24) & 0xFF);
+    // mov [rsp+16], restorer      48 B8+imm64 / 48 89 44 24 10
+    stub.insert(stub.end(), {0x48, 0xB8});
+    for (int i = 0; i < 8; i++) stub.push_back((restorer_vaddr >> (i * 8)) & 0xFF);
+    stub.insert(stub.end(), {0x48, 0x89, 0x44, 0x24, 0x10});
+    // mov [rsp+24], 0             48 C7 44 24 18 00 00 00 00  (mask low)
+    stub.insert(stub.end(), {0x48, 0xC7, 0x44, 0x24, 0x18, 0x00, 0x00, 0x00, 0x00});
+    // mov [rsp+32], 0             48 C7 44 24 20 00 00 00 00  (mask high)
+    stub.insert(stub.end(), {0x48, 0xC7, 0x44, 0x24, 0x20, 0x00, 0x00, 0x00, 0x00});
+
+    // mov edi, signum             BF imm32
+    stub.insert(stub.end(), {0xBF});
+    stub.push_back(signum & 0xFF);
+    stub.push_back((signum >> 8) & 0xFF);
+    stub.push_back((signum >> 16) & 0xFF);
+    stub.push_back((signum >> 24) & 0xFF);
+    // mov rsi, rsp                48 89 E6
+    stub.insert(stub.end(), {0x48, 0x89, 0xE6});
+    // xor edx, edx                31 D2  (old action = NULL)
+    stub.insert(stub.end(), {0x31, 0xD2});
+    // mov r10d, 8                 41 BA 08 00 00 00  (sigsetsize)
+    stub.insert(stub.end(), {0x41, 0xBA, 0x08, 0x00, 0x00, 0x00});
+    // mov eax, 13                 B8 0D 00 00 00  (SYS_rt_sigaction)
+    stub.insert(stub.end(), {0xB8, 0x0D, 0x00, 0x00, 0x00});
+    // syscall                     0F 05
+    stub.insert(stub.end(), {0x0F, 0x05});
+    // add rsp, 64                 48 83 C4 40
+    stub.insert(stub.end(), {0x48, 0x83, 0xC4, 0x40});
+}
+
 std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
                                                    size_t& call_patch_offset_out) {
     std::vector<uint8_t> stub;
@@ -199,6 +303,85 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
     uint8_t store_arena[] = {0x48, 0x89, 0x86, 0xF8, 0x1F, 0x00, 0x00};
     stub.insert(stub.end(), store_arena, store_arena + sizeof(store_arena));
 
+    // --- graceful crash reporting (registration runs before user code) ---
+    // The rt_sigaction registration syscalls are emitted here, before the
+    // CALL into compiled code, so user programs are covered from instruction
+    // zero. The handler blobs + rt_sigreturn trampoline go into a separate
+    // tail area (crash_blob_area_) that generate_executable() appends after
+    // the compiled code; normal execution never reaches them — signal
+    // delivery jumps directly to a blob's address.
+    struct FaultInfo { uint32_t signum; uint8_t digit; uint32_t exit_code; };
+    static constexpr FaultInfo kFaults[] = {
+        {11, '1', 139},   // SIGSEGV
+        {4,  '4', 132},   // SIGILL
+        {8,  '8', 136},   // SIGFPE
+        {5,  '5', 133},   // SIGTRAP
+    };
+
+    // Load vaddr of stub byte 0: the single PT_LOAD maps the whole file at
+    // BASE_ADDR, and the stub begins at code_start (= EH + PH sizes).
+    // Blob area vaddr = stub_vaddr + [stub prefix + registration] + compiled
+    // code size (compiled_code_size_, set by the caller before this call).
+    const uint64_t stub_vaddr = BASE_ADDR + ELF_EH_SIZE + ELF_PH_SIZE;
+
+    // rt_sigaction's encoding size is constant (fixed-size immediates), so
+    // the registration length is known before its vaddr-dependent contents:
+    // emit once to measure, then rebuild with real addresses.
+    std::vector<uint8_t> reg_code;
+    std::vector<uint64_t> handler_vaddrs;
+    auto build_blob_area = [&](uint64_t base_vaddr, std::vector<uint64_t>& out_vaddrs) {
+        std::vector<uint8_t> area;
+        for (const auto& fault : kFaults) {
+            out_vaddrs.push_back(base_vaddr + area.size());
+            const size_t blob_start = area.size();
+            area.insert(area.end(), kFaultHandlerTemplate,
+                        kFaultHandlerTemplate + sizeof(kFaultHandlerTemplate));
+            for (int i = 0; i < 4; i++) {
+                area[blob_start + 3 + i] = (kMsgLeaRel32 >> (i * 8)) & 0xFF;
+            }
+            area[blob_start + kMsgDigitOffset] = fault.digit;
+            area[blob_start + kExitCodeOffset + 0] = fault.exit_code & 0xFF;
+            area[blob_start + kExitCodeOffset + 1] = (fault.exit_code >> 8) & 0xFF;
+            area[blob_start + kExitCodeOffset + 2] = (fault.exit_code >> 16) & 0xFF;
+            area[blob_start + kExitCodeOffset + 3] = (fault.exit_code >> 24) & 0xFF;
+        }
+        // rt_sigreturn trampoline after the blobs (SA_RESTORER target; the
+        // handlers exit directly and never return through it, but the kernel
+        // validates sa_restorer on registration).
+        const uint64_t restorer_vaddr = base_vaddr + area.size();
+        area.insert(area.end(), {0xB8, 0x0F, 0x00, 0x00, 0x00, 0x0F, 0x05});
+        reg_code.clear();
+        for (size_t i = 0; i < std::size(kFaults); i++) {
+            emit_rt_sigaction(reg_code, kFaults[i].signum, out_vaddrs[i], restorer_vaddr);
+        }
+        return area;
+    };
+
+    // Sizing pass with a dummy base (sizes don't depend on vaddr values).
+    std::vector<uint64_t> measured_vaddrs;
+    (void)build_blob_area(0, measured_vaddrs);
+    const size_t reg_size = reg_code.size();
+
+    // Final pass: blob area base = after [stub prefix][registration]
+    // [call(5)][exit path(9)][compiled code]. The call + exit bytes (14)
+    // are emitted below, after the registration.
+    handler_vaddrs.clear();
+    constexpr size_t kCallAndExitSize = 3 + 5 + 2 + 5 + 2;  // mov rsi,rsp + call + xor edi + mov eax + syscall
+    const uint64_t blob_base = stub_vaddr + stub.size() + reg_size +
+                               kCallAndExitSize + compiled_code_size_;
+    crash_blob_area_ = build_blob_area(blob_base, handler_vaddrs);
+
+    // Registration goes first, before the call/exit below.
+    stub.insert(stub.end(), reg_code.begin(), reg_code.end());
+
+    // Restore RSI = VM memory base: emit_rt_sigaction reuses RSI as the
+    // &struct argument, and the last registration leaves it pointing at the
+    // stack scratch — not the buffer the compiled code addresses VM memory
+    // through. rsp is back at the buffer base here (the 0x40-byte scratch
+    // sub/add pairs cancel out).
+    uint8_t reset_rsi[] = {0x48, 0x89, 0xE6};   // mov rsi, rsp
+    stub.insert(stub.end(), reset_rsi, reset_rsi + sizeof(reset_rsi));
+
     // call rel32  (E8 + 4 byte relative offset)
     // Save the position of the call offset for patching
     call_patch_offset_out = stub.size() + 1;  // +1 to skip the E8 opcode byte
@@ -230,7 +413,9 @@ std::vector<uint8_t> ELFEmitter::generate_executable(
     const std::vector<std::pair<uint64_t, uint32_t>>* line_entries,
     size_t rodata_size)
 {
-    // Build the _start stub
+    // Build the _start stub (crash-handler vaddrs need the compiled size)
+    compiled_code_size_ = compiled_code.size();
+    crash_blob_area_.clear();
     size_t stub_size = 0;
     size_t call_patch_offset = 0;
     std::vector<uint8_t> stub = build_start_stub(stub_size, call_patch_offset);
@@ -268,7 +453,11 @@ std::vector<uint8_t> ELFEmitter::generate_executable(
     // p_vaddr = BASE_ADDR
     // p_filesz = total_file_size
     // p_memsz = total_file_size
-    write_phdr(elf, PF_R | PF_X, 0, BASE_ADDR, total_file_size, total_file_size);
+    // Writable: the extern stdlib blob appended after the code contains
+    // its own .data (e.g. the number-formatting scratch buffer), which the
+    // blob's code mutates at runtime. The image is generated code — a
+    // single RWX segment keeps the flat layout intact.
+    write_phdr(elf, PF_R | PF_W | PF_X, 0, BASE_ADDR, total_file_size, total_file_size);
 
     // Write the _start stub
     size_t stub_start_offset = elf.size();
@@ -301,6 +490,20 @@ std::vector<uint8_t> ELFEmitter::generate_executable(
     // compiler appends the string pool after the code, with rodata_size
     // recording the pool's size. .comment goes after .rodata.
     elf.insert(elf.end(), compiled_code.begin(), compiled_code.end());
+
+    // Append the crash-handler blob area (handlers + messages + sigreturn
+    // trampoline). Its vaddrs were computed in build_start_stub assuming it
+    // starts right after the compiled code — before .comment — so verify.
+    // build_start_stub sized it as stub_vaddr + stub_prefix + registration;
+    // the compiled code sits between, so the handler vaddrs are wrong unless
+    // we account for it. Recompute is impossible here (blob bytes are
+    // position-independent only in their lea; sigaction immediates embed
+    // vaddrs), so instead pass the compiled size via build: the stub builds
+    // its blob area LAST with the final layout — see build_start_stub's
+    // two-pass sizing using compiled_code_size_.
+    if (!crash_blob_area_.empty()) {
+        elf.insert(elf.end(), crash_blob_area_.begin(), crash_blob_area_.end());
+    }
 
     // Append the .comment provenance marker (readers also find it via
     // strings on section-less images).
@@ -486,6 +689,138 @@ bool ELFEmitter::write_to_file(const std::vector<uint8_t>& elf_data,
 // ============================================================
 // ELF32 executable generator
 // ============================================================
+namespace {
+
+// 32-bit fault handler template, same contract as the 64-bit one but with
+// int 0x80 syscalls and a shorter message. PIC message addressing: `call
+// next` pushes the return address (blob+5), which is exactly where the
+// message sits — `pop esi` loads it directly.
+//   E8 0F 00 00 00     call next      ; rel32 = 15 → lands past the message
+//   <15 message bytes>                ; data only — control never lands here
+//   next: 5E           pop esi        ; esi = &message (= call return addr)
+//   89 F1              mov ecx, esi
+//   BA 0D 00 00 00     mov edx, 13    ; "demi: fault N\n" (no NUL)
+//   BB 02 00 00 00     mov ebx, 2
+//   B8 04 00 00 00     mov eax, 4     ; sys_write
+//   CD 80              int 0x80
+//   BB <exit>          mov ebx, 128+signal
+//   B8 01 00 00 00     mov eax, 1     ; sys_exit
+//   CD 80              int 0x80
+static const uint8_t kFaultHandler32[] = {
+    0xE8, 0x0F, 0x00, 0x00, 0x00,               // call next (skips 15-byte message)
+    0x64, 0x65, 0x6D, 0x69, 0x3A, 0x20, 0x66,   // message "demi: fault N\n" + NUL
+    0x61, 0x75, 0x6C, 0x74, 0x20, 0x35, 0x0A, 0x00,
+    0x5E,                                       // next: pop esi (=&message)
+    0x89, 0xF1,                                 // mov ecx, esi
+    0xBA, 0x0D, 0x00, 0x00, 0x00,               // mov edx, 13
+    0xBB, 0x02, 0x00, 0x00, 0x00,               // mov ebx, 2
+    0xB8, 0x04, 0x00, 0x00, 0x00,               // mov eax, 4 (sys_write)
+    0xCD, 0x80,                                 // int 0x80
+    0xBB, 0x8B, 0x00, 0x00, 0x00,               // mov ebx, 139 (patched exit)
+    0xB8, 0x01, 0x00, 0x00, 0x00,               // mov eax, 1 (sys_exit)
+    0xCD, 0x80,                                 // int 0x80
+};
+static constexpr size_t kMsg32Offset   = 5;     // message offset in blob
+static constexpr size_t kDigit32Offset = kMsg32Offset + 12;
+static constexpr size_t kExit32Offset  = 44;    // imm32 of "mov ebx, <exit>"
+
+// Register one i386 handler: rt_sigaction(signum, &act, NULL, 8) is syscall
+// 174 on int 0x80. struct old_sigaction (i386): handler(4), mask(4),
+// flags(4), restorer(4) = 16 bytes; SA_SIGINFO = 4.
+static void append_fault_handlers_32(std::vector<uint8_t>& stub, uint32_t stub_vaddr) {
+    struct FaultInfo { uint32_t signum; uint8_t digit; uint32_t exit_code; };
+    static constexpr FaultInfo kFaults32[] = {
+        {11, '1', 139},   // SIGSEGV
+        {4,  '4', 132},   // SIGILL
+        {8,  '8', 136},   // SIGFPE
+        {5,  '5', 133},   // SIGTRAP
+    };
+
+    // Sizing pass: registration length is fixed (immediate-encoded), so
+    // measure with dummy addresses, then emit for real. Layout produced:
+    // [registration][jmp user_code][handler blobs (data)]. The stub falls
+    // through into registration; the jmp skips the blobs into user code.
+    std::vector<uint8_t> reg_code;
+    auto emit_registration = [&](std::vector<uint8_t>& out,
+                                 const std::vector<uint32_t>& vaddrs) {
+        for (size_t i = 0; i < std::size(kFaults32); i++) {
+            const uint32_t signum = kFaults32[i].signum;
+            const uint32_t handler = vaddrs[i];
+            // sub esp, 32                83 EC 20
+            out.insert(out.end(), {0x83, 0xEC, 0x20});
+            // mov [esp+0], handler       C7 04 24 imm32
+            out.insert(out.end(), {0xC7, 0x04, 0x24});
+            out.push_back(handler & 0xFF); out.push_back((handler >> 8) & 0xFF);
+            out.push_back((handler >> 16) & 0xFF); out.push_back((handler >> 24) & 0xFF);
+            // mov dword [esp+4], 4       C7 44 24 04 04 00 00 00  (sa_flags =
+            // SA_SIGINFO — rt_sigaction(174) uses the NEW struct layout on
+            // i386 too: handler, flags, restorer, mask)
+            out.insert(out.end(), {0xC7, 0x44, 0x24, 0x04, 0x04, 0x00, 0x00, 0x00});
+            // mov dword [esp+8], 0       C7 44 24 08 00 00 00 00  (sa_restorer:
+            // i386 handlers exit directly, no restorer needed)
+            out.insert(out.end(), {0xC7, 0x44, 0x24, 0x08, 0x00, 0x00, 0x00, 0x00});
+            // mov dword [esp+12], 0      C7 44 24 0C 00 00 00 00  (sa_mask low)
+            out.insert(out.end(), {0xC7, 0x44, 0x24, 0x0C, 0x00, 0x00, 0x00, 0x00});
+            // mov dword [esp+16], 0      C7 44 24 10 00 00 00 00  (sa_mask high)
+            out.insert(out.end(), {0xC7, 0x44, 0x24, 0x10, 0x00, 0x00, 0x00, 0x00});
+            // mov eax, 174 (rt_sigaction)   B8 AE 00 00 00
+            out.insert(out.end(), {0xB8, 0xAE, 0x00, 0x00, 0x00});
+            // mov ebx, signum            BB imm32
+            out.insert(out.end(), {0xBB});
+            out.push_back(signum & 0xFF); out.push_back((signum >> 8) & 0xFF);
+            out.push_back((signum >> 16) & 0xFF); out.push_back((signum >> 24) & 0xFF);
+            // mov ecx, esp               89 E1
+            out.insert(out.end(), {0x89, 0xE1});
+            // xor edx, edx               31 D2
+            out.insert(out.end(), {0x31, 0xD2});
+            // mov esi, 8                 BE 08 00 00 00  (sigsetsize — 4th arg
+            // on i386 lives in ESI, not r10 as on x86-64)
+            out.insert(out.end(), {0xBE, 0x08, 0x00, 0x00, 0x00});
+            // int 0x80                   CD 80
+            out.insert(out.end(), {0xCD, 0x80});
+            // add esp, 32                83 C4 20
+            out.insert(out.end(), {0x83, 0xC4, 0x20});
+        }
+    };
+
+    // Measure registration size, then compute blob vaddrs for the layout
+    // [pushad][registration][popad][jmp][blobs]. The guard adds 2 bytes.
+    std::vector<uint32_t> dummy(std::size(kFaults32), 0);
+    emit_registration(reg_code, dummy);
+    const uint32_t reg_size =
+        static_cast<uint32_t>(reg_code.size()) + 2;  // pushad + popad
+    const uint32_t jmp_size = 5;
+
+    std::vector<uint32_t> handler_vaddrs;
+    for (size_t i = 0; i < std::size(kFaults32); i++) {
+        handler_vaddrs.push_back(stub_vaddr + reg_size + jmp_size +
+                                 static_cast<uint32_t>(i) * sizeof(kFaultHandler32));
+    }
+
+    // Re-emit with the real handler addresses — the sizing pass encoded
+    // dummies that would register SIG_DFL.
+    reg_code.clear();
+    emit_registration(reg_code, handler_vaddrs);
+
+    // The 32-bit stub hands ESI (VM memory base) and EDI (regfile) to the
+    // compiled code by fallthrough — the registration syscalls clobber
+    // EAX/EBX/ECX/EDX/ESI, so save/restore everything around the block.
+    // pushad/popad (60/61) covers all eight GP registers.
+    std::vector<uint8_t> guarded;
+    guarded.push_back(0x60);  // pushad
+    guarded.insert(guarded.end(), reg_code.begin(), reg_code.end());
+    guarded.push_back(0x61);  // popad
+    reg_code = std::move(guarded);
+
+    stub.insert(stub.end(), reg_code.begin(), reg_code.end());
+
+    // Trampoline back to the compiled code (jmp rel32; patched by the caller
+    // once the final layout is known — it appends the jmp).
+    (void)stub_vaddr;
+}
+
+} // namespace
+
 std::vector<uint8_t> ELFEmitter::generate_executable_32(
     const std::vector<uint8_t>& compiled_code,
     const std::string& entry_name)
@@ -554,15 +889,56 @@ std::vector<uint8_t> ELFEmitter::generate_executable_32(
     // p_vaddr=BASE, p_paddr=BASE
     w32_ph(8, BASE); w32_ph(12, BASE);
     // p_filesz, p_memsz
-    uint32_t total = 84 + stub.size() + compiled_code.size();
+    // The fault handlers + rt_sigaction registration are appended after the
+    // compiled code (registration must run before user code, so the stub
+    // calls it via a jmp over the code — see below), so reserve their space
+    // in the PT_LOAD first.
+    std::vector<uint8_t> handlers_blob;
+    {
+        // Layout: [ELF header][program header][stub][registration][jmp][blobs][user code].
+        // The registration code runs after the stub's brk setup and before
+        // user code; handler blobs sit AFTER the jmp as data (executed only
+        // via signal delivery). append_fault_handlers_32 emits only the
+        // registration and computes blob vaddrs for [registration][jmp].
+        const uint32_t code_vaddr = BASE + 84 + static_cast<uint32_t>(stub.size());
+        append_fault_handlers_32(handlers_blob, code_vaddr);
+        // After registration: the handler blobs (data-only from the fallthrough's
+        // perspective — the jmp below skips them).
+        const uint32_t jmp_site = code_vaddr + static_cast<uint32_t>(handlers_blob.size());
+        const uint32_t blobs_start = jmp_site + 5;
+        const uint32_t blobs_size = static_cast<uint32_t>(std::size(kFaultHandler32)) * 4;
+        const uint32_t user_code_vaddr = blobs_start + blobs_size;
+        handlers_blob.push_back(0xE9);
+        handlers_blob.push_back(user_code_vaddr - (jmp_site + 5) & 0xFF);
+        handlers_blob.push_back(((user_code_vaddr - (jmp_site + 5)) >> 8) & 0xFF);
+        handlers_blob.push_back(((user_code_vaddr - (jmp_site + 5)) >> 16) & 0xFF);
+        handlers_blob.push_back(((user_code_vaddr - (jmp_site + 5)) >> 24) & 0xFF);
+        // Blob copies (digit + exit code patched per signal).
+        struct FaultInfo32 { uint32_t signum; uint8_t digit; uint32_t exit_code; };
+        static constexpr FaultInfo32 kFaults32b[] = {
+            {11, '1', 139}, {4, '4', 132}, {8, '8', 136}, {5, '5', 133},
+        };
+        for (const auto& fault : kFaults32b) {
+            const size_t blob_start = handlers_blob.size();
+            handlers_blob.insert(handlers_blob.end(), kFaultHandler32,
+                                 kFaultHandler32 + sizeof(kFaultHandler32));
+            handlers_blob[blob_start + kDigit32Offset] = fault.digit;
+            handlers_blob[blob_start + kExit32Offset + 0] = fault.exit_code & 0xFF;
+            handlers_blob[blob_start + kExit32Offset + 1] = (fault.exit_code >> 8) & 0xFF;
+            handlers_blob[blob_start + kExit32Offset + 2] = (fault.exit_code >> 16) & 0xFF;
+            handlers_blob[blob_start + kExit32Offset + 3] = (fault.exit_code >> 24) & 0xFF;
+        }
+    }
+    const uint32_t total = 84 + stub.size() + handlers_blob.size() + compiled_code.size();
     w32_ph(16, total); w32_ph(20, total);
     // p_flags=RWX(7), p_align=0x1000
     w32_ph(24, 7); w32_ph(28, 0x1000);
-    
-    // Stub + compiled code
+
+    // Stub + registration/handlers + compiled code
     elf.insert(elf.end(), stub.begin(), stub.end());
+    elf.insert(elf.end(), handlers_blob.begin(), handlers_blob.end());
     elf.insert(elf.end(), compiled_code.begin(), compiled_code.end());
-    
+
     return elf;
 }
 

@@ -102,6 +102,30 @@ void SemanticAnalyzer::error(size_t line, size_t col, const std::string& msg) {
 // === Module-level declarations ===
 
 void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
+    // Compiler-intrinsic namespaces (sys, array): backed by VM syscalls and
+    // the for-in machinery, always available without an include. Their
+    // signatures mirror stdlib's sys.demh / array.demh declarations.
+    static const std::vector<std::pair<std::string, std::pair<std::vector<std::string>, std::string>>> intrinsics = {
+        {"sys.alloc", {{"bytes"}, "i32"}},
+        {"sys.time_ms", {{}, "i32"}},
+        {"sys.random", {{}, "i32"}},
+        {"sys.exit", {{"code"}, "void"}},
+        {"array.new", {{"size"}, "i32"}},
+        {"array.get", {{"arr", "i"}, "i32"}},
+        {"array.set", {{"arr", "i", "val"}, "void"}},
+        {"array.len", {{"arr"}, "i32"}},
+    };
+    for (const auto& [name, sig] : intrinsics) {
+        Symbol s;
+        s.kind = SymbolKind::Function;
+        s.name = name;
+        for (const auto& p : sig.first) {
+            s.params.emplace_back(p, std::make_unique<DemiType>(TypeKind::Primitive, "i32"));
+        }
+        s.return_type = std::make_unique<DemiType>(TypeKind::Primitive, sig.second);
+        symbols_.declare(name, std::move(s));
+    }
+
     // Declare structs
     for (auto& st : mod.structs) {
         Symbol s;
@@ -123,6 +147,22 @@ void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
         symbols_.declare(en->name, std::move(s));
     }
     
+    // Declare extern functions from .demh includes — keyed by their dotted
+    // namespace path so `console.print(...)` resolves like a normal call.
+    for (auto& ext : mod.extern_functions) {
+        Symbol s;
+        s.kind = SymbolKind::Function;
+        s.name = ext->name;
+        s.is_public = false;
+        for (auto& p : ext->params) {
+            s.params.emplace_back(p.first, std::make_unique<DemiType>(*p.second));
+        }
+        s.return_type = std::make_unique<DemiType>(*ext->return_type);
+        if (!symbols_.declare(ext->name, std::move(s))) {
+            error(0, 0, "Duplicate function: " + ext->name);
+        }
+    }
+
     // Declare function signatures (for forward references)
     for (auto& func : mod.functions) {
         Symbol s;
@@ -428,13 +468,26 @@ DemiType SemanticAnalyzer::analyze_call(DemiExpr& expr) {
         error(0, 0, "Invalid function call target");
         return DemiType(TypeKind::Primitive, "i32");
     }
-    
-    // Method calls (e.g. console.println) — skip type checking for now
+
+    // Method calls (e.g. console.println): the object must be a namespace
+    // declared through an #include'd library header, or one of the two
+    // intrinsic namespaces (sys, array) backed by VM syscalls. Anything
+    // else is an error — there is no hidden builtin stdlib.
     if (expr.left->kind == DemiExpr::Kind::Member) {
+        if (expr.left->left && expr.left->left->kind == DemiExpr::Kind::Identifier) {
+            const std::string& ns_name = expr.left->left->literal;
+            const std::string dotted = ns_name + "." + expr.left->literal;
+            Symbol* sym = symbols_.lookup(dotted);
+            if (!sym || sym->kind != SymbolKind::Function) {
+                error(0, 0, "Unknown library call: " + dotted +
+                            " (missing #include or not a compiler intrinsic)");
+                return DemiType(TypeKind::Primitive, "i32");
+            }
+        }
         for (auto& arg : expr.args) analyze_expr(*arg);
         return DemiType(TypeKind::Void);
     }
-    
+
     if (expr.left->kind != DemiExpr::Kind::Identifier) {
         error(0, 0, "Invalid function call target");
         return DemiType(TypeKind::Primitive, "i32");

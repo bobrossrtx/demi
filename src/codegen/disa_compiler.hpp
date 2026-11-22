@@ -122,7 +122,7 @@ public:
     void translate_storer(uint8_t addr_reg, uint8_t src_reg);
     void translate_lea(uint8_t dst_reg, uint32_t addr);
     void translate_lea_rodata(uint8_t dst_reg, uint32_t rodata_offset);
-    void translate_swap(uint8_t reg, uint8_t addr_reg);
+    void translate_swap(uint8_t reg, uint32_t vm_addr);
 
     // I/O operations
     void translate_in(uint8_t reg, uint8_t port);
@@ -224,9 +224,29 @@ private:
     // next LOAD/STORE/SWAP to select native dword memory access.
     bool wide_pending_ = false;
 
+    // Extern library lowering (see set_extern_library)
+    std::shared_ptr<std::vector<uint8_t>> extern_blob_;
+    std::unordered_map<uint64_t, uint64_t> extern_symbol_offsets_;
+    struct ExternFixup { size_t rel32_pos; uint64_t blob_offset; };
+    std::vector<ExternFixup> extern_fixups_;
+    void emit_extern_call(uint64_t blob_offset);
+
 public:
     bool rodata_used() const { return rodata_used_; }
     size_t rodata_min_size() const { return rodata_min_size_; }
+
+    // Extern (stdlib) calls: INT 0x81 sites lower to direct CALLs into a
+    // pre-linked library blob appended after the .rodata pool. The blob is
+    // fully relocated before compilation (absolute fixups resolved against
+    // the blob's final VA), so only {extern id → blob offset} is needed
+    // here; call sites record rel32 fixups patched after the layout is
+    // final.
+    void set_extern_library(std::vector<uint8_t> blob,
+                            std::unordered_map<uint64_t, uint64_t> symbol_offsets) {
+        extern_blob_ = std::make_shared<std::vector<uint8_t>>(std::move(blob));
+        extern_symbol_offsets_ = std::move(symbol_offsets);
+    }
+    bool extern_library_used() const { return !extern_symbol_offsets_.empty(); }
 
     // Register management helpers used by syscall translation
     void flush_register(uint8_t virt_reg);
@@ -256,7 +276,9 @@ public:
     // emit_resolve_vm_addr(dst, vm_reg):
     //   dst = real pointer for the VM address in vm_reg. Clobbers dst.
     static constexpr uint32_t HEAP_ARENA_BASE = 0x10000;
-    static constexpr int32_t  ARENA_BASE_SLOT = 0x1FF8; // [RSI+slot] = arena base
+    // [RSI+0x1FF8] = mmap'd scratch arena base (stub-recorded; unused by
+    // the .dem runtime — the heap lives in VM memory at 0x10000).
+    static constexpr int32_t  ARENA_BASE_SLOT = 0x1FF8;
     static constexpr int32_t  HEAP_TOP_SLOT   = 0x1FF0; // [RSI+slot] = heap top (arena offset)
     void emit_resolve_vm_addr(X86Register dst, X86Register vm_reg);
 

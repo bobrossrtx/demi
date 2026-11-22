@@ -17,6 +17,13 @@ struct CodegenResult {
     std::string entry_label;              // entry point label name
     std::unordered_map<std::string, uint32_t> symbol_offsets; // label → bytecode offset
     std::vector<uint8_t> rodata;          // string pool appended to the native image
+    // Extern (stdlib) function export symbols in EXTCALL id order — e.g.
+    // "console_print". The VM dlopens each symbol's library .so and dlsyms
+    // it; the native pipeline embeds the stdlib blob and calls directly.
+    std::vector<std::string> extern_symbols;
+    // Owning library per extern symbol (index-aligned with extern_symbols).
+    // Empty = file include with no native backend (declarations only).
+    std::vector<std::string> extern_libraries;
 };
 
 class IRGenerator {
@@ -34,6 +41,8 @@ public:
     bool is_native_target() const { return native_target_; }
 
 private:
+    // Dotted extern name ("console.print") → EXTCALL id
+    std::unordered_map<std::string, int> extern_ids_;
     std::vector<uint8_t> code_;
     std::unordered_map<std::string, uint32_t> symbols_;
     std::vector<std::string> errors_;
@@ -42,6 +51,10 @@ private:
     int next_local_reg_ = 8;  // R8+ for local variables
     int locals_watermark_ = 8;  // highest register handed out as a named local
     std::unordered_map<std::string, int> var_regs_;  // variable name → register index
+
+    // Named-local registers (sorted, unique) that an external call must
+    // preserve across the callee.
+    std::vector<int> collect_saved_regs() const;
 
     // String literal pool: index → (offset_in_code, string_data)
     std::vector<std::pair<uint32_t, std::string>> string_pool_;
@@ -86,6 +99,10 @@ private:
     // Statements already emitted by a preceding coalesced run — the block
     // walker skips them. Pointers are to the enclosing block's statements.
     std::unordered_set<const DemiStmt*> stmt_emitted_ahead_;
+
+    // Extern export symbols in id order (copied into CodegenResult)
+    std::vector<std::string> extern_ids_result_;
+    std::vector<std::string> extern_libraries_result_;
 
     // Forward-declared calls: (bytecode offset of CALL operand, function name)
     // Patched after all functions are generated — enables calling functions

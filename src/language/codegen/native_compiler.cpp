@@ -1,12 +1,257 @@
 #include "native_compiler.hpp"
 #include "ir_generator.hpp"
+#include "library_manager.hpp"
 #include "../../config.hpp"
 #include "../../codegen/disa_compiler.hpp"
 #include "../../codegen/elf_emitter.hpp"
+#include "../../assembler/demi_assembler.hpp"
+#include <algorithm>
+#include <cstring>
+#include <filesystem>
+#include <optional>
 #include <iostream>
 #include <fstream>
 
 namespace DemiLanguage {
+
+namespace {
+
+// ---------------------------------------------------------------------------
+// Extern library blob builder
+//
+// Assembles stdlib/src/stdlib.asm with the DASM x86-64 backend into a
+// relocatable ELF64 object, lays its PROGBITS sections out contiguously,
+// applies the object's R_X86_64_PC32 relocations against the blob-internal
+// offsets, and returns the finished blob plus {extern id → blob offset} for
+// every symbol the .dem program declared. PC32-only relocations mean the
+// blob needs no knowledge of its final virtual address.
+// ---------------------------------------------------------------------------
+
+struct ExternLibrary {
+    std::vector<uint8_t> blob;
+    std::unordered_map<uint64_t, uint64_t> symbol_offsets;
+};
+
+uint16_t rd16(const std::vector<uint8_t>& b, size_t off) {
+    return static_cast<uint16_t>(b[off] | (b[off + 1] << 8));
+}
+uint32_t rd32(const std::vector<uint8_t>& b, size_t off) {
+    uint32_t v = 0;
+    for (int i = 0; i < 4; ++i) v |= static_cast<uint32_t>(b[off + i]) << (i * 8);
+    return v;
+}
+uint64_t rd64(const std::vector<uint8_t>& b, size_t off) {
+    uint64_t v = 0;
+    for (int i = 0; i < 8; ++i) v |= static_cast<uint64_t>(b[off + i]) << (i * 8);
+    return v;
+}
+
+// Locate a library's root DASM source: DEMI_STDLIB_SRC overrides (single-
+// library dev setups), then the library's installed/development root via
+// library.conf (root/src/stdlib.asm), then legacy dev-tree paths.
+std::string find_library_source(const std::string& library) {
+    if (const char* env = std::getenv("DEMI_STDLIB_SRC")) return env;
+    auto manifest = find_library(library);
+    if (manifest) {
+        std::filesystem::path p = std::filesystem::path(manifest->root) / "src" / "stdlib.asm";
+        std::ifstream f(p);
+        if (f.good()) return p.string();
+    }
+    for (const char* p : {"stdlib/src/stdlib.asm", "src/stdlib/src/stdlib.asm",
+                          "/usr/local/share/demi/stdlib/src/stdlib.asm"}) {
+        std::ifstream f(p);
+        if (f.good()) return p;
+    }
+    return "";
+}
+
+std::optional<ExternLibrary> build_extern_library(
+    const std::vector<std::string>& symbols_needed,
+    const std::vector<std::string>& symbol_libraries) {
+    // One blob per involved library, laid out sequentially: each library's
+    // sections are contiguous, its PC32 relocations resolve blob-internally,
+    // and its symbols index into its own segment. Cross-library references
+    // do not exist (each library is self-contained).
+    ExternLibrary lib;
+    std::vector<std::string> involved;
+    for (const auto& l : symbol_libraries) {
+        if (l.empty()) continue;
+        if (std::find(involved.begin(), involved.end(), l) == involved.end())
+            involved.push_back(l);
+    }
+    if (involved.empty()) involved.push_back("stdlib");
+    std::string src = find_library_source(involved[0]);
+    if (src.empty()) {
+        std::cerr << "Error: extern calls present but the native source for library '"
+                  << involved[0] << "' was not found (install it with `make install-stdlib` "
+                  << "or set DEMI_STDLIB_SRC)" << std::endl;
+        return std::nullopt;
+    }
+
+    Assembler::DemiAssembler assembler;
+    assembler.set_target(AssemblyTarget::X86Elf64);
+    // Assemble in object mode regardless of the outer compile/shared flags —
+    // DemiAssembler keys its executable-emission off these globals.
+    bool saved_compile_only = Config::compile_only;
+    bool saved_shared = Config::shared_library;
+    Config::compile_only = false;
+    Config::shared_library = false;
+    auto obj = assembler.assemble_file(src);
+    Config::compile_only = saved_compile_only;
+    Config::shared_library = saved_shared;
+    if (assembler.has_errors()) {
+        std::cerr << "Error: stdlib assembly failed:" << std::endl;
+        for (const auto& e : assembler.get_errors()) std::cerr << "  " << e << std::endl;
+        return std::nullopt;
+    }
+
+    // --- ELF64 object parse ---
+    if (obj.size() < 64 || std::memcmp(obj.data(), "\x7f" "ELF", 4) != 0 ||
+        obj[4] != 2 /* ELFCLASS64 */) {
+        std::cerr << "Error: stdlib object is not an ELF64 image" << std::endl;
+        return std::nullopt;
+    }
+    uint64_t shoff = rd64(obj, 0x28);
+    uint16_t shentsize = rd16(obj, 0x3A);
+    uint16_t shnum = rd16(obj, 0x3C);
+    uint16_t shstrndx = rd16(obj, 0x3E);
+
+    struct Section { uint32_t type; uint64_t offset; uint64_t size; uint32_t link; uint32_t info; uint64_t entsize; uint32_t name_off; std::string name; };
+    std::vector<Section> sections(shnum);
+    for (uint16_t i = 0; i < shnum; ++i) {
+        size_t sh = shoff + static_cast<size_t>(i) * shentsize;
+        sections[i].type = rd32(obj, sh + 4);
+        sections[i].offset = rd64(obj, sh + 24);
+        sections[i].size = rd64(obj, sh + 32);
+        sections[i].link = rd32(obj, sh + 40);
+        sections[i].info = rd32(obj, sh + 44);
+        sections[i].entsize = rd64(obj, sh + 56);
+        sections[i].name_off = rd32(obj, sh);
+    }
+    auto read_str = [&](const Section& strtab, uint32_t name_off) {
+        std::string s;
+        size_t p = strtab.offset + name_off;
+        size_t end = strtab.offset + strtab.size;
+        while (p < end && p < obj.size() && obj[p]) s += static_cast<char>(obj[p++]);
+        return s;
+    };
+    const Section& shstrtab = sections[shstrndx];
+    for (auto& s : sections) s.name = read_str(shstrtab, s.name_off);
+
+    auto find_section = [&](const std::string& n) -> const Section* {
+        for (const auto& s : sections) if (s.name == n) return &s;
+        return nullptr;
+    };
+
+    const Section* symtab = find_section(".symtab");
+    if (!symtab || symtab->entsize == 0) {
+        std::cerr << "Error: stdlib object has no symbol table" << std::endl;
+        return std::nullopt;
+    }
+    const Section& strsec = sections[symtab->link];
+
+    struct Sym { uint64_t value; uint16_t shndx; uint8_t type; std::string name; };
+    std::vector<Sym> syms(symtab->size / symtab->entsize);
+    for (size_t i = 0; i < syms.size(); ++i) {
+        size_t sp = symtab->offset + i * symtab->entsize;
+        syms[i].value = rd64(obj, sp + 8);
+        syms[i].shndx = rd16(obj, sp + 6);
+        syms[i].type = obj[sp + 4];
+        uint32_t name_off = rd32(obj, sp);
+        syms[i].name = name_off ? read_str(strsec, name_off) : "";
+    }
+
+    // --- Blob layout: PROGBITS sections in section order, 16-byte aligned ---
+    // Metadata tables (.symtab, .strtab, .shstrtab, .rela*) are skipped.
+    struct BlobPart { uint16_t sec_idx; uint64_t blob_off; };
+    std::vector<BlobPart> parts;
+    uint64_t blob_size = 0;
+    for (uint16_t i = 1; i < sections.size(); ++i) {
+        const Section& s = sections[i];
+        if (s.type != 1 /* PROGBITS */ || s.size == 0 ||
+            s.name.rfind(".rela", 0) == 0 || s.name == ".symtab" ||
+            s.name == ".strtab" || s.name == ".shstrtab")
+            continue;
+        uint64_t aligned = (blob_size + 15) & ~uint64_t{15};
+        parts.push_back({i, aligned});
+        // RESB reservations may extend past sh_size (the DASM writer doesn't
+        // grow the section for them) — pad each part so symbol scratch
+        // space like stdlib_numbuf stays in-bounds.
+        blob_size = aligned + s.size + 256;
+    }
+    std::unordered_map<uint16_t, uint64_t> sec_base;
+    for (const auto& p : parts) sec_base[p.sec_idx] = p.blob_off;
+    auto section_blob_base = [&](uint16_t shndx) -> std::optional<uint64_t> {
+        auto it = sec_base.find(shndx);
+        return it == sec_base.end() ? std::nullopt : std::optional<uint64_t>(it->second);
+    };
+
+    lib.blob.assign(static_cast<size_t>(blob_size), 0);
+    for (const auto& p : parts) {
+        const Section& s = sections[p.sec_idx];
+        std::memcpy(lib.blob.data() + p.blob_off, obj.data() + s.offset, s.size);
+    }
+
+    // --- Apply R_X86_64_PC32 relocations (S + A - P, blob-internal) ---
+    // Each RELA section's sh_info names the section it patches; that
+    // section's blob offset is the site base P.
+    for (const auto& rela_sec : sections) {
+        if (rela_sec.type != 4 /* RELA */) continue;
+        uint16_t target_idx = rela_sec.info;
+        auto target_base = section_blob_base(target_idx);
+        if (!target_base) continue; // RELA against an unloaded section
+        size_t count = rela_sec.size / 24;
+        for (size_t i = 0; i < count; ++i) {
+            size_t rp = rela_sec.offset + i * 24;
+            uint64_t r_offset = rd64(obj, rp);
+            uint64_t r_info = rd64(obj, rp + 8);
+            int64_t r_addend = static_cast<int64_t>(rd64(obj, rp + 16));
+            uint32_t rtype = static_cast<uint32_t>(r_info & 0xFFFFFFFF);
+            uint32_t rsym = static_cast<uint32_t>(r_info >> 32);
+            if (rtype != 2 /* R_X86_64_PC32 */) {
+                std::cerr << "Error: unsupported stdlib relocation type " << rtype
+                          << " (only PC32 supported)" << std::endl;
+                return std::nullopt;
+            }
+            const Sym& s = syms[rsym];
+            auto s_base = s.shndx < sections.size() ? section_blob_base(s.shndx) : std::nullopt;
+            if (!s_base) {
+                std::cerr << "Error: stdlib relocation against unloaded section "
+                          << static_cast<int>(s.shndx) << std::endl;
+                return std::nullopt;
+            }
+            uint64_t site = *target_base + r_offset;
+            int32_t value = static_cast<int32_t>(
+                static_cast<int64_t>(*s_base) + r_addend - static_cast<int64_t>(site));
+            for (int b = 0; b < 4; ++b) {
+                lib.blob[site + b] = static_cast<uint8_t>((static_cast<uint32_t>(value) >> (b * 8)) & 0xFF);
+            }
+        }
+    }
+
+    // --- Extern symbol offsets ---
+    for (size_t idx = 0; idx < symbols_needed.size(); ++idx) {
+        const std::string& name = symbols_needed[idx];
+        if (name.empty()) continue; // compiler intrinsic — no library symbol
+        bool found = false;
+        for (const auto& s : syms) {
+            if (s.name != name || s.shndx == 0 /* UND */) continue;
+            auto base = section_blob_base(s.shndx);
+            if (!base) continue;
+            lib.symbol_offsets[idx] = *base + s.value;
+            found = true;
+            break;
+        }
+        if (!found) {
+            std::cerr << "Error: extern symbol '" << name << "' not found in stdlib" << std::endl;
+            return std::nullopt;
+        }
+    }
+
+    return lib;
+}
+
+} // namespace
 
 bool compile_dem_to_native(const std::string& source_path,
                            const std::string& output_path,
@@ -18,6 +263,11 @@ bool compile_dem_to_native(const std::string& source_path,
     // .dem pipeline (the IR generator doesn't track one), so DWARF line
     // info is stub-only; section headers (.text/.rodata/.comment) still emit.
     CodeGen::DISAToX86Compiler compiler;
+    if (!result.extern_symbols.empty()) {
+        auto lib = build_extern_library(result.extern_symbols, result.extern_libraries);
+        if (!lib) return false;
+        compiler.set_extern_library(std::move(lib->blob), std::move(lib->symbol_offsets));
+    }
     auto native_code = compiler.compile_program(result.bytecode, 0, nullptr, true, &result.rodata);
 
     if (native_code.empty()) {

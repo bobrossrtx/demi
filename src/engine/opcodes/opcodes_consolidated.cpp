@@ -2110,10 +2110,12 @@ void handle_sub(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     if (cpu.get_pc() + 2 < program.size()) {
         uint8_t reg1 = program[cpu.get_pc() + 1];
         uint8_t reg2 = program[cpu.get_pc() + 2];
-        DebugHandler::instance().report(DebugCategory::CPU_EXECUTION, fmt::format(
-            "[PC=0x{:04X}] [SUB] PC={} R{} -= R{}",
-            cpu.get_pc(), cpu.get_pc(), reg1, reg2
-        ), DebugLevel::DETAIL);
+        if (DebugHandler::instance().debug_enabled()) {
+            DebugHandler::instance().report(DebugCategory::CPU_EXECUTION, fmt::format(
+                "[PC=0x{:04X}] [SUB] PC={} R{} -= R{}",
+                cpu.get_pc(), cpu.get_pc(), reg1, reg2
+            ), DebugLevel::DETAIL);
+        }
         if (reg1 < DemiEngine_Registers::TOTAL_REGISTERS && reg2 < DemiEngine_Registers::TOTAL_REGISTERS) {
             uint64_t val1 = cpu.get_register_mode_aware(static_cast<Register>(reg1));
             uint64_t val2 = cpu.get_register_mode_aware(static_cast<Register>(reg2));
@@ -2168,12 +2170,14 @@ void handle_sub(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 
             cpu.set_flags(current_flags);
             cpu.set_register_mode_aware(static_cast<Register>(reg1), result);
-            DebugHandler::instance().report(DebugCategory::CPU_EXECUTION, fmt::format(
-                "[PC=0x{:04X}] [SUB] R{}: {} - {} = {} (carry={}, overflow={})",
-                cpu.get_pc(), reg1, val1, val2, result,
-                (cpu.get_flags() & FLAG_CARRY) ? 1 : 0,
-                (cpu.get_flags() & FLAG_OVERFLOW) ? 1 : 0
-            ), DebugLevel::DETAIL);
+            if (DebugHandler::instance().debug_enabled()) {
+                DebugHandler::instance().report(DebugCategory::CPU_EXECUTION, fmt::format(
+                    "[PC=0x{:04X}] [SUB] R{}: {} - {} = {} (carry={}, overflow={})",
+                    cpu.get_pc(), reg1, val1, val2, result,
+                    (cpu.get_flags() & FLAG_CARRY) ? 1 : 0,
+                    (cpu.get_flags() & FLAG_OVERFLOW) ? 1 : 0
+                ), DebugLevel::DETAIL);
+            }
         }
         cpu.set_pc(cpu.get_pc() + 3);
     } else {
@@ -2453,23 +2457,30 @@ void handle_jg(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
                        (static_cast<uint32_t>(program[pc + 2]) << 8) |
                        (static_cast<uint32_t>(program[pc + 3]) << 16) |
                        (static_cast<uint32_t>(program[pc + 4]) << 24);
-        DebugHandler::instance().report(DebugCategory::CPU_JUMP, fmt::format(
-            "[PC=0x{:04X}] [JG] PC={} Checking flags for greater",
-            pc, pc
-        ), DebugLevel::DETAIL);
+        const bool trace = DebugHandler::instance().debug_enabled();
+        if (trace) {
+            DebugHandler::instance().report(DebugCategory::CPU_JUMP, fmt::format(
+                "[PC=0x{:04X}] [JG] PC={} Checking flags for greater",
+                pc, pc
+            ), DebugLevel::DETAIL);
+        }
 
         // JG: Jump if greater (not sign and not zero)
         if (!(cpu.get_flags() & FLAG_SIGN) && !(cpu.get_flags() & FLAG_ZERO)) {
-            DebugHandler::instance().report(DebugCategory::CPU_JUMP, fmt::format(
-                "[PC=0x{:04X}] [JG] Greater condition met, jumping to address {}",
-                pc, addr
-            ), DebugLevel::DETAIL);
+            if (trace) {
+                DebugHandler::instance().report(DebugCategory::CPU_JUMP, fmt::format(
+                    "[PC=0x{:04X}] [JG] Greater condition met, jumping to address {}",
+                    pc, addr
+                ), DebugLevel::DETAIL);
+            }
             cpu.set_pc(addr);
         } else {
-            DebugHandler::instance().report(DebugCategory::CPU_JUMP, fmt::format(
-                "[PC=0x{:04X}] [JG] Greater condition not met, continuing",
-                pc, pc
-            ), DebugLevel::DETAIL);
+            if (trace) {
+                DebugHandler::instance().report(DebugCategory::CPU_JUMP, fmt::format(
+                    "[PC=0x{:04X}] [JG] Greater condition not met, continuing",
+                    pc, pc
+                ), DebugLevel::DETAIL);
+            }
             cpu.set_pc(pc + 5);
         }
     } else {
@@ -2488,25 +2499,32 @@ void handle_jl(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
                        (static_cast<uint32_t>(program[pc + 2]) << 8) |
                        (static_cast<uint32_t>(program[pc + 3]) << 16) |
                        (static_cast<uint32_t>(program[pc + 4]) << 24);
-        DebugHandler::instance().report(DebugCategory::CPU_JUMP, fmt::format(
-            "[PC=0x{:04X}] [JL] PC={} Checking flags for less",
-            pc, pc
-        ), DebugLevel::DETAIL);
+        const bool trace = DebugHandler::instance().debug_enabled();
+        if (trace) {
+            DebugHandler::instance().report(DebugCategory::CPU_JUMP, fmt::format(
+                "[PC=0x{:04X}] [JL] PC={} Checking flags for less",
+                pc, pc
+            ), DebugLevel::DETAIL);
+        }
 
         // JL: Jump if less (sign set and not zero)
         if ((cpu.get_flags() & FLAG_SIGN) && !(cpu.get_flags() & FLAG_ZERO)) {
             DEBUG_DETAIL(Logging::DebugCategory::CPU_JUMP, "JL jumping to {} from PC={}", addr, pc);
-            
-            DebugHandler::instance().report(DebugCategory::CPU_JUMP, fmt::format(
-                "[PC=0x{:04X}] [JL] Less condition met, jumping to address {}",
-                pc, addr
-            ), DebugLevel::DETAIL);
+
+            if (trace) {
+                DebugHandler::instance().report(DebugCategory::CPU_JUMP, fmt::format(
+                    "[PC=0x{:04X}] [JL] Less condition met, jumping to address {}",
+                    pc, addr
+                ), DebugLevel::DETAIL);
+            }
             cpu.set_pc(addr);
         } else {
-            DebugHandler::instance().report(DebugCategory::CPU_JUMP, fmt::format(
-                "[PC=0x{:04X}] [JL] Less condition not met, continuing",
-                pc, pc
-            ), DebugLevel::DETAIL);
+            if (trace) {
+                DebugHandler::instance().report(DebugCategory::CPU_JUMP, fmt::format(
+                    "[PC=0x{:04X}] [JL] Less condition not met, continuing",
+                    pc, pc
+                ), DebugLevel::DETAIL);
+            }
             cpu.set_pc(pc + 5);
         }
     } else {
@@ -3247,13 +3265,17 @@ void handle_adc(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 void handle_cbw(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 void handle_cwd(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 void dispatch_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
-    DebugHandler::instance().report(DebugCategory::CPU_DISPATCHER, fmt::format(
-        "[DISPATCH_OPCODE] ENTRY: PC=0x{:04X}",
-        cpu.get_pc()
-    ), DebugLevel::TRACE);
-    
+    // TRACE-level tracing is filtered out by the handler when debug is off,
+    // so skip building the format strings entirely on the hot path.
+    if (DebugHandler::instance().debug_enabled()) {
+        DebugHandler::instance().report(DebugCategory::CPU_DISPATCHER, fmt::format(
+            "[DISPATCH_OPCODE] ENTRY: PC=0x{:04X}",
+            cpu.get_pc()
+        ), DebugLevel::TRACE);
+    }
+
     if (cpu.get_pc() >= program.size()) {
-        DebugHandler::instance().report(DebugCategory::CPU_DISPATCHER, 
+        DebugHandler::instance().report(DebugCategory::CPU_DISPATCHER,
             "[DISPATCH_OPCODE] PC out of bounds, stopping",
             DebugLevel::IMPORTANT);
         running = false;
@@ -3261,10 +3283,12 @@ void dispatch_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& runnin
     }
 
     Opcode opcode = static_cast<Opcode>(program[cpu.get_pc()]);
-    DebugHandler::instance().report(DebugCategory::CPU_DISPATCHER, fmt::format(
-        "[DISPATCH_OPCODE] Processing opcode 0x{:02X}",
-        static_cast<uint8_t>(opcode)
-    ), DebugLevel::TRACE);
+    if (DebugHandler::instance().debug_enabled()) {
+        DebugHandler::instance().report(DebugCategory::CPU_DISPATCHER, fmt::format(
+            "[DISPATCH_OPCODE] Processing opcode 0x{:02X}",
+            static_cast<uint8_t>(opcode)
+        ), DebugLevel::TRACE);
+    }
 
     switch (opcode) {
         case Opcode::NOP:
@@ -3782,15 +3806,18 @@ void dispatch_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& runnin
 // Implementation for ADD64 opcode - 64-bit addition
 void handle_add64(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     uint32_t pc = cpu.get_pc();
+    const bool trace = DebugHandler::instance().debug_enabled();
 
     if (pc + 2 < program.size()) {
         uint8_t reg1 = program[pc + 1];
         uint8_t reg2 = program[pc + 2];
 
-        DebugHandler::instance().report(DebugCategory::CPU_EXECUTION, fmt::format(
-            "[PC=0x{:04X}] [ADD64] Adding 64-bit registers R{} and R{}",
-            pc, reg1, reg2
-        ), DebugLevel::DETAIL);
+        if (trace) {
+            DebugHandler::instance().report(DebugCategory::CPU_EXECUTION, fmt::format(
+                "[PC=0x{:04X}] [ADD64] Adding 64-bit registers R{} and R{}",
+                pc, reg1, reg2
+            ), DebugLevel::DETAIL);
+        }
 
         // Use 64-bit register access for extended registers
         uint64_t value1 = cpu.get_register_64(static_cast<Register>(reg1));
@@ -3838,10 +3865,12 @@ void handle_add64(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
         cpu.set_flags(flags);
         cpu.set_register_64(static_cast<Register>(reg1), result);
 
-        DebugHandler::instance().report(DebugCategory::CPU_EXECUTION, fmt::format(
-            "[PC=0x{:04X}] [ADD64] Result: R{} = 0x{:016X} + 0x{:016X} = 0x{:016X}",
-            pc, reg1, value1, value2, result
-        ), DebugLevel::DETAIL);
+        if (trace) {
+            DebugHandler::instance().report(DebugCategory::CPU_EXECUTION, fmt::format(
+                "[PC=0x{:04X}] [ADD64] Result: R{} = 0x{:016X} + 0x{:016X} = 0x{:016X}",
+                pc, reg1, value1, value2, result
+            ), DebugLevel::DETAIL);
+        }
 
         cpu.set_pc(pc + 3); // Advance past opcode and two register operands
     } else {
@@ -3912,15 +3941,18 @@ void handle_mod64(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
 // Implementation for SUB64 opcode - 64-bit subtraction
 void handle_sub64(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     uint32_t pc = cpu.get_pc();
+    const bool trace = DebugHandler::instance().debug_enabled();
 
     if (pc + 2 < program.size()) {
         uint8_t reg1 = program[pc + 1];
         uint8_t reg2 = program[pc + 2];
 
-        DebugHandler::instance().report(DebugCategory::CPU_EXECUTION, fmt::format(
-            "[PC=0x{:04X}] [SUB64] Subtracting 64-bit registers R{} - R{}",
-            pc, reg1, reg2
-        ), DebugLevel::DETAIL);
+        if (trace) {
+            DebugHandler::instance().report(DebugCategory::CPU_EXECUTION, fmt::format(
+                "[PC=0x{:04X}] [SUB64] Subtracting 64-bit registers R{} - R{}",
+                pc, reg1, reg2
+            ), DebugLevel::DETAIL);
+        }
 
         // Use 64-bit register access for extended registers
         uint64_t value1 = cpu.get_register_64(static_cast<Register>(reg1));
@@ -3969,10 +4001,12 @@ void handle_sub64(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
         cpu.set_flags(flags);
         cpu.set_register_64(static_cast<Register>(reg1), result);
 
-        DebugHandler::instance().report(DebugCategory::CPU_EXECUTION, fmt::format(
-            "[PC=0x{:04X}] [SUB64] Result: R{} = 0x{:016X} - 0x{:016X} = 0x{:016X}",
-            pc, reg1, value1, value2, result
-        ), DebugLevel::DETAIL);
+        if (trace) {
+            DebugHandler::instance().report(DebugCategory::CPU_EXECUTION, fmt::format(
+                "[PC=0x{:04X}] [SUB64] Result: R{} = 0x{:016X} - 0x{:016X} = 0x{:016X}",
+                pc, reg1, value1, value2, result
+            ), DebugLevel::DETAIL);
+        }
 
         cpu.set_pc(pc + 3); // Advance past opcode and two register operands
     } else {

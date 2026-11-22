@@ -48,6 +48,16 @@ private:
     uint64_t vm_memory_size_ = 64ULL * 1024;          // 64KB VM low memory
     uint64_t native_arena_size_ = 1024ULL * 1024;     // 1MB native heap arena
 
+    // Crash-handler blob area (handler code + messages + rt_sigreturn
+    // trampoline) built by build_start_stub; generate_executable appends it
+    // after the compiled code. Never executed during normal operation.
+    std::vector<uint8_t> crash_blob_area_;
+
+    // Size of the compiled code, set by generate_executable before
+    // build_start_stub so the crash-handler vaddrs account for the code
+    // sitting between the stub and the blob area.
+    uint64_t compiled_code_size_ = 0;
+
     // Build the _start runtime stub that sets up VM state and calls compiled code
     // Returns the stub machine code bytes
     // stub_size_out: receives the stub size in bytes

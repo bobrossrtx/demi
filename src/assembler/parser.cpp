@@ -213,11 +213,14 @@ std::unique_ptr<Statement> Parser::parse_statement() {
                 advance(); // identifier
                 advance(); // colon
                 return parse_label(label_name, line, col);
-            } else if (peek_token().type == TokenType::MNEMONIC) {
-                // Check if next token is "equ" (case insensitive)
+            } else if (peek_token().type == TokenType::MNEMONIC ||
+                       peek_token().type == TokenType::DIRECTIVE) {
+                // Check if next token is "equ" or ".equ" (case insensitive).
+                // ".equ" lexes as a DIRECTIVE token, "EQU" as a MNEMONIC —
+                // accept both so `NAME EQU value` and `NAME .equ value` work.
                 std::string next_text = peek_token().text;
                 std::transform(next_text.begin(), next_text.end(), next_text.begin(), ::toupper);
-                
+
                 if (next_text == "EQU" || next_text == ".EQU") {
                     // Handle: identifier EQU value
                     std::string const_name = token.text;

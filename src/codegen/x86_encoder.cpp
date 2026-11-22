@@ -303,14 +303,24 @@ void X86Encoder::emit_xor_reg_imm32(X86Register dst, int32_t imm) {
 }
 
 // Memory operations
+//
+// Effective-address encoding hazard: with mod=00, rm=0b101 means
+// RIP-relative, not [rbp]/[r13]. Bases in the RBP/R13 class must always be
+// encoded with an explicit displacement (mod=01 disp8=0 when the offset is
+// zero) so the CPU reads the base register instead of the instruction stream.
+// All six memory-operand emit helpers below route through this check.
+static bool mem_base_needs_disp8(X86Register base) {
+    return base == X86Register::RBP || base == X86Register::R13;
+}
+
 void X86Encoder::emit_mov_reg_mem(X86Register dst, X86Register base, int32_t offset) {
     emit_rex_if_needed(dst, base);
     code_buffer.push_back(0x8B);   // MOV r64, r/m64
-    
+
     uint8_t base_modrm = reg_to_modrm(base);
     bool needs_sib = (base_modrm == 4); // RSP or R12+ require SIB byte
-    
-    if (offset == 0 && base != X86Register::RBP && !needs_sib) {
+
+    if (offset == 0 && !mem_base_needs_disp8(base) && !needs_sib) {
         // [reg] - no displacement, no SIB
         emit_modrm(0b00, reg_to_modrm(dst), base_modrm);
     } else if (offset == 0 && needs_sib) {
@@ -318,7 +328,7 @@ void X86Encoder::emit_mov_reg_mem(X86Register dst, X86Register base, int32_t off
         emit_modrm(0b00, reg_to_modrm(dst), 4);
         code_buffer.push_back(0x24);  // SIB: scale=0, index=none, base=ESP/R12
     } else if (offset >= -128 && offset <= 127) {
-        // [reg + disp8]
+        // [reg + disp8] (disp8=0 for RBP/R13 bases — mod=00 would be RIP-relative)
         emit_modrm(0b01, reg_to_modrm(dst), needs_sib ? 4 : base_modrm);
         if (needs_sib) code_buffer.push_back(0x24);
         code_buffer.push_back(static_cast<uint8_t>(offset));
@@ -340,7 +350,7 @@ void X86Encoder::emit_mov_reg_mem32(X86Register dst, X86Register base, int32_t o
     uint8_t base_modrm = reg_to_modrm(base);
     bool needs_sib = (base_modrm == 4);
 
-    if (offset == 0 && base != X86Register::RBP && !needs_sib) {
+    if (offset == 0 && !mem_base_needs_disp8(base) && !needs_sib) {
         emit_modrm(0b00, reg_to_modrm(dst), base_modrm);
     } else if (offset == 0 && needs_sib) {
         emit_modrm(0b00, reg_to_modrm(dst), 4);
@@ -366,7 +376,7 @@ void X86Encoder::emit_mov_mem32_reg(X86Register base, int32_t offset, X86Registe
     uint8_t base_modrm = reg_to_modrm(base);
     bool needs_sib = (base_modrm == 4);
 
-    if (offset == 0 && base != X86Register::RBP && !needs_sib) {
+    if (offset == 0 && !mem_base_needs_disp8(base) && !needs_sib) {
         emit_modrm(0b00, reg_to_modrm(src), base_modrm);
     } else if (offset == 0 && needs_sib) {
         emit_modrm(0b00, reg_to_modrm(src), 4);
@@ -392,7 +402,7 @@ void X86Encoder::emit_movzx_reg_mem8(X86Register dst, X86Register base, int32_t 
     uint8_t base_modrm = reg_to_modrm(base);
     bool needs_sib = (base_modrm == 4);
 
-    if (offset == 0 && base != X86Register::RBP && !needs_sib) {
+    if (offset == 0 && !mem_base_needs_disp8(base) && !needs_sib) {
         emit_modrm(0b00, reg_to_modrm(dst), base_modrm);
     } else if (offset == 0 && needs_sib) {
         emit_modrm(0b00, reg_to_modrm(dst), 4);
@@ -417,7 +427,7 @@ void X86Encoder::emit_mov_mem_reg(X86Register base, int32_t offset, X86Register 
     uint8_t base_modrm = reg_to_modrm(base);
     bool needs_sib = (base_modrm == 4);
     
-    if (offset == 0 && base != X86Register::RBP && !needs_sib) {
+    if (offset == 0 && !mem_base_needs_disp8(base) && !needs_sib) {
         emit_modrm(0b00, reg_to_modrm(src), base_modrm);
     } else if (offset == 0 && needs_sib) {
         emit_modrm(0b00, reg_to_modrm(src), 4);
@@ -445,7 +455,7 @@ void X86Encoder::emit_mov_mem8_reg8(X86Register base, int32_t offset, X86Registe
     uint8_t base_modrm = reg_to_modrm(base);
     bool needs_sib = (base_modrm == 4);
 
-    if (offset == 0 && base != X86Register::RBP && !needs_sib) {
+    if (offset == 0 && !mem_base_needs_disp8(base) && !needs_sib) {
         emit_modrm(0b00, reg_to_modrm(src), base_modrm);
     } else if (offset == 0 && needs_sib) {
         emit_modrm(0b00, reg_to_modrm(src), 4);

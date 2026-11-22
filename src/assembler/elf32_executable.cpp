@@ -103,36 +103,64 @@ std::vector<uint8_t> make_elf32_executable(
         sym_vaddrs[sym.name] = base + static_cast<uint32_t>(sym.offset);
     }
 
+    // Resolve relocations. .rel.text patches the code section; .rel.data and
+    // .rel.rodata patch data/rodata pointer words (e.g. `.dd label` building
+    // a pointer table in .data). Without applying those, symbol-valued data
+    // words stay zero in the linked executable.
+    uint32_t reldata_off = 0, reldata_sz = 0;
+    uint32_t relrodata_off = 0, relrodata_sz = 0;
+    for (uint16_t i = 0; i < shnum; i++) {
+        uint32_t base = shoff + i * 40;
+        uint32_t name_off = r32(rel, base);
+        uint32_t sh_type = r32(rel, base + 4);
+        uint32_t sh_sz = r32(rel, base + 20);
+        uint32_t sh_off = r32(rel, base + 16);
+
+        std::string name;
+        for (size_t j = strtab_off + name_off; j < rel.size() && rel[j]; j++)
+            name += (char)rel[j];
+
+        if (name == ".rel.data") { reldata_off = sh_off; reldata_sz = sh_sz; }
+        else if (name == ".rel.rodata") { relrodata_off = sh_off; relrodata_sz = sh_sz; }
+    }
+    const std::vector<uint8_t> reldata = get_sec(reldata_off, reldata_sz);
+    const std::vector<uint8_t> relrodata = get_sec(relrodata_off, relrodata_sz);
+
     // Resolve relocations using .rel.text from the relocatable
-    for (uint32_t r = 0; r + 8 <= reltext.size(); r += 8) {
-        uint32_t r_offset = r32(reltext, r);
-        uint32_t r_info = r32(reltext, r + 4);
-        uint32_t sym_idx = r_info >> 8;
-        uint32_t rel_type = r_info & 0xFF;
-        if (r_offset >= text_sec.size()) continue;
+    auto apply_relocations = [&](std::vector<uint8_t>& section, uint32_t sec_vaddr,
+                                 const std::vector<uint8_t>& rel_section) {
+        for (uint32_t r = 0; r + 8 <= rel_section.size(); r += 8) {
+            uint32_t r_offset = r32(rel_section, r);
+            uint32_t r_info = r32(rel_section, r + 4);
+            uint32_t sym_idx = r_info >> 8;
+            uint32_t rel_type = r_info & 0xFF;
+            if (r_offset >= section.size()) continue;
 
-        // Get symbol name from symtab
-        if (sym_idx > 0 && (sym_idx + 1) * 16 <= symtab.size()) {
-            uint32_t s_off = sym_idx * 16;
-            uint32_t s_name = r32(symtab, s_off);
-            uint32_t s_value = r32(symtab, s_off + 4);
-            std::string sname;
-            for (size_t j = s_name; j < strtab.size() && strtab[j]; j++)
-                sname += (char)strtab[j];
+            // Get symbol name from symtab
+            if (sym_idx > 0 && (sym_idx + 1) * 16 <= symtab.size()) {
+                uint32_t s_off = sym_idx * 16;
+                uint32_t s_name = r32(symtab, s_off);
+                uint32_t s_value = r32(symtab, s_off + 4);
+                std::string sname;
+                for (size_t j = s_name; j < strtab.size() && strtab[j]; j++)
+                    sname += (char)strtab[j];
 
-            auto it = sym_vaddrs.find(sname);
-            uint32_t S = (it != sym_vaddrs.end()) ? it->second : s_value;
+                auto it = sym_vaddrs.find(sname);
+                uint32_t S = (it != sym_vaddrs.end()) ? it->second : s_value;
 
-            if (rel_type == 1) { // R_386_32
-                int32_t val = static_cast<int32_t>(S);
-                w32(text_sec, r_offset, static_cast<uint32_t>(val));
-            } else if (rel_type == 2) { // R_386_PC32
-                uint32_t P = text_vaddr + r_offset;
-                int32_t val = static_cast<int32_t>(S - P);
-                w32(text_sec, r_offset, static_cast<uint32_t>(val));
+                if (rel_type == 1) { // R_386_32
+                    w32(section, r_offset, S);
+                } else if (rel_type == 2) { // R_386_PC32
+                    uint32_t P = sec_vaddr + r_offset;
+                    w32(section, r_offset, static_cast<uint32_t>(S - P));
+                }
             }
         }
-    }
+    };
+
+    apply_relocations(text_sec, text_vaddr, reltext);
+    apply_relocations(data_sec, data_vaddr, reldata);
+    apply_relocations(rodata_sec, rodata_vaddr, relrodata);
 
     // Build minimal section name list
     struct SecInfo { uint32_t idx; std::string name; uint32_t vaddr; };

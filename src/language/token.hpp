@@ -32,6 +32,8 @@ enum class TokenType {
     KW_FREE,
     KW_NULL,
     KW_AS,         // type cast
+    KW_INCLUDE,    // include "file.demh" — header inclusion
+    KW_NAMESPACE,  // namespace name { ... } — header scoping
 
     // Type keywords
     TYPE_I8,
@@ -100,6 +102,7 @@ enum class TokenType {
     DELIM_LBRACKET,   // [
     DELIM_RBRACKET,   // ]
     DELIM_SINGLE_QUOTE,// '
+    DELIM_HASH,       // # — preprocessor directives (#include)
 
     // Special
     END_OF_FILE,

@@ -131,8 +131,11 @@ std::vector<uint8_t> DemiAssembler::assemble_internal(const std::string& source,
         return {};
     }
 
-    // For shared library / executable output, convert .o to final binary
-    if (Config::shared_library || Config::compile_only) {
+    // For executable output, convert .o to a linked binary. Shared-library
+    // output keeps the relocatable .o — main.cpp writes it to a temp file
+    // and invokes the platform linker (gcc -shared), which produces a
+    // correct ET_DYN image with proper dynamic tables.
+    if (Config::compile_only && !Config::shared_library) {
         std::vector<uint8_t> final_binary;
         if (auto* x86be = dynamic_cast<X86Backend*>(backend.get())) {
             final_binary = x86be->emit_executable(ir_program).bytes;

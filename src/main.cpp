@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <execinfo.h>
 #include <cxxabi.h>
+#include <cstdlib>
 #include <fstream>
 #include <filesystem>
 #include <iomanip>
@@ -35,6 +36,7 @@ namespace fs = std::experimental::filesystem;
 #include "test/test.hpp"
 #include "test/test_framework.hpp"
 #include "test/assembly_test_executor.hpp"
+#include "test/demi_benchmark_executor.hpp"
 #include <unistd.h>  // For _exit()
 
 // Include the assembler framework
@@ -56,8 +58,10 @@ namespace fs = std::experimental::filesystem;
 #include "language/semantic/semantic.hpp"
 #include "language/codegen/ir_generator.hpp"
 #include "language/codegen/native_compiler.hpp"
+#include "language/codegen/stdlib_loader.hpp"
+#include "language/codegen/library_manager.hpp"
 
-
+// Defined below main(); handed to libdemi_stdlib.so via the ABI block.
 class ArgParser;
 
 
@@ -640,6 +644,73 @@ void run_benchmarks_only(const std::vector<std::string>& filepaths) {
     _exit(0); // Use _exit to completely bypass all destructors
 }
 
+// Benchmark .dem programs (high-level Demi language): compiles each file via
+// the Demi pipeline, then measures VM execution with the same warmup/timed-
+// iteration statistics and grouped report as the .asm benchmark runner.
+void run_dem_benchmarks_only(const std::vector<std::string>& filepaths) {
+    Config::verbose = true;
+    Config::test_mode = true;
+    Config::benchmark_mode = true;
+
+    auto has_dem_suffix = [](const std::string& filename) {
+        return filename.length() >= 4 &&
+               filename.compare(filename.length() - 4, 4, ".dem") == 0;
+    };
+
+    std::vector<std::string> dem_files;
+    if (filepaths.empty()) {
+        const std::string dem_dir = "benchmarks/demi";
+        if (fs::exists(dem_dir) && fs::is_directory(dem_dir)) {
+            for (const auto& entry : fs::recursive_directory_iterator(dem_dir)) {
+                if (entry.is_regular_file() && has_dem_suffix(entry.path().filename().string())) {
+                    dem_files.push_back(entry.path().string());
+                }
+            }
+        }
+    } else {
+        for (const auto& path : filepaths) {
+            if (!fs::exists(path)) {
+                std::cerr << "Error: Demi benchmark path not found: " << path << std::endl;
+                exit(1);
+            }
+            if (fs::is_directory(path)) {
+                for (const auto& entry : fs::recursive_directory_iterator(path)) {
+                    if (entry.is_regular_file() && has_dem_suffix(entry.path().filename().string())) {
+                        dem_files.push_back(entry.path().string());
+                    }
+                }
+            } else {
+                dem_files.push_back(path);
+            }
+        }
+    }
+
+    std::sort(dem_files.begin(), dem_files.end());
+    dem_files.erase(std::unique(dem_files.begin(), dem_files.end()), dem_files.end());
+
+    if (dem_files.empty()) {
+        fmt::print("\nNo .dem benchmark files found.\n");
+        exit(1);
+    }
+
+    const char* color = Config::debug ? "\033[38;5;208m" : "\033[36m";
+    std::cout << color << "┌──────────────────────────────────────────────────────┐\033[0m" << std::endl;
+    std::cout << color << "│     Running Demi (.dem) Benchmarks                   │\033[0m" << std::endl;
+    std::cout << color << "└──────────────────────────────────────────────────────┤\033[0m" << std::endl;
+
+    Testing::DemiBenchmarkExecutor executor;
+    auto all_results = executor.benchmark_files(dem_files);
+
+    // Reuse the .asm benchmark printer (TestResult + BenchmarkStats are
+    // shared; category grouping comes from the // category: convention).
+    Testing::TestExecutor printer;
+    printer.print_benchmark_results(all_results);
+
+    std::flush(std::cerr);
+    std::flush(std::cout);
+    _exit(0);
+}
+
 bool run_tests() {
     // Run all test suites
     const char* color = Config::debug ? "\033[38;5;208m" : "\033[36m";
@@ -1198,6 +1269,25 @@ public:
                 }
             });
 
+        // Run .dem benchmarks (optionally specific files/folders; default:
+        // benchmarks/demi/). Uses the same iteration/warmup/measure/filter/
+        // max knobs as -b.
+        parser.add_multi_value_arg("benchmark_dem", "--benchmark-dem", "-bd",
+            "Benchmark .dem programs (optionally specific files/folders; default: benchmarks/demi/)", "Testing",
+            [this](const std::vector<std::string>& values) {
+                Config::run_dem_benchmarks_requested = true;
+                Config::benchmark_mode = true;
+                if (!(values.empty() || (values.size() == 1 && (values[0].empty() || values[0] == "true")))) {
+                    Config::dem_benchmark_inputs = values;
+                }
+            });
+
+        // Also measure the Demi compile pipeline (lexer+parser+sema+IRGen)
+        // per .dem benchmark; adds one extra "<name> [compile]" row each.
+        parser.add_bool_arg("benchmark_compile", "--benchmark-compile", "",
+            "Also measure the compile pipeline per .dem benchmark (adds '<name> [compile]' rows)", "Testing",
+            [this](bool value) { Config::dem_benchmark_compile = value; });
+
                 parser.parse(argc, argv);
         // Debug: check sandbox state after parse
         if (Config::sandbox_enabled) {
@@ -1497,6 +1587,10 @@ public:
         // Dispatch benchmarks: -b/--benchmark recorded its intent during parsing;
         // run them now (run_benchmarks_only exits).
         if (Config::run_benchmarks_requested) {
+            if (Config::run_dem_benchmarks_requested) {
+                std::cerr << "Error: --benchmark-dem cannot be combined with -b/--benchmark in one invocation" << std::endl;
+                return;
+            }
             if (Config::assembly_mode) {
                 std::cerr << "Error: Benchmark flags (-b/--benchmark) cannot be used with assembly mode (-A/--assembly)" << std::endl;
                 return;
@@ -1506,6 +1600,21 @@ public:
                 return;
             }
             run_benchmarks_only(Config::benchmark_inputs); // exits
+            return;
+        }
+
+        // Dispatch Demi (.dem) benchmarks: --benchmark-dem recorded its intent
+        // during parsing; run them now (run_dem_benchmarks_only exits).
+        if (Config::run_dem_benchmarks_requested) {
+            if (Config::assembly_mode) {
+                std::cerr << "Error: Benchmark flags (--benchmark-dem) cannot be used with assembly mode (-A/--assembly)" << std::endl;
+                return;
+            }
+            if (!Config::program_file.empty()) {
+                std::cerr << "Error: Benchmark flags (--benchmark-dem) cannot be used with hex file (-H/--hex)" << std::endl;
+                return;
+            }
+            run_dem_benchmarks_only(Config::dem_benchmark_inputs); // exits
             return;
         }
 
@@ -1743,6 +1852,34 @@ public:
                 return;
             }
             Parser parser(std::move(tokens));
+            // .demh include resolution: the source file's directory, then
+            // ./stdlib (the standard library headers live there).
+            parser.set_include_resolver([](const std::string& name) -> std::string {
+                std::vector<std::string> candidates;
+                if (!Config::assembly_file.empty()) {
+                    candidates.push_back(
+                        (fs::path(Config::assembly_file).parent_path() / name).string());
+                }
+                candidates.push_back((fs::path("stdlib") / name).string());
+                candidates.push_back(name);
+                for (const auto& p : candidates) {
+                    std::ifstream f(p, std::ios::binary);
+                    if (f) {
+                        std::stringstream buf;
+                        buf << f.rdbuf();
+                        return buf.str();
+                    }
+                }
+                return "";
+            });
+            // #include Alias = <library.module> resolution: installed
+            // libraries ($DEMI_LIBRARY_PATH, ~/.local/lib/demi/libraries)
+            // and the development tree (./stdlib).
+            parser.set_library_resolver([](const std::string& library,
+                                           const std::string& module_path,
+                                           std::string* version) -> std::string {
+                return resolve_library_module(library, module_path, version);
+            });
             auto mod = parser.parse();
             if (parser.has_errors()) {
                 for (auto& e : parser.get_errors()) std::cerr << "Parse: " << e << std::endl;
@@ -1764,12 +1901,15 @@ public:
                 had_failure_ = true;
                 return;
             }
-            
+
             if (should_print_compile_details()) {
                 print_compile_detail(fmt::format("[DEM] input            : {}", Config::assembly_file));
                 print_compile_detail(fmt::format("[DEM] bytecode size    : {} bytes", result.bytecode.size()));
+            }            if (getenv("DEMI_DUMP_BC")) {
+                std::ofstream bc("/tmp/opencode/prog.bc", std::ios::binary);
+                bc.write(reinterpret_cast<const char*>(result.bytecode.data()),
+                         static_cast<std::streamsize>(result.bytecode.size()));
             }
-            
             // Native compilation (--compile) or VM execution
             if (Config::compile_only) {
                 std::string output_name = Config::output_name.empty()
@@ -1784,6 +1924,33 @@ public:
             cpu.reset();
             cpu.set_allow_ioctl(Config::allow_ioctl);
             initialize_devices(&cpu);  // register console, devices
+
+            // If the program declares extern (stdlib) functions, load
+            // libdemi_stdlib.so and resolve each export by symbol name.
+            if (!result.extern_symbols.empty()) {
+                std::string load_error;
+                auto fns = load_library_symbols(result.extern_symbols,
+                                                result.extern_libraries, &load_error);
+                if (!fns) {
+                    std::cerr << "Error: " << load_error << std::endl;
+                    had_failure_ = true;
+                    return;
+                }
+                for (size_t i = 0; i < result.extern_symbols.size(); ++i) {
+                    if (result.extern_symbols[i].empty()) continue;
+                    if (result.extern_libraries[i].empty()) {
+                        std::cerr << "Warning: extern '" << result.extern_symbols[i]
+                                  << "' has no native library (file-form #include outside a "
+                                  << "library directory) — calling it will fail at runtime"
+                                  << std::endl;
+                    }
+                }
+                cpu.set_extern_symbols(std::move(*fns));
+                // ABI block: [0] = stdout emitter; the library reads it via
+                // r14 and falls back to raw write(1) when it is null.
+                cpu.set_abi_block(stdlib_abi_block());
+            }
+
             cpu.execute(result.bytecode, 0, static_cast<size_t>(Config::max_steps));
             return;
         }
@@ -1846,6 +2013,48 @@ public:
 
         if (!is_demi_target && Config::compile_only) {
             // x86 target: write ELF object file
+        }
+
+        // Shared-library output: write the relocatable .o to a temp file and
+        // hand it to the platform linker — produces a valid ET_DYN image.
+        if (!is_demi_target && Config::shared_library) {
+            std::string output_name;
+            if (Config::output_name.empty()) {
+                fs::path input_path(Config::assembly_file);
+                output_name = input_path.stem().string() + ".so";
+            } else {
+                output_name = sanitize_filename(Config::output_name);
+                if (output_name.empty()) {
+                    std::cerr << "Error: Invalid output filename: " << Config::output_name << std::endl;
+                    return;
+                }
+            }
+            fs::path out_path(output_name);
+            if (out_path.has_parent_path() && !fs::exists(out_path.parent_path())) {
+                fs::create_directories(out_path.parent_path());
+            }
+            fs::path abs_out = fs::absolute(out_path);
+            std::string obj_tmp = abs_out.string() + ".dasm.o";
+            {
+                std::ofstream objfile(obj_tmp, std::ios::binary);
+                if (!objfile) {
+                    std::cerr << "Error: Could not create temp object: " << obj_tmp << std::endl;
+                    had_failure_ = true;
+                    return;
+                }
+                objfile.write(reinterpret_cast<const char*>(bytecode.data()),
+                              static_cast<std::streamsize>(bytecode.size()));
+            }
+            std::string cmd = "gcc -shared -o '" + abs_out.string() + "' '" + obj_tmp + "'";
+            int rc = std::system(cmd.c_str());
+            std::remove(obj_tmp.c_str());
+            if (rc != 0) {
+                std::cerr << "Error: gcc -shared failed for " << abs_out.string() << std::endl;
+                had_failure_ = true;
+                return;
+            }
+            std::cout << "Shared library written to: " << abs_out.string() << std::endl;
+            return;
         }
 
         if (!is_demi_target && Config::assembly_output.empty()) {
@@ -2114,6 +2323,9 @@ public:
     }
 };
 
+// Engine-side stdout emitter handed to libdemi_stdlib.so through the ABI
+// block (declared above). Writes through std::cout so benchmark/test
+// output capture works.
 int main(int argc, char *argv[]) {
     // FZ-006: top-level catch-all. Uncaught exceptions from CLI modes
     // (CPUException from guest programs, std::bad_alloc from oversized

@@ -623,6 +623,35 @@ public:
      * @param running Reference to execution flag
      */
     void handle_syscall(bool& running);
+
+    /**
+     * @brief Handle external stdlib calls (INT 0x81).
+     *
+     * R6 (RSI) holds the extern function id; arguments arrive in R0-R3.
+     * The callee is looked up in the extern symbol table installed by
+     * set_extern_symbols() and invoked through call_extern() with
+     * r14 = ABI block pointer, r15 = VM memory base. Result lands in R0.
+     * @param running Reference to execution flag
+     */
+    void handle_extcall(bool& running);
+
+    /**
+     * @brief Install extern function pointers (id = index), resolved from
+     *        libdemi_stdlib.so. Must be called before executing bytecode
+     *        that contains INT 0x81 external calls.
+     * @param fns Function pointers in EXTCALL id order
+     */
+    void set_extern_symbols(std::vector<void*> fns) {
+        extern_symbols_ = std::move(fns);
+    }
+
+    /**
+     * @brief Set the ABI block pointer passed to stdlib functions in r14.
+     *        Layout: [0] = void (*)(const void* host, uint64_t len) —
+     *        engine-side stdout emitter.
+     * @param block Pointer to the block; copied into the engine
+     */
+    void set_abi_block(void* block) { abi_block_ = block; }
     
     /**
      * @brief Save CPU state to stack (for interrupt handling)
@@ -649,6 +678,9 @@ public:
     using StdinHook = std::function<void(size_t max_count, std::vector<uint8_t>& data)>;
 
     SyscallHook syscall_hook_;
+    // Extern stdlib function pointers (EXTCALL id order) and the ABI block
+    std::vector<void*> extern_symbols_;
+    void* abi_block_ = nullptr;
     StdoutHook stdout_hook_;
     StdinHook stdin_hook_;
 

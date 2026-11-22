@@ -35,6 +35,8 @@ void Lexer::init_keywords() {
     keywords_["free"]     = TokenType::KW_FREE;
     keywords_["null"]     = TokenType::KW_NULL;
     keywords_["as"]       = TokenType::KW_AS;
+    keywords_["include"]  = TokenType::KW_INCLUDE;
+    keywords_["namespace"] = TokenType::KW_NAMESPACE;
 
     keywords_["i8"]       = TokenType::TYPE_I8;
     keywords_["i16"]      = TokenType::TYPE_I16;
@@ -301,6 +303,7 @@ Token Lexer::scan_operator() {
         case '}': type = TokenType::DELIM_RBRACE; break;
         case '[': type = TokenType::DELIM_LBRACKET; break;
         case ']': type = TokenType::DELIM_RBRACKET; break;
+        case '#': type = TokenType::DELIM_HASH; break;
         default:
             return make_error("Unexpected character: '" + lexeme + "'");
     }
@@ -354,6 +357,8 @@ const char* token_type_name(TokenType type) {
         case TokenType::KW_FREE: return "free";
         case TokenType::KW_NULL: return "null";
         case TokenType::KW_AS: return "as";
+        case TokenType::KW_INCLUDE: return "include";
+        case TokenType::KW_NAMESPACE: return "namespace";
         case TokenType::TYPE_I8: return "i8";
         case TokenType::TYPE_I16: return "i16";
         case TokenType::TYPE_I32: return "i32";
@@ -398,6 +403,7 @@ const char* token_type_name(TokenType type) {
         case TokenType::DELIM_RPAREN: return ")";
         case TokenType::DELIM_LBRACKET: return "[";
         case TokenType::DELIM_RBRACKET: return "]";
+        case TokenType::DELIM_HASH: return "#";
         case TokenType::END_OF_FILE: return "EOF";
         case TokenType::ERROR: return "ERROR";
         default: return "UNKNOWN";

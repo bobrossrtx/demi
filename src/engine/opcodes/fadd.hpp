@@ -23,9 +23,12 @@ void handle_FADD(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     
     // Mode-aware address size
     size_t addr_size = cpu.get_address_size();
-    
-    Logging::DebugHandler::instance().report(Logging::DebugCategory::CPU_EXECUTION,
-        fmt::format("[PC=0x{:04X}] [FADD] operand_type=0x{:02X}", cpu.get_pc() - 2, operand_type), Logging::DebugLevel::DETAIL);
+
+    const bool trace = Logging::DebugHandler::instance().debug_enabled();
+    if (trace) {
+        Logging::DebugHandler::instance().report(Logging::DebugCategory::CPU_EXECUTION,
+            fmt::format("[PC=0x{:04X}] [FADD] operand_type=0x{:02X}", cpu.get_pc() - 2, operand_type), Logging::DebugLevel::DETAIL);
+    }
     
     switch (operand_type) {
         case 0x00: {
@@ -47,8 +50,10 @@ void handle_FADD(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
             double result = st0_val + static_cast<double>(float_val);
             cpu.fpu_store(0, result);
             
+            if (trace) {
             Logging::DebugHandler::instance().report(Logging::DebugCategory::CPU_EXECUTION,
                 fmt::format("[FADD] {} + {} = {}", st0_val, static_cast<double>(float_val), result), Logging::DebugLevel::DETAIL);
+            }
             break;
         }
         
@@ -72,8 +77,10 @@ void handle_FADD(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
             double result = st0_val + double_val;
             cpu.fpu_store(0, result);
             
+            if (trace) {
             Logging::DebugHandler::instance().report(Logging::DebugCategory::CPU_EXECUTION,
                 fmt::format("[FADD] {} + {} = {}", st0_val, double_val, result), Logging::DebugLevel::DETAIL);
+            }
             break;
         }
         

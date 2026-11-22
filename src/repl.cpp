@@ -4,6 +4,8 @@
 #include "language/parser/parser.hpp"
 #include "language/semantic/semantic.hpp"
 #include "language/codegen/ir_generator.hpp"
+#include "language/codegen/library_manager.hpp"
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <sstream>
@@ -245,6 +247,25 @@ void run_repl() {
             continue;
         }
         Parser parser(std::move(tokens));
+        // .demh include resolution for REPL sessions: same rules as the
+        // file pipeline — source-directory-relative, then installed
+        // libraries (DEMI_LIBRARY_PATH, ~/.local/lib/demi/libraries).
+        parser.set_include_resolver([](const std::string& name) -> std::string {
+            for (const auto& p : {std::string("stdlib/") + name, name}) {
+                std::ifstream f(p, std::ios::binary);
+                if (f) {
+                    std::stringstream buf;
+                    buf << f.rdbuf();
+                    return buf.str();
+                }
+            }
+            return "";
+        });
+        parser.set_library_resolver([](const std::string& library,
+                                       const std::string& module_path,
+                                       std::string* version) -> std::string {
+            return DemiLanguage::resolve_library_module(library, module_path, version);
+        });
         auto mod = parser.parse();
         if (parser.has_errors()) {
             for (auto& e : parser.get_errors()) std::cerr << "Parse: " << e << std::endl;

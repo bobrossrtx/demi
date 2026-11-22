@@ -117,6 +117,7 @@ private:
     uint32_t data_section_base = 0x100;  // .data starts at 0x100 (fixed)
     uint32_t text_section_base = 0;      // .text base (calculated dynamically)
     uint32_t data_section_size = 0;      // Track .data section size
+    uint32_t data_region_start = 0x100;  // Cursor where .data content begins
     uint32_t text_section_size = 0;      // Track .text section size
     bool has_explicit_sections = false;   // Track if .data/.text used
     uint32_t section_alignment = 0x100;  // Align sections to 256-byte boundaries
@@ -207,6 +208,7 @@ private:
     void handle_db_directive(const std::vector<std::unique_ptr<Expression>>& args);
     void handle_dw_directive(const std::vector<std::unique_ptr<Expression>>& args);
     void handle_dd_directive(const std::vector<std::unique_ptr<Expression>>& args);
+    void handle_dq_directive(const std::vector<std::unique_ptr<Expression>>& args);
     void handle_string_directive(const std::vector<std::unique_ptr<Expression>>& args);
     void handle_align_directive(const std::vector<std::unique_ptr<Expression>>& args);
     void handle_bss_directive(const std::vector<std::unique_ptr<Expression>>& args);
