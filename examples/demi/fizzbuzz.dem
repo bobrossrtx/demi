@@ -1,7 +1,7 @@
 // fizzbuzz.dem — FizzBuzz 1..15
 // Prints FIZZ for multiples of 3, BUZZ for 5, FIZZBUZZ for 15, else the number
 
-// #include Console = <stdlib.io.console>;
+#include Console = <stdlib.io.console>;
 
 fn fizzbuzz(n: i32) -> i32 {
     if n % 15 == 0 { return 100; }  // FIZZBUZZ
