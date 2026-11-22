@@ -1,0 +1,67 @@
+// lang_branchmix.dem — if/else ladder cost: 5000 iterations over i % 8 arms
+// category: Demi Lang
+// expect: lang_branchmix ok
+
+#include Console = <stdlib.io.console>;
+
+pub fn main() -> i32 {
+    let mut i = 0;
+    let mut bucket = 0;
+
+    while i < 5000 {
+        let m = i % 8;
+        if m == 0 {
+            bucket = bucket + 1;
+        } else {
+            if m == 1 {
+                bucket = bucket + 2;
+            } else {
+                if m == 2 {
+                    bucket = bucket + 4;
+                } else {
+                    if m == 3 {
+                        bucket = bucket + 8;
+                    } else {
+                        if m == 4 {
+                            bucket = bucket + 16;
+                        } else {
+                            if m == 5 {
+                                bucket = bucket + 32;
+                            } else {
+                                if m == 6 {
+                                    bucket = bucket + 64;
+                                } else {
+                                    bucket = bucket + 128;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+
+    // Second pass with a shallow 2-arm branch for contrast
+    let mut j = 0;
+    let mut parity = 0;
+    while j < 5000 {
+        if j % 2 == 0 {
+            parity = parity + 1;
+        } else {
+            parity = parity - 1;
+        }
+        j = j + 1;
+    }
+
+    Console.print("bucket=");
+    Console.print_int(bucket);
+    Console.print_i32(32);
+    Console.print("parity=");
+    Console.print_int(parity);
+    Console.print_i32(10);
+
+    Console.print("lang_branchmix ok");
+    Console.print_i32(10);
+    return 0;
+}

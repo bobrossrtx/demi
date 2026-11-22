@@ -2,222 +2,234 @@
 
 ## Architecture Overview
 
-The Demi stdlib has three implementation tiers:
+The stdlib follows the **C model**: DASM-implemented modules assembled into a
+shared object, declared through `.demh` header files that `.dem` programs
+include.
+
+```
+.dem program  --#include-->  <library>/module.demh   (declarations, type checking)
+                             |
+                             v
+               engine loads <library>/libdemi_<name>.so (per library.conf)
+                             |
+                             v
+               call via INT 0x81 extern vector -> dlsym'd function
+```
 
 | Tier | Mechanism | Performance | Complexity | Example |
 |------|-----------|-------------|------------|---------|
-| **Compiler Builtins** | Inline bytecode emitted by IRGenerator | Fastest (zero call overhead) | Low (fixed patterns) | `math.abs`, `console.print_i32` |
-| **VM Syscalls** | New INT 0x80 vectors added to syscall handler | Fast (single interrupt) | Medium (VM changes) | `sys.time_ms`, `sys.random` |
-| **Demi Library Files** | `.dem` source files compiled and linked | Normal (function calls) | Low (pure Demi code) | `str.len`, `array.sort` |
+| **DASM shared library** | `.asm` modules -> `libdemi_stdlib.so`, called through the `INT 0x81` extern vector | Native speed (VM mode: FFI hop; native mode: direct `CALL` into a linked blob) | Medium (x86-64 asm + ABI) | `console.print`, `math.min`, `str.len`, `mem.copy` |
+| **Compiler intrinsics** | Inline bytecode / native lowering in IRGenerator | Fastest | Low (fixed patterns) | `sys.alloc`, `array.*` (VM heap access) |
+| **VM syscalls** | INT 0x80 vectors in the syscall handler | Fast (single interrupt) | Medium (VM changes) | `sys.time_ms`, `sys.random` |
 
 ### When to use each tier:
-- **Builtins**: Simple operations with 1-10 bytecode instructions. Fixed register usage.
-- **Syscalls**: Operations needing OS or VM internals (time, random, alloc).
-- **Library files**: Complex algorithms, multi-function modules, user-extensible code.
+- **DASM library**: everything that only needs its own data and the four
+  argument registers — string/memory/math/console routines.
+- **Intrinsics**: operations touching VM internals (heap, array headers).
+- **Syscalls**: OS or VM state (time, random, exit).
 
----
+## Library Layout
 
-## Module Breakdown
+```
+stdlib/                       ← library root (also installed to
+├── library.conf                ~/.local/lib/demi/libraries/stdlib/)
+│     library_name="stdlib"  library_version="0.0.1-1"
+│     native="libdemi_stdlib.so"  ...
+├── io/console.demh           ← module io.console   (namespace console)
+├── numeric/math.demh         ← module numeric.math (namespace math)
+├── memory/mem.demh           ← module memory.mem   (namespace mem)
+├── text/str.demh             ← module text.str     (namespace str)
+├── src/
+│   ├── stdlib.asm            root: includes the modules, single build entry
+│   ├── common.asm            stdlib_emit plumbing + the calling ABI contract
+│   ├── console.asm  math.asm  mem.asm  str.asm
+└── build/libdemi_stdlib.so
+```
+
+Build with `make stdlib` (DASM `--shared`: relocatable object + `gcc -shared`);
+install with `make install-stdlib`.
+
+## Include Syntax
+
+```
+#include Alias = <library.module.path>     — installed library module
+#include Alias = ("path/to/header.demh")   — standalone header file
+```
+
+The alias becomes the code-facing prefix (`Console.println`), dispatched to
+the library's own export name (`console_print`). Modules resolve through
+`$DEMI_LIBRARY_PATH`, the development tree (`./<library>`), then
+`~/.local/lib/demi/libraries/<library>`.
+
+## Calling ABI (DASM side)
+
+| Register | Role |
+|----------|------|
+| rdi, rsi, rdx, rcx | up to four arguments |
+| rax | return value |
+| r14 | pointer to the ABI block; `[r14]` = engine stdout emitter, NULL when
+        standalone (raw `write(1)`) |
+| r15 | VM memory base — all pointer arguments (strings included) are
+        VM-space offsets; callees translate with `host = r15 + arg`. The
+        native heap lives inside the VM memory region at 0x10000, matching
+        VM-mode addressing. |
+
+Callees preserve r14/r15 and touch only caller-saved registers.
+
+- **VM mode**: the engine registers an stdout emitter callback in the ABI
+  block, so output flows through VM console capture.
+- **Native mode**: the DISA compiler links the assembled stdlib blob into the
+  executable and lowers every `INT 0x81` site to a direct `CALL` (r14 = 0,
+  r15 = 0); output goes through raw `write(1)`.
+
+## Language Surface
+
+`.demh` headers declare bodyless functions inside namespaces; the export
+symbol is `snake_case` of the declared namespace (`console.print_int` ->
+`console_print_int`). The program's alias prefix is independent of the
+declared namespace:
+
+```demi
+#include Console = <stdlib.io.console>;
+#include Math = <stdlib.numeric.math>;
+
+pub fn main() -> i32 {
+    Console.print("min(3,8) = ");
+    Console.print_int(Math.min(3, 8));
+    Console.print_i32(10);   // newline
+    return 0;
+}
+```
+
+`sys.*` and `array.*` are compiler intrinsics (INT 0x80 subcalls) built into
+the language runtime — no include is needed and they are not part of the
+library.
+
+## Module Status
 
 ### 1. console (I/O) — Priority: P0
 
 | Function | Tier | Status | Notes |
 |----------|------|--------|-------|
-| `console.print_i32(n)` | Builtin | ✅ DONE | Raw byte output |
-| `console.print_hex(n) | Builtin | ✅ DONE | 8-char hex | 8-char hex: "0000002A" |
-| `console.print_int(n)` | Builtin | 🔲 | Decimal ASCII digits |
-| `console.print_uint(n)` | Builtin | 🔲 | Unsigned decimal |
-| `console.print_float(f)` | Builtin | 🔲 | Via FPU ops |
-| `console.println(s)` | Builtin | ✅ DONE | OUTSTR + newline |
-| `console.print(s)` | Builtin | ✅ DONE | String output |
+| `console.print(s)` | DASM lib | ✅ DONE | NUL-terminated write |
+| `console.println(s)` | DASM lib | ✅ DONE | print + newline |
+| `console.print_int(n)` | DASM lib | ✅ DONE | Signed decimal |
+| `console.print_i32(n)` | DASM lib | ✅ DONE | Single ASCII codepoint |
+| `console.print_hex(n)` | DASM lib | ✅ DONE | 8-char uppercase hex |
 | `console.read_i32()` → i32 | Syscall | 🔲 | SYS_READ from stdin |
 | `console.read_line()` → str | Syscall | 🔲 | Buffered line read |
-
-**Implementation plan:**
-- `print_hex`: CMP+JL for nibble→ASCII, 8× OUT (complex but doable, ~80 bytes of bytecode)
-- `print_int`: divide-by-10 loop with digit stack (needs new DIV loop pattern)
-- `print_uint`: same as print_int without sign handling
-- `read_i32`: new syscall in handle_syscall (0x80), reads 4 bytes from fd 0
-- `read_line`: new syscall, reads until newline into heap buffer
 
 ### 2. math — Priority: P0
 
 | Function | Tier | Status | Notes |
 |----------|------|--------|-------|
-| `math.abs(n)` → i32 | Builtin | ✅ DONE | CMP+JGE+SUB from zero |
-| `math.min(a,b)` → i32 | Builtin | ✅ DONE | CMP+JLE+MOV |
-| `math.max(a,b)` → i32 | Builtin | ✅ DONE | CMP+JGE+MOV |
-| `math.clamp(x, lo, hi) → i32 | Builtin | ✅ DONE | min(max(x,lo), hi) | min(max(x, lo), hi) |
-| `math.pow(base, exp)` → i32 | Library | 🔲 | Repeated MUL loop |
-| `math.sqrt_f(f)` → float | Builtin | 🔲 | FSQRT FPU opcode |
-| `math.sin_f(f)` → float | Syscall | 🔲 | Need trig in VM or library |
-| `math.cos_f(f)` → float | Syscall | 🔲 | |
+| `math.abs(n)` → i32 | DASM lib | ✅ DONE | CMP+NEG |
+| `math.min(a,b)` → i32 | DASM lib | ✅ DONE | CMP+CMOV-style select |
+| `math.max(a,b)` → i32 | DASM lib | ✅ DONE | CMP select |
+| `math.clamp(x, lo, hi)` → i32 | DASM lib | ✅ DONE | min(max(x,lo),hi) |
+| `math.pow(base, exp)` → i32 | DASM lib | 🔲 | Repeated MUL loop |
+| `math.sqrt_f(f)` → float | Intrinsic | 🔲 | FSQRT FPU opcode |
+| `math.sin_f(f)` / `cos_f(f)` | DASM lib | 🔲 | Taylor series or libm bridge |
 | `math.random()` → i32 | Syscall | 🔲 | SYS_RANDOM |
-| `math.random_range(lo, hi)` → i32 | Library | 🔲 | random() % range + lo |
-| `math.seed_random(seed)` | Syscall | 🔲 | Seed the RNG |
-
-**Implementation plan:**
-- `clamp`: emit `min(max(x, lo), hi)` bytecode
-- `pow`: Demi library function with MUL loop
-- `sqrt_f`: emit FSQRT (opcode 0xAA) — FPU handler exists, codegen needed
-- `sin_f/cos_f`: complex — defer to phase 2, or implement as Taylor series in library
-- `random`: new syscall using std::rand or xorshift
 
 ### 3. string — Priority: P1
 
 | Function | Tier | Status | Notes |
 |----------|------|--------|-------|
-| `str.len(addr)` → i32 | Library | 🔲 | Count until null byte |
-| `str.compare(a, b)` → i32 | Library | 🔲 | Byte-by-byte CMP |
-| `str.copy(dst, src)` | Library | 🔲 | Byte copy loop |
-| `str.concat(a, b)` → addr | Syscall | 🔲 | Alloc + copy |
-| `str.to_int(addr)` → i32 | Library | 🔲 | Parse decimal digits |
-| `str.from_int(n, buf)` | Builtin | 🔲 | Write decimal to buffer |
+| `str.len(addr)` → i32 | DASM lib | ✅ DONE | Count until NUL |
+| `str.compare(a, b)` → i32 | DASM lib | 🔲 | Byte-by-byte CMP |
+| `str.copy(dst, src)` | DASM lib | 🔲 | Byte copy loop |
+| `str.concat(a, b)` → addr | Intrinsic | 🔲 | Alloc + copy |
+| `str.to_int(addr)` → i32 | DASM lib | 🔲 | Parse decimal digits |
+| `str.from_int(n, buf)` | DASM lib | 🔲 | Write decimal to buffer |
 
-**Implementation plan:**
-- String operations work on memory addresses
-- `str.len`: LOAD byte loop until 0
-- `str.compare`: LOAD+CMP loop
-- `str.from_int`: reverse of print_int — write digits to memory buffer
-- String literals in .dem files are stored as null-terminated byte sequences
-
-### 4. array — Priority: P2
+### 4. array — Priority: P2 (intrinsics, VM heap)
 
 | Function | Tier | Status | Notes |
 |----------|------|--------|-------|
-| `array.new(size)` → addr | Syscall | 🔲 | Alloc size*4 bytes |
-| `array.get(arr, i)` → i32 | Builtin | 🔲 | LOAD from arr+i*4 |
-| `array.set(arr, i, val)` | Builtin | 🔲 | STORE to arr+i*4 |
-| `array.len(arr)` → i32 | Library | 🔲 | First word stores length |
-| `array.fill(arr, val, n)` | Library | 🔲 | STORE loop |
-| `array.copy(dst, src, n)` | Library | 🔲 | LOAD+STORE loop |
-
-**Implementation plan:**
-- Arrays stored as length-prefixed blocks: [len:4][elem0:4][elem1:4]...
-- `array.get`: LOAD from address with offset (need LEA or ADD for offset)
-- `array.set`: STORE to offset address
-- `array.new`: syscall allocating (len+1)*4 bytes
+| `array.new(size)` → addr | Intrinsic | ✅ DONE | SYS_ARRAY_NEW (208), length-prefixed |
+| `array.get(arr, i)` → i32 | Intrinsic | ✅ DONE | SYS_ARRAY_GET (209) |
+| `array.set(arr, i, val)` | Intrinsic | ✅ DONE | SYS_ARRAY_SET (210), grow-on-write |
+| `array.len(arr)` → i32 | Intrinsic | ✅ DONE | SYS_ARRAY_LEN (216) |
+| `array.fill(arr, val, n)` | DASM lib | 🔲 | Store loop |
+| `array.copy(dst, src, n)` | DASM lib | 🔲 | Copy loop |
 
 ### 5. sys — Priority: P1
 
 | Function | Tier | Status | Notes |
 |----------|------|--------|-------|
-| `sys.time_ms() | Syscall | ✅ DONE | Monotonic ms | clock_gettime or rdtsc |
-| `sys.sleep_ms(n)` | Syscall | 🔲 | usleep or nanosleep |
-| `sys.exit(code)` | Syscall | ✅ DONE | SYS_EXIT (INT 0x80 with RAX=1) |
-| `sys.alloc(bytes) | Syscall | ✅ DONE | Bump allocator | Bump allocator in VM |
-| `sys.free(addr)` | Syscall | 🔲 | No-op for bump, or free list |
-| `sys.heap_used()` → i32 | Syscall | 🔲 | Current heap usage |
-| `sys.argc()` → i32 | Syscall | 🔲 | Command line arg count |
-| `sys.argv(i)` → addr | Syscall | 🔲 | Command line arg string |
-
-**Implementation plan:**
-- `time_ms`: new syscall reading wall clock
-- `sleep_ms`: syscall wrapping usleep
-- `alloc`: bump pointer in VM memory (starts at 0x10000 after code+stack)
-- `free`: no-op for now (bump allocator)
-- `argc/argv`: syscall accessing main() args
+| `sys.time_ms()` | Syscall | ✅ DONE | Monotonic ms |
+| `sys.exit(code)` | Syscall | ✅ DONE | SYS_EXIT |
+| `sys.alloc(bytes)` | Intrinsic/Syscall | ✅ DONE | Bump allocator |
+| `sys.random()` | Syscall | ✅ DONE | Pseudo-random u32 |
+| `sys.sleep_ms(n)` | Syscall | 🔲 | nanosleep |
+| `sys.free(addr)` | Syscall | 🔲 | No-op for bump allocator |
+| `sys.argc()` / `sys.argv(i)` | Syscall | 🔲 | Command-line args |
 
 ### 6. memory — Priority: P2
 
 | Function | Tier | Status | Notes |
 |----------|------|--------|-------|
-| `mem.copy(dst, src, n)` | Builtin | 🔲 | REP MOVSB-style loop |
-| `mem.set(addr, val, n)` | Builtin | 🔲 | REP STOSB-style loop |
-| `mem.compare(a, b, n)` → i32 | Library | 🔲 | Byte-by-byte CMP |
-| `mem.zero(addr, n)` | Builtin | 🔲 | STORE 0 loop |
-
-**Implementation plan:**
-- Memory ops emit LOAD/STORE loops
-- `mem.copy`: LOAD src[i], STORE dst[i], INC both, DEC counter, JNZ loop
-- `mem.zero`: STORE 0 to addr[i], INC addr, DEC n, JNZ loop
+| `mem.copy(dst, src, n)` | DASM lib | ✅ DONE | Byte loop |
+| `mem.zero(addr, n)` | DASM lib | ✅ DONE | Byte loop |
+| `mem.set(addr, val, n)` | DASM lib | 🔲 | Byte loop |
+| `mem.compare(a, b, n)` → i32 | DASM lib | 🔲 | Byte-by-byte CMP |
 
 ### 7. file — Priority: P2
 
 | Function | Tier | Status | Notes |
 |----------|------|--------|-------|
-| `file.open(path, mode)` → fd | Syscall | 🔲 | open() syscall |
-| `file.read(fd, buf, n)` → i32 | Syscall | 🔲 | read() syscall |
-| `file.write(fd, buf, n)` → i32 | Syscall | 🔲 | write() syscall |
-| `file.close(fd)` | Syscall | 🔲 | close() syscall |
+| `file.open(path, mode)` → fd | Syscall | 🔲 | open() |
+| `file.read(fd, buf, n)` → i32 | Syscall | 🔲 | read() |
+| `file.write(fd, buf, n)` → i32 | Syscall | 🔲 | write() |
+| `file.close(fd)` | Syscall | 🔲 | close() |
 | `file.size(fd)` → i32 | Syscall | 🔲 | fstat |
 
----
+## Roadmap
 
-## Implementation Priority Roadmap
+### Phase 1 — Done
+- [x] DASM multi-module stdlib assembled to `libdemi_stdlib.so`
+- [x] `.demh` include system (lexer/parser/semantic/IRGenerator)
+- [x] `INT 0x81` extern dispatch (VM) + blob-linked direct calls (native)
+- [x] console.print/println/print_int/print_i32/print_hex
+- [x] math.abs/min/max/clamp, str.len, mem.copy/zero
 
-### Phase 1: Core Builtins (current session + 1-2 sessions)
-- [ ] `console.print_hex(n)` — hex nibble extraction
-- [ ] `console.print_int(n)` — decimal digit output  
-- [ ] `math.clamp(x, lo, hi)` — min/max composition
-- [ ] `math.sqrt_f(f)` — FSQRT codegen
-- [ ] `sys.alloc(bytes)` — bump allocator syscall
-- [ ] `sys.time_ms()` — clock syscall
-- [ ] `sys.random()` — RNG syscall
-
-### Phase 2: String & Array (2-3 sessions)
-- [ ] `str.len`, `str.compare`, `str.from_int`
-- [ ] `array.new`, `array.get`, `array.set`
-- [ ] `mem.copy`, `mem.zero`
-- [ ] `console.read_i32()`
-
-### Phase 3: Full Library (3-5 sessions)
-- [ ] `.dem` library files with pre-compiled modules
+### Phase 2 — Next
+- [ ] `str.compare`, `str.copy`, `str.to_int`, `str.from_int`
 - [ ] `math.pow`, `math.random_range`
-- [ ] `file.*` I/O module
-- [ ] `str.to_int`, `str.concat`
+- [ ] `console.read_i32`, `console.read_line`
+- [ ] `mem.set`, `mem.compare`
 
----
-
-## Syscall Number Allocation (INT 0x80)
-
-| Vector | Name | Args | Returns |
-|--------|------|------|---------|
-| 1 | SYS_EXIT | RAX=1 | — |
-| 2 | SYS_ALLOC | RAX=bytes | RAX=addr |
-| 3 | SYS_FREE | RAX=addr | — |
-| 4 | SYS_TIME_MS | — | RAX=ms |
-| 5 | SYS_RANDOM | — | RAX=random |
-| 6 | SYS_SLEEP_MS | RAX=ms | — |
-| 7 | SYS_OPEN | RAX=path, RBX=mode | RAX=fd |
-| 8 | SYS_READ | RAX=fd, RBX=buf, RCX=n | RAX=bytes_read |
-| 9 | SYS_WRITE | RAX=fd, RBX=buf, RCX=n | RAX=bytes_written |
-| 10 | SYS_CLOSE | RAX=fd | — |
-| 11 | SYS_ARGC | — | RAX=count |
-| 12 | SYS_ARGV | RAX=i | RAX=addr |
-
----
+### Phase 3 — Later
+- [ ] `file.*` module (thin DASM wrappers over the INT 0x80 file syscalls)
+- [ ] `math.sqrt_f` / float support across the ABI (FPU stack in the shim)
+- [ ] `sys.argc` / `sys.argv`
 
 ## Design Principles
 
-1. **Builtins for hot paths**: emit raw bytecode for <20 instruction operations
-2. **Syscalls for OS/VM access**: time, random, alloc, file I/O
-3. **Library files for algorithms**: .dem source code for complex logic
-4. **Register convention**: 
-   - Builtin calls use R0-R7 for args (R0=arg0, R1=arg1, ...)
-   - Return values in R0
-   - Caller-saves: builtins may clobber R0-R7
-5. **Error handling**: 
-   - Syscalls return -1 in RAX on error (like Linux)
-   - Builtins return sentinel values (0, -1)
-   - Future: exception handling via interrupt vectors
-6. **Memory model**:
-   - Heap starts at 0x10000 (above code + stack)
-   - Bump allocator: `sys.alloc` increments heap pointer
-   - Strings are null-terminated byte sequences at heap addresses
-
----
+1. **DASM library for algorithms**: the stdlib is real assembly, built by the
+   same toolchain it ships with — dogfooding the assembler.
+2. **Intrinsics for VM internals**: heap and array headers stay in the VM.
+3. **Header-only declarations**: `.demh` files carry types, not code; the
+   binary is resolved at run/load time by symbol name.
+4. **Register convention**: args in R0-R3 (VM) / rdi,rsi,rdx,rcx (native),
+   return in R0/rax; the extern vector passes the id in R6.
+5. **Error handling**: functions return sentinel values (-1) on error;
+   syscalls return -1 in RAX.
+6. **Memory model** (VM): heap starts at 0x10000; strings are NUL-terminated
+   byte sequences at heap addresses; native builds keep strings in .rodata
+   and translate addresses via r15 (0 → no-op).
 
 ## Test Strategy
 
 | Tier | Test approach |
 |------|---------------|
-| Builtins | VM execution tests (hex bytecode → verify output) |
-| Syscalls | Unit tests calling syscall directly |
-| Library | Compile .dem → execute → verify output |
-
----
+| DASM lib | C test harness (`dlopen`/`dlsym`) + `.dem` programs through VM and native modes |
+| Intrinsics | VM execution tests (`array.*` through for-in desugaring) |
+| Headers | `include` resolution + semantic type checking |
+| End-to-end | `tests/regression_demi.sh` — VM and native output must match |
 
 ## Next Immediate Task
 
-Phase 1, starting with `console.print_hex(n)` — the highest-impact missing builtin.
+Phase 2, starting with `str.compare` / `str.to_int` — the string module is
+the biggest gap for real programs.

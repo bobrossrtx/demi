@@ -1,0 +1,28 @@
+// alg_primes.dem — count primes below 2000 by trial division (expect 303)
+// category: Demi Math
+// expect: done
+
+#include Console = <stdlib.io.console>;
+
+pub fn main() -> i32 {
+    let mut count = 0;
+    let mut n = 2;
+    while n < 2000 {
+        let mut is_prime = 1;
+        let mut d = 2;
+        while d * d <= (n) {
+            if n % d == 0 {
+                is_prime = 0;
+                d = 2000;
+            }
+            d = d + 1;
+        }
+        if is_prime == 1 {
+            count = count + 1;
+        }
+        n = n + 1;
+    }
+    Console.print("done");
+    Console.print_i32(10);
+    return 0;
+}

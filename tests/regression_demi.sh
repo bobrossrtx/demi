@@ -26,7 +26,7 @@ RESET='\033[0m'
 TESTS=(
   "hello|Hello"
   "fib|0 1 1 2 3 5 8 13 21 34 55"
-  "fizzbuzz|FIZZ BUZZ FIZZ 4 BUZZ FIZZ 7 8 FIZZ BUZZ 11 FIZZ 13 14 FIZZBUZZ"
+  "fizzbuzz|1 2 FIZZ 4 BUZZ FIZZ 7 8 FIZZ BUZZ 11 FIZZ 13 14 FIZZBUZZ"
   "math|49 27"
   "point|30"
 )

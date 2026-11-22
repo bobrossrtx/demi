@@ -8,8 +8,8 @@
 //   sum = 60
 //   99 2 3
 
-import "array";
-import "console";
+
+#include Console = <stdlib.io.console>;
 
 pub fn main() -> i32 {
     // empty array literal — grows on indexed writes
@@ -21,34 +21,34 @@ pub fn main() -> i32 {
     a[2] = 30;
 
     // length
-    console.print("len = ");
-    console.print_int(array.len(a));
-    console.print_i32(10);  // newline
+    Console.print("len = ");
+    Console.print_int(array.len(a));
+    Console.print_i32(10);  // newline
 
     // read elements back with the index operator
     for let v in a {
-        console.print_int(v);
-        console.print_i32(32);  // space
+        Console.print_int(v);
+        Console.print_i32(32);  // space
     }
-    console.print_i32(10);  // newline
+    Console.print_i32(10);  // newline
 
     // sum all elements: 10+20+30 = 60
     let mut total = 0;
     for let v in a {
         total = total + v;
     }
-    console.print("sum = ");
-    console.print_int(total);
-    console.print_i32(10);  // newline
+    Console.print("sum = ");
+    Console.print_int(total);
+    Console.print_i32(10);  // newline
 
     // pre-filled array literal + indexed write into an existing slot
     let b = [1, 2, 3];
     b[0] = 99;
     for let v in b {
-        console.print_int(v);
-        console.print_i32(32);  // space
+        Console.print_int(v);
+        Console.print_i32(32);  // space
     }
-    console.print_i32(10);  // newline
+    Console.print_i32(10);  // newline
 
     return 0;
 }

@@ -55,7 +55,7 @@ The Demi language frontend targets **IRProgram** — reusing the entire existing
 
 ```dem
 // hello.dem
-import "console";
+#include Console = <stdlib.io.console>;
 
 fn main() -> i32 {
     console.println("Hello, Demi!");
@@ -191,8 +191,8 @@ Directory tree:
 
 ```dem
 // main.dem
-import "math/vec";       // imports module, binds to namespace `vec`
-import "utils/log";      // binds to `log`
+#include Vec = <stdlib.math.vec>;   // library module, aliased
+#include Log = ("utils/log.demh");  // standalone header, aliased
 
 fn main() -> i32 {
     let v = vec.Vec3 { x: 1.0, y: 2.0, z: 3.0 };
@@ -311,7 +311,7 @@ register r8 = register r0 + register r1;  // R8 = R0 + R1
 ```cpp
 struct DemiModule {
     std::string name;                              // module name (derived from file path)
-    std::vector<std::string> imports;              // import "path/to/module"
+    std::vector<DemiLibraryInclude> library_includes;  // #include directives
     std::vector<std::unique_ptr<DemiFunction>> functions;
     std::vector<std::unique_ptr<DemiStruct>> structs;
     std::vector<std::unique_ptr<DemiEnum>> enums;
@@ -476,7 +476,7 @@ eflags   → RFLAGS (read-only via get_flags)
 
 ```
 // A complete, compilable Stage 1 program
-import "console";
+#include Console = <stdlib.io.console>;
 
 struct Vec3 {
     x: f64;

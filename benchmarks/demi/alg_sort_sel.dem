@@ -1,0 +1,39 @@
+// alg_sort_sel.dem — selection sort a 64-element array, verify min-first
+// category: Demi Math
+// expect: done
+
+#include Console = <stdlib.io.console>;
+
+pub fn main() -> i32 {
+    let mut a = [];
+    let mut i = 0;
+    while i < 64 {
+        a[i] = (i * 37 + 11) % 1000;
+        i = i + 1;
+    }
+    let mut k = 0;
+    while k < 63 {
+        let mut min = k;
+        let mut j = k + 1;
+        while j < 64 {
+            if a[j] < a[min] {
+                min = j;
+            }
+            j = j + 1;
+        }
+        if min - k != 0 {
+            let t = a[k];
+            a[k] = a[min];
+            a[min] = t;
+        }
+        k = k + 1;
+    }
+    if a[0] == 9 && a[63] == 973 {
+        Console.print("done");
+        Console.print_i32(10);
+    } else {
+        Console.print("BAD");
+        Console.print_i32(10);
+    }
+    return 0;
+}

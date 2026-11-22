@@ -59,10 +59,16 @@ FF                    # HALT - Stop execution
 06 <dst> <addr32/64>  # LOAD - Load 1 byte from memory (zero-extend)
 07 <src> <addr32/64>  # STORE - Store low byte of register to memory
 20 <reg> <addr>       # LEA - Load Effective Address
-21 <reg> <addr>       # SWAP - Swap register with memory
+21 <reg> <addr>       # SWAP - Swap register with memory (6-byte form: opcode+reg+imm32)
 41 <dst> <addr_reg>   # LOADR - Load indirect (1 byte) via address register
 43 <addr_reg> <src>   # STORER - Store indirect (low byte) via address register
+DF (prefix)           # WIDE - next LOAD/STORE/SWAP accesses a 4-byte LE dword
 ```
+
+**STORER operand order**: address register FIRST, source register second —
+`STORER ESI, EAX` stores EAX's low byte at `[ESI]`. Writing it AT&T-style
+(`STORER EAX, ESI`) silently stores the wrong register at a wild address;
+large values fault (native) or hit the bounds checker (VM).
 
 ### Control Flow
 
@@ -129,6 +135,21 @@ All I/O instructions encode as `opcode, register, port` (3 bytes):
 ```hex
 40 <byte>             # DB - Define byte in program
 ```
+
+**Assembler data directives** (all accept labels as values where noted):
+
+| Directive | Size | Label values | GNU alias |
+|-----------|------|--------------|-----------|
+| `DB` / `.byte` | 1 byte | no (byte range 0-255) | `.byte` |
+| `.dw` | 2 bytes | yes (forward refs resolved) | `.word` |
+| `.dd` | 4 bytes | yes (pointer relocations) | `.long` |
+| `.dq` | 8 bytes | yes (pointer relocations) | `.quad` |
+| `.string` / `.asciz` | len+1 | text only | — |
+
+**Constants**: `NAME EQU value`, `NAME .equ value` (identifier first), or the
+GNU form `.equ NAME, value`. Forward use is allowed — references resolve at
+link time. Pointer tables use sized directives with label values
+(`ptr: .dd table`); plain `DB label` is a byte-range error by design.
 
 ## Common Patterns
 

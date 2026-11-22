@@ -1,5 +1,8 @@
 // fib.dem — Fibonacci numbers (recursive)
 // Prints fib(0..10): 0 1 1 2 3 5 8 13 21 34 55
+
+#include Console = <stdlib.io.console>;
+
 fn fib(n: i32) -> i32 {
     if n <= 1 {
         return n;
@@ -10,10 +13,10 @@ fn fib(n: i32) -> i32 {
 pub fn main() -> i32 {
     let mut n = 0;
     while n <= 10 {
-        console.print_int(fib(n));
-        console.print_i32(32);  // space
+        Console.print_int(fib(n));
+        Console.print_i32(32);  // space
         n = n + 1;
     }
-    console.print_i32(10);  // newline
+    Console.print_i32(10);  // newline
     return 0;
 }

@@ -1,0 +1,51 @@
+// lang_arrays.dem — array literal ops: indexed build, indexed sum, for-in sum, array.len
+// category: Demi Lang
+// expect: lang_arrays ok
+
+
+#include Console = <stdlib.io.console>;
+
+pub fn main() -> i32 {
+    // Build a 256-element array via indexed writes (grow-on-write)
+    let mut a = [];
+    let mut i = 0;
+    while i < 256 {
+        a[i] = i % 7;
+        i = i + 1;
+    }
+
+    // Sum via indexed reads
+    let mut sum1 = 0;
+    i = 0;
+    while i < 256 {
+        sum1 = sum1 + a[i];
+        i = i + 1;
+    }
+
+    // Sum via for-in iteration
+    let mut sum2 = 0;
+    for let v in a {
+        sum2 = sum2 + v;
+    }
+
+    // Modify one slot, verify with a literal probe
+    a[100] = 1000;
+    let probe = a[100] + a[0] + a[255];
+
+    Console.print("len=");
+    Console.print_int(array.len(a));
+    Console.print_i32(32);
+    Console.print("s1=");
+    Console.print_int(sum1);
+    Console.print_i32(32);
+    Console.print("s2=");
+    Console.print_int(sum2);
+    Console.print_i32(32);
+    Console.print("p=");
+    Console.print_int(probe);
+    Console.print_i32(10);
+
+    Console.print("lang_arrays ok");
+    Console.print_i32(10);
+    return 0;
+}

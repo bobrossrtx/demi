@@ -1,0 +1,23 @@
+// alg_lcg.dem — 10000-iteration 16-bit LCG PRNG with weighted accumulation
+// category: Demi Math
+// expect: done
+
+#include Console = <stdlib.io.console>;
+
+pub fn main() -> i32 {
+    let mut state = 12345;
+    let mut acc = 0;
+    let mut i = 0;
+    while i < 10000 {
+        state = state * 1103515245 + 12345;
+        let r = state % 65536;
+        acc = (acc + r) % 65536;
+        acc = (acc * 3 + i) % 65536;
+        i = i + 1;
+    }
+    Console.print_int(acc);
+    Console.print_i32(10);
+    Console.print("done");
+    Console.print_i32(10);
+    return 0;
+}

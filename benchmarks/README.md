@@ -30,6 +30,8 @@ with warmup and reported with timing/instruction statistics.
 | `--benchmark-measure` | Measure mode: `time` or `instructions` | time |
 | `--benchmark-filter` | Only run benchmarks whose name contains this substring | (all) |
 | `--benchmark-max` | Cap on benchmarks executed per invocation | 50 |
+| `--benchmark-dem` / `-bd` | Benchmark `.dem` programs (optionally specific files/folders) | scans `benchmarks/demi/` |
+| `--benchmark-compile` | With `--benchmark-dem`: also measure the compile pipeline per file | off |
 
 Notes:
 - `--benchmark-measure instructions` counts executed VM instructions per iteration
@@ -74,9 +76,45 @@ and slowest benchmarks:
 Benchmarks: 50 passed / 50 [fastest bench_reverse_read 0.036ms · slowest bench_inc_dec 9.301ms · combined 96.6ms]
 ```
 
+## Demi (.dem) Benchmarks
+
+`--benchmark-dem` (`-bd`) benchmarks high-level Demi language programs. Each file
+is compiled once (lexer → parser → semantic analysis → IR generation), then the
+bytecode is measured on the VM with the same warmup/timed-iteration statistics
+as the `.asm` benchmarks. `--benchmark-iterations`, `--benchmark-warmup`,
+`--benchmark-measure`, `--benchmark-filter`, `--benchmark-max` and
+`--benchmark-delay` all apply.
+
+```bash
+# All .dem files under benchmarks/demi/ (recursive)
+./bin/demi-engine-debug --benchmark-dem
+
+# Specific files, plus compile-stage timing rows
+./bin/demi-engine-debug -bd benchmarks/demi/smoke.dem --benchmark-compile
+```
+
+File conventions (comment lines, case-insensitive):
+
+- `// category: <X>` — output grouping; defaults to `Demi`.
+- `// expect: <text>` — the final iteration's stdout must contain `<text>`
+  (trailing whitespace ignored), otherwise the benchmark FAILs.
+- `// name: <x>` — optional; overrides the default benchmark name.
+
+Benchmark name is `bench_<file stem>` (e.g. `fib.dem` → `bench_fib`); the
+compile row is `<name> [compile]` and is always reported in ms. Program stdout
+is captured during timing (not printed), so only the benchmark report appears.
+
+```
+✓ bench_smoke ------------------------------------ PASS  avg 0.069ms ...
+✓ bench_smoke [compile] -------------------------- PASS  avg 0.078ms ...
+
+Benchmarks: 2 passed / 2 [fastest bench_smoke 0.069ms · ...]
+```
+
 ## Benchmark Suite (`suite/`)
 
-50 benchmarks across 5 category files (10 each):
+132 benchmarks across 13 category files (the original 5 × 10 plus 8 expansion
+files covering edge cases and ISA/workload coverage):
 
 | File | Category | Coverage |
 | ---- | -------- | -------- |
@@ -85,8 +123,16 @@ Benchmarks: 50 passed / 50 [fastest bench_reverse_read 0.036ms · slowest bench_
 | `control_flow.bench.asm` | Control Flow | counted/nested loops, branch mixes, array walk, early exit, FizzBuzz mix, state machine, unrolling |
 | `memory.bench.asm` | Memory | store/load, sequential fill/read, strided access, copy emulation, zero fill, table build |
 | `computation.bench.asm` | Computation | fib(20), sum 1..500, GCD, primality of 997, digit sum, Collatz(27), factorial, FPU loop, checksum |
+| `edgecase_arith.bench.asm` | Edge Arithmetic | overflow/underflow chains, wraparound math, power-of-2 div, near-boundary operands |
+| `edgecase_logic.bench.asm` | Edge Logic | shift extremes, all-ones masks, gray-code, popcount emulation, parity folds |
+| `edgecase_memory_flow.bench.asm` | Edge Memory | strided/reverse/copy patterns, early-exit nesting, loop-carried memory deps |
+| `edgecase_numeric.bench.asm` | Edge Numeric | integer sqrt, LCG walks, digit extraction, fixed-point, saturating add emulation |
+| `isa_fpu_simd.bench.asm` | FPU/SIMD | FPU add/mul/div/sqrt chains, FILD/FISTP, SSE packed ops, FCOMPP branches |
+| `isa_stack_calls.bench.asm` | Stack & Calls | PUSH/POP pressure, CALL/RET loops, frames, param passing, ESP balance |
+| `isa_flags_branches.bench.asm` | Flags & Branches | taken/not-taken densities, CMP chains, branchless select, CC state machines |
+| `isa_mixed_workloads.bench.asm` | Mixed Workloads | strlen scan, FNV checksum, sorting network, matrix mul, binary search, ring queue, tiny lexer |
 
-Four benchmarks (in `core_arithmetic` and `memory`) use `.measure "instructions"`
+Nine benchmarks across the edge-case files use `.measure "instructions"`
 to exercise the instruction-count mode.
 
 ## Legacy Programs
@@ -109,3 +155,6 @@ programs run directly with `-A`; they predate the benchmark framework:
    (runs them as tests) and `./bin/demi-engine-debug -b benchmarks/suite/<file>.bench.asm`.
 5. Respect engine quirks: no 8/16-bit register operands, no immediate second operands
    for ADD/SUB/MUL/DIV/AND/OR/XOR, labels must not collide with register names.
+
+For `.dem` benchmarks, add files to `benchmarks/demi/` following the
+[Demi (.dem) Benchmarks](#demi-dem-benchmarks) conventions above.

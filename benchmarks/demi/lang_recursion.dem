@@ -1,0 +1,43 @@
+// lang_recursion.dem — bounded recursion: countdown to depth 200, repeated 20 times
+// category: Demi Lang
+// expect: lang_recursion ok
+
+#include Console = <stdlib.io.console>;
+
+fn countdown(n: i32) -> i32 {
+    if n <= 0 {
+        return 0;
+    }
+    return countdown(n - 1) + 1;
+}
+
+fn sum_to(n: i32) -> i32 {
+    if n <= 0 {
+        return 0;
+    }
+    return sum_to(n - 1) + n;
+}
+
+pub fn main() -> i32 {
+    // 20 descent/return cycles to depth 200 (deep call stack exercise)
+    let mut total = 0;
+    let mut r = 0;
+    while r < 20 {
+        total = total + countdown(200);
+        r = r + 1;
+    }
+
+    // One deeper accumulation pass for a checksum
+    let s = sum_to(200);
+
+    Console.print("total=");
+    Console.print_int(total);
+    Console.print_i32(32);
+    Console.print("s=");
+    Console.print_int(s);
+    Console.print_i32(10);
+
+    Console.print("lang_recursion ok");
+    Console.print_i32(10);
+    return 0;
+}

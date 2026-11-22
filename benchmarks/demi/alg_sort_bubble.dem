@@ -1,0 +1,43 @@
+// alg_sort_bubble.dem — bubble sort a 64-element array, verify sortedness
+// category: Demi Math
+// expect: done
+
+#include Console = <stdlib.io.console>;
+
+pub fn main() -> i32 {
+    let mut a = [];
+    let mut i = 0;
+    while i < 64 {
+        a[i] = (i * 37 + 11) % 1000;
+        i = i + 1;
+    }
+    let mut pass = 0;
+    while pass < 64 {
+        let mut j = 0;
+        while j < 63 - (pass) {
+            if a[j] > a[j + 1] {
+                let t = a[j];
+                a[j] = a[j + 1];
+                a[j + 1] = t;
+            }
+            j = j + 1;
+        }
+        pass = pass + 1;
+    }
+    let mut inv = 0;
+    i = 0;
+    while i + 1 < 64 {
+        if a[i] > a[i + 1] {
+            inv = inv + 1;
+        }
+        i = i + 1;
+    }
+    if inv == 0 {
+        Console.print("done");
+        Console.print_i32(10);
+    } else {
+        Console.print("BAD");
+        Console.print_i32(10);
+    }
+    return 0;
+}

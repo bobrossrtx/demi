@@ -1,0 +1,49 @@
+// lang_array_rw.dem — hot indexed read-modify-write over a 512-element array
+// category: Demi Lang
+// expect: lang_array_rw ok
+
+#include Console = <stdlib.io.console>;
+
+pub fn main() -> i32 {
+    let mut a = [];
+    let mut i = 0;
+    while i < 512 {
+        a[i] = i;
+        i = i + 1;
+    }
+
+    // 8 passes of read-modify-write over the whole array
+    let mut pass = 0;
+    while pass < 8 {
+        i = 0;
+        while i < 512 {
+            a[i] = a[i] + 1;
+            i = i + 1;
+        }
+        pass = pass + 1;
+    }
+
+    // Final check: every element advanced by exactly 8
+    let mut bad = 0;
+    i = 0;
+    while i < 512 {
+        if a[i] != i + 8 {
+            bad = bad + 1;
+        }
+        i = i + 1;
+    }
+
+    Console.print("first=");
+    Console.print_int(a[0]);
+    Console.print_i32(32);
+    Console.print("last=");
+    Console.print_int(a[511]);
+    Console.print_i32(32);
+    Console.print("bad=");
+    Console.print_int(bad);
+    Console.print_i32(10);
+
+    Console.print("lang_array_rw ok");
+    Console.print_i32(10);
+    return 0;
+}

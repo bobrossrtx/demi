@@ -1,0 +1,28 @@
+// alg_newton_sqrt.dem — integer Newton's-method sqrt over 200 fixed inputs
+// category: Demi Math
+// expect: done
+
+#include Console = <stdlib.io.console>;
+
+pub fn main() -> i32 {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < 200 {
+        let n = i * 10000 + 1;
+        let mut x = n;
+        let mut g = (x + 1) / 2;
+        let mut guard = 0;
+        while g < x && guard < 100 {
+            x = g;
+            g = (x + n / x) / 2;
+            guard = guard + 1;
+        }
+        sum = sum + x;
+        i = i + 1;
+    }
+    Console.print_int(sum);
+    Console.print_i32(10);
+    Console.print("done");
+    Console.print_i32(10);
+    return 0;
+}
