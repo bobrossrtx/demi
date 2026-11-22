@@ -68,6 +68,8 @@ struct DemiExpr {
     };
 
     Kind kind;
+    size_t line = 0;    // 1-based source position (0 = unknown); stamped by
+    size_t column = 0;  // the parser for diagnostics.
     std::unique_ptr<DemiType> expr_type; // inferred by semantic analysis
 
     // LiteralInt
@@ -144,6 +146,8 @@ enum class StmtKind {
 
 struct DemiStmt {
     StmtKind kind;
+    size_t line = 0;    // 1-based source position (0 = unknown); stamped by
+    size_t column = 0;  // the parser for diagnostics.
 
     // Let: name, type_annot, initializer, is_mut
     std::string var_name;
@@ -202,6 +206,8 @@ struct DemiStmt {
 
 struct DemiFunction {
     std::string name;
+    size_t line = 0;    // 1-based source position (0 = unknown)
+    size_t column = 0;
     std::vector<std::pair<std::string, std::unique_ptr<DemiType>>> params;
     std::unique_ptr<DemiType> return_type;
     std::vector<std::unique_ptr<DemiStmt>> body;
@@ -212,6 +218,8 @@ struct DemiFunction {
 
 struct DemiStruct {
     std::string name;
+    size_t line = 0;    // 1-based source position (0 = unknown)
+    size_t column = 0;
     std::vector<std::pair<std::string, std::unique_ptr<DemiType>>> fields;
     bool is_public = false;
 };
@@ -234,6 +242,8 @@ struct DemiExternFunction {
     std::string symbol;    // native export name, e.g. "console_print"
     std::string library;   // owning library name (empty = file include with
                            // no library backend — declarations only)
+    size_t line = 0;       // 1-based source position (0 = unknown)
+    size_t column = 0;
     std::vector<std::pair<std::string, std::unique_ptr<DemiType>>> params;
     std::unique_ptr<DemiType> return_type;
 };

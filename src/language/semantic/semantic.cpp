@@ -134,7 +134,7 @@ void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
         s.is_public = st->is_public;
         s.type = std::make_unique<DemiType>(TypeKind::Struct, st->name);
         if (!symbols_.declare(st->name, std::move(s))) {
-            error(0, 0, "Duplicate struct: " + st->name);
+            error(st->line, st->column, "Duplicate struct: " + st->name);
         }
     }
     
@@ -159,7 +159,7 @@ void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
         }
         s.return_type = std::make_unique<DemiType>(*ext->return_type);
         if (!symbols_.declare(ext->name, std::move(s))) {
-            error(0, 0, "Duplicate function: " + ext->name);
+            error(ext->line, ext->column, "Duplicate function: " + ext->name);
         }
     }
 
@@ -178,7 +178,7 @@ void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
             s.return_type = std::make_unique<DemiType>(TypeKind::Void);
         }
         if (!symbols_.declare(func->name, std::move(s))) {
-            error(0, 0, "Duplicate function: " + func->name);
+            error(func->line, func->column, "Duplicate function: " + func->name);
         }
     }
 }
@@ -251,7 +251,7 @@ void SemanticAnalyzer::analyze_let(DemiStmt& stmt) {
     if (stmt.var_type) {
         var_type = *stmt.var_type;
         if (!types_compatible(var_type, init_type)) {
-            error(0, 0, "Type mismatch in variable '" + stmt.var_name +
+            error(stmt.line, stmt.column, "Type mismatch in variable '" + stmt.var_name +
                   "': declared " + var_type.name + " but initialized with " + init_type.name);
         }
     } else {
@@ -265,7 +265,7 @@ void SemanticAnalyzer::analyze_let(DemiStmt& stmt) {
     s.is_mutable = stmt.is_mut;
     
     if (!symbols_.declare(stmt.var_name, std::move(s))) {
-        error(0, 0, "Variable '" + stmt.var_name + "' already declared in this scope");
+        error(stmt.line, stmt.column, "Variable '" + stmt.var_name + "' already declared in this scope");
     }
     
     stmt.var_init->expr_type = std::make_unique<DemiType>(var_type);
@@ -299,7 +299,7 @@ void SemanticAnalyzer::analyze_return(DemiStmt& stmt) {
     if (current_function_ && current_function_->return_type) {
         DemiType expected = *current_function_->return_type;
         if (expected.kind != TypeKind::Void && !types_compatible(expected, return_type)) {
-            error(0, 0, "Return type mismatch: expected " + expected.name +
+            error(stmt.line, stmt.column, "Return type mismatch: expected " + expected.name +
                   " but got " + return_type.name);
         }
     }
@@ -325,7 +325,7 @@ DemiType SemanticAnalyzer::analyze_expr(DemiExpr& expr) {
         case DemiExpr::Kind::Identifier: {
             Symbol* sym = symbols_.lookup(expr.literal);
             if (!sym) {
-                error(0, 0, "Undefined variable: " + expr.literal);
+                error(expr.line, expr.column, "Undefined variable: " + expr.literal);
                 return DemiType(TypeKind::Primitive, "i32");
             }
             if (sym->type) {
@@ -355,7 +355,7 @@ DemiType SemanticAnalyzer::analyze_expr(DemiExpr& expr) {
                 if (expr.unary_op == UnaryOp::Deref) {
                     // *p → T, requiring p : *T
                     if (t.kind != TypeKind::Pointer || !t.inner) {
-                        error(0, 0, "Cannot dereference non-pointer type '" + t.name + "'");
+                        error(expr.line, expr.column, "Cannot dereference non-pointer type '" + t.name + "'");
                         return DemiType(TypeKind::Primitive, "i32");
                     }
                     expr.expr_type = std::make_unique<DemiType>(*t.inner);
@@ -390,7 +390,7 @@ DemiType SemanticAnalyzer::analyze_expr(DemiExpr& expr) {
         case DemiExpr::Kind::Index: {
             // a[i] — type is the element type of the indexed expression
             if (!expr.left) {
-                error(0, 0, "Invalid index target");
+                error(expr.line, expr.column, "Invalid index target");
                 return DemiType(TypeKind::Primitive, "i32");
             }
             DemiType base = analyze_expr(*expr.left);
@@ -479,8 +479,9 @@ DemiType SemanticAnalyzer::analyze_call(DemiExpr& expr) {
             const std::string dotted = ns_name + "." + expr.left->literal;
             Symbol* sym = symbols_.lookup(dotted);
             if (!sym || sym->kind != SymbolKind::Function) {
-                error(0, 0, "Unknown library call: " + dotted +
-                            " (missing #include or not a compiler intrinsic)");
+                error(expr.left->left->line, expr.left->left->column,
+                      "Unknown library call: " + dotted +
+                      " (missing #include or not a compiler intrinsic)");
                 return DemiType(TypeKind::Primitive, "i32");
             }
         }
@@ -489,14 +490,14 @@ DemiType SemanticAnalyzer::analyze_call(DemiExpr& expr) {
     }
 
     if (expr.left->kind != DemiExpr::Kind::Identifier) {
-        error(0, 0, "Invalid function call target");
+        error(expr.left->line, expr.left->column, "Invalid function call target");
         return DemiType(TypeKind::Primitive, "i32");
     }
     
     std::string func_name = expr.left->literal;
     Symbol* sym = symbols_.lookup(func_name);
     if (!sym || sym->kind != SymbolKind::Function) {
-        error(0, 0, "Undefined function: " + func_name);
+        error(expr.left->line, expr.left->column, "Undefined function: " + func_name);
         return DemiType(TypeKind::Primitive, "i32");
     }
     

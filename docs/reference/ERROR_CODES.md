@@ -138,8 +138,10 @@ compiler intrinsic) (examples/demi/err.dem:5:5)
 
 - The **severity** (`error`, `warning`, `info`, `note`) is colored when stderr is a terminal.
 - The **code** is stable — CI and tooling can match on it.
-- The **location** is `file:line:column` when known; some engine-level
-  diagnostics have no source position.
+- The **location** is `file:line:column`. Lexer, parser, and semantic
+  errors always carry exact positions (the parser stamps every AST node);
+  some engine-level diagnostics have no source position and omit the
+  location entirely.
 - `-v` adds the excerpt; `-vv` adds info diagnostics; `-vvv` adds internal
   detail lines.
 

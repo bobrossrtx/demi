@@ -314,6 +314,8 @@ std::unique_ptr<DemiExternFunction> Parser::parse_extern_fn(const std::string& n
     auto fn = std::make_unique<DemiExternFunction>();
     fn->name = ns_prefix.empty() ? name.lexeme : ns_prefix + "." + name.lexeme;
     fn->symbol = ns_prefix.empty() ? name.lexeme : ns_prefix + "_" + name.lexeme;
+    fn->line = name.line;
+    fn->column = name.column;
 
     if (!check(TokenType::DELIM_RPAREN)) {
         do {
@@ -344,13 +346,15 @@ void Parser::parse_namespace(DemiModule& mod) {
 // === Functions ===
 
 std::unique_ptr<DemiFunction> Parser::parse_function(bool is_pub) {
-    consume(TokenType::KW_FN, "Expected 'fn'");
+    Token fn_tok = consume(TokenType::KW_FN, "Expected 'fn'");
     Token name = consume(TokenType::IDENTIFIER, "Expected function name");
     consume(TokenType::DELIM_LPAREN, "Expected '(' after function name");
     
     auto func = std::make_unique<DemiFunction>();
     func->name = name.lexeme;
     func->is_public = is_pub;
+    func->line = fn_tok.line;
+    func->column = fn_tok.column;
     
     // Parameters
     if (!check(TokenType::DELIM_RPAREN)) {
@@ -433,6 +437,8 @@ std::unique_ptr<DemiStruct> Parser::parse_struct(bool is_pub) {
     auto st = std::make_unique<DemiStruct>();
     st->name = name.lexeme;
     st->is_public = is_pub;
+    st->line = name.line;
+    st->column = name.column;
     
     while (!check(TokenType::DELIM_RBRACE) && !is_at_end()) {
         Token field_name = consume(TokenType::IDENTIFIER, "Expected field name");
@@ -483,14 +489,23 @@ std::unique_ptr<DemiStmt> Parser::parse_block() {
 }
 
 std::unique_ptr<DemiStmt> Parser::parse_statement() {
-    if (match(TokenType::KW_LET)) return parse_let();
-    if (match(TokenType::KW_IF)) return parse_if();
-    if (match(TokenType::KW_WHILE)) return parse_while();
-    if (match(TokenType::KW_FOR)) return parse_for();
-    if (match(TokenType::KW_RETURN)) return parse_return();
-    if (match(TokenType::KW_ASM)) return parse_asm_block();
-    if (match(TokenType::KW_REGISTER)) return parse_register_write();
-    return parse_expr_stmt();
+    // Stamp the statement with its source position (the first token) for
+    // semantic diagnostics.
+    Token start = peek();
+    std::unique_ptr<DemiStmt> stmt;
+    if (match(TokenType::KW_LET)) stmt = parse_let();
+    else if (match(TokenType::KW_IF)) stmt = parse_if();
+    else if (match(TokenType::KW_WHILE)) stmt = parse_while();
+    else if (match(TokenType::KW_FOR)) stmt = parse_for();
+    else if (match(TokenType::KW_RETURN)) stmt = parse_return();
+    else if (match(TokenType::KW_ASM)) stmt = parse_asm_block();
+    else if (match(TokenType::KW_REGISTER)) stmt = parse_register_write();
+    else stmt = parse_expr_stmt();
+    if (stmt && stmt->line == 0) {
+        stmt->line = start.line;
+        stmt->column = start.column;
+    }
+    return stmt;
 }
 
 std::unique_ptr<DemiStmt> Parser::parse_let() {
@@ -680,7 +695,13 @@ std::unique_ptr<DemiStmt> Parser::parse_expr_stmt() {
 // === Expressions (Pratt parser) ===
 
 std::unique_ptr<DemiExpr> Parser::parse_expression() {
-    return parse_precedence(PREC_ASSIGNMENT);
+    Token start = peek();
+    auto expr = parse_precedence(PREC_ASSIGNMENT);
+    if (expr && expr->line == 0) {
+        expr->line = start.line;
+        expr->column = start.column;
+    }
+    return expr;
 }
 
 std::unique_ptr<DemiExpr> Parser::parse_precedence(int min_prec) {
@@ -708,8 +729,10 @@ std::unique_ptr<DemiExpr> Parser::parse_precedence(int min_prec) {
     }
     
     auto left = prefix_fn();
-    
-    
+    if (left && left->line == 0) {
+        left->line = token.line;
+        left->column = token.column;
+    }
     
     while (min_prec <= get_rule(peek().type).precedence) {
         token = advance();
@@ -721,7 +744,14 @@ std::unique_ptr<DemiExpr> Parser::parse_precedence(int min_prec) {
             break;
         }
         auto infix_fn = get_rule(token.type).infix;
-        if (infix_fn) left = infix_fn(std::move(left));
+        if (infix_fn) {
+            size_t op_line = token.line, op_col = token.column;
+            left = infix_fn(std::move(left));
+            if (left && left->line == 0) {
+                left->line = op_line;
+                left->column = op_col;
+            }
+        }
     }
     
     return left;
