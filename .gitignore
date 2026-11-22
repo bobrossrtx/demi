@@ -148,6 +148,6 @@ scratch/
 scratch/
 webpwn.md
 .build_config
-demi
+/demi
 .kdev4/
 *.kdev4

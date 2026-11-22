@@ -1,0 +1,15 @@
+// io/console.demh — module stdlib.io.console
+// Implemented in stdlib/src/console.asm, exported by libdemi_stdlib.so.
+
+namespace console {
+    // Print a NUL-terminated string.
+    fn print(s: str) -> void;
+    // Print a NUL-terminated string followed by a newline.
+    fn println(s: str) -> void;
+    // Print a 32-bit integer in decimal (signed).
+    fn print_int(n: i32) -> void;
+    // Print the low byte of n as one raw character.
+    fn print_i32(n: i32) -> void;
+    // Print n as 8 uppercase hex digits.
+    fn print_hex(n: i32) -> void;
+}

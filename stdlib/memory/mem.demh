@@ -1,0 +1,9 @@
+// memory/mem.demh — module stdlib.memory.mem
+// Implemented in stdlib/src/mem.asm, exported by libdemi_stdlib.so.
+
+namespace mem {
+    // Copy n bytes from src to dst. Returns dst.
+    fn copy(dst: i32, src: i32, n: i32) -> i32;
+    // Zero n bytes starting at addr.
+    fn zero(addr: i32, n: i32) -> void;
+}

@@ -1,0 +1,7 @@
+// text/str.demh — module stdlib.text.str
+// Implemented in stdlib/src/str.asm, exported by libdemi_stdlib.so.
+
+namespace str {
+    // Length in bytes of the NUL-terminated string at addr.
+    fn len(addr: i32) -> i32;
+}

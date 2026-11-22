@@ -1,113 +1,117 @@
-# Demi Standard Library Reference
+# Demi Standard Library (`stdlib`)
 
-All functions are available as builtins (no imports needed).
-
-## console — Output
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `console.print_i32(n: i32)` | Builtin | Write low byte of n to stdout (raw byte output) |
-| `console.print_hex(n: i32)` | Builtin | Write n as 8-character hex string (e.g., "0000002A") |
-| `console.println(s: str)` | Builtin | Write null-terminated string + newline |
-| `console.print(s: str)` | Builtin | Write null-terminated string |
+The standard library is a **Demi library** in the C tradition: DASM assembly
+implementations built into a shared object, declared through `.demh` header
+files, and consumed with the `#include` preprocessor directive.
 
 ```
-console.print_hex(0xDEADBEEF)   // → "DEADBEEF"
-console.print_i32(65)           // → 'A'
+#include Console = <stdlib.io.console>;
 ```
 
-## math — Arithmetic
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `math.abs(n: i32) → i32` | Builtin | Absolute value (0 - n if n < 0) |
-| `math.min(a: i32, b: i32) → i32` | Builtin | Smaller of a and b |
-| `math.max(a: i32, b: i32) → i32` | Builtin | Larger of a and b |
-| `math.clamp(x: i32, lo: i32, hi: i32) → i32` | Builtin | Clamp x to [lo, hi] range |
+## Library layout
 
 ```
-math.abs(-5)       // → 5
-math.min(3, 8)     // → 3
-math.max(3, 8)     // → 8
-math.clamp(100, 0, 75)  // → 75
-math.clamp(-10, 0, 75)  // → 0
+stdlib/                          ← library root (dev tree)
+├── library.conf                 ← manifest: name, version, native, ...
+├── io/console.demh              ← module io.console   (namespace console)
+├── numeric/math.demh            ← module numeric.math (namespace math)
+├── memory/mem.demh              ← module memory.mem   (namespace mem)
+├── text/str.demh                ← module text.str     (namespace str)
+├── src/
+│   ├── stdlib.asm               root — includes the modules, single entry
+│   ├── common.asm               stdlib_emit plumbing + the calling ABI
+│   ├── console.asm  math.asm  mem.asm  str.asm
+└── build/libdemi_stdlib.so      the native library (make stdlib)
 ```
 
-## sys — System
+Installed libraries live in `~/.local/lib/demi/libraries/<library_name>/`
+with the same shape (manifest, module directories, native `.so` at the root).
 
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `sys.alloc(bytes: i32) → i32` | Syscall 200 | Bump-allocate bytes from VM heap; returns address |
-| `sys.time_ms() → i32` | Syscall 202 | Monotonic time in milliseconds |
-| `sys.random() → i32` | Syscall 203 | Pseudo-random 32-bit integer |
-| `sys.exit(code: i32)` | Syscall 1 | Halt VM with exit code |
-
-```
-let p = sys.alloc(16)          // → 0x10000
-let q = sys.alloc(8)           // → 0x10010
-let t = sys.time_ms()          // → e.g., 10922465
-let r = sys.random()           // → e.g., 0xD3DC167E
+```bash
+make stdlib            # build stdlib/build/libdemi_stdlib.so
+make install-stdlib    # install into ~/.local/lib/demi/libraries/stdlib
 ```
 
-## mem — Memory
+## Manifest (`library.conf`)
 
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `mem.copy(dst: i32, src: i32, n: i32) → i32` | Syscall 204 | Copy n bytes from src to dst in VM memory |
-| `mem.zero(addr: i32, n: i32)` | Syscall 205 | Zero n bytes starting at addr |
+`key="value"` lines; `#` starts a comment. `library_name` must match the
+directory name; `native` names the shared object the engine loads.
 
-```
-let buf = sys.alloc(16)
-mem.zero(buf, 16)             // clear buffer
-mem.copy(buf, other, 8)       // copy 8 bytes
-```
-
-## str — Strings
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `str.len(addr: i32) → i32` | Syscall 206 | Count bytes until null terminator |
-
-```
-let s = sys.alloc(5)
-mem.zero(s, 5)                // clear buffer
-let n = str.len(s)            // → 0 (all zeros = empty string)
+```ini
+library_name="stdlib"
+library_version="0.0.1-1"
+author="DemiEngine"
+description="Core standard library: console I/O, math, memory, strings"
+license="MIT"
+native="libdemi_stdlib.so"
 ```
 
-## Heap Memory Model
-
-- Heap starts at `0x10000` (64KB offset from VM memory base)
-- `sys.alloc(n)` returns 4-byte-aligned addresses
-- Bump allocator: no `free()` support yet
-- Stack grows down from `memory.size()` (default 1MB)
-- Heap grows up; collision is an OOM condition
-
-## Register Convention
-
-Builtin calls use these registers for arguments:
-- R0 = first argument or return value
-- R1 = second argument
-- R3 = third argument (syscall convention)
-
-All builtin registers (R0-R7) may be clobbered by calls.
-
-## Example: Random Hex Display
+## Include syntax
 
 ```
-fn main() {
-    let r = sys.random();
-    console.print_hex(r);
+#include Alias = <library.module.path>     — installed library module
+#include Alias = ("path/to/header.demh")   — standalone header file
+```
+
+- The **alias** becomes the code-facing prefix: the header's `namespace
+  console { fn println; }` is called as `Console.println(...)` and
+  dispatched to the library's `console_print` export.
+- **Module resolution** searches `$DEMI_LIBRARY_PATH`, the development tree
+  (`./<library>`), then `~/.local/lib/demi/libraries/<library>`; a
+  directory qualifies when its `library.conf` declares a matching
+  `library_name`. `<stdlib.io.console>` reads `<root>/io/console.demh`.
+- **File-form** includes resolve relative to the source file (then the
+  working directory). If a `library.conf` is found walking up from the
+  header, its native library backs the declarations; otherwise they are
+  declarations-only and calling them fails at runtime (a warning is
+  printed at load).
+- Each header is processed once per module (C-header semantics).
+
+## Example
+
+```demi
+#include Console = <stdlib.io.console>;
+#include Math = <stdlib.numeric.math>;
+
+pub fn main() -> i32 {
+    Console.print("min(3,8) = ");
+    Console.print_int(Math.min(3, 8));
+    Console.print_i32(10);   // newline
+    return 0;
 }
-// Output: e.g., "D3DC167E"
 ```
 
-## Example: Bounded Value
+Run with `./bin/demi-engine -A program.dem`, or compile natively with
+`-o program` — the engine links the library blob into the executable and
+calls the exports directly.
 
-```
-fn main() {
-    let score = 150;
-    let clamped = math.clamp(score, 0, 100);
-    console.print_hex(clamped);
-}
-// Output: "00000064"  (100 = 0x64)
-```
+## Compiler intrinsics (not part of any library)
+
+`sys.*` and `array.*` touch VM internals (bump allocator, clock, array
+headers) and are part of the language runtime — available without any
+include: `sys.alloc`, `sys.time_ms`, `sys.random`, `sys.exit`,
+`array.new`, `array.get`, `array.set`, `array.len`.
+
+## Calling ABI (DASM side)
+
+| Register | Role |
+|----------|------|
+| rdi, rsi, rdx, rcx | up to four arguments |
+| rax | return value |
+| r14 | pointer to the ABI block; `[r14]` = engine stdout emitter, NULL
+        when standalone (raw `write(1)`) |
+| r15 | VM memory base — pointer arguments are VM-space offsets; callees
+        translate with `host = r15 + arg` |
+
+Callees preserve r14/r15 and touch only caller-saved registers. In VM mode
+the engine registers its stdout emitter in the ABI block; in native builds
+the compiled program passes r14 = NULL and r15 = the VM memory base.
+
+## Module reference
+
+| Module | Functions |
+|--------|-----------|
+| `io.console` | `print`, `println`, `print_int`, `print_i32`, `print_hex` |
+| `numeric.math` | `abs`, `min`, `max`, `clamp` |
+| `memory.mem` | `copy`, `zero` |
+| `text.str` | `len` |

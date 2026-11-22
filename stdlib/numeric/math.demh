@@ -1,0 +1,13 @@
+// numeric/math.demh — module stdlib.numeric.math
+// Implemented in stdlib/src/math.asm, exported by libdemi_stdlib.so.
+
+namespace math {
+    // Absolute value.
+    fn abs(n: i32) -> i32;
+    // Smaller of a and b.
+    fn min(a: i32, b: i32) -> i32;
+    // Larger of a and b.
+    fn max(a: i32, b: i32) -> i32;
+    // Clamp x into [lo, hi].
+    fn clamp(x: i32, lo: i32, hi: i32) -> i32;
+}

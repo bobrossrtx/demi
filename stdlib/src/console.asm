@@ -1,0 +1,125 @@
+; console.asm — console output: console.print / println / print_int /
+; print_i32 / print_hex. String arguments are VM-space addresses.
+
+.extern stdlib_emit
+
+; console.print(s_vm) — print a NUL-terminated string
+.global console_print
+console_print:
+    MOV R8, RDI
+    ADD R8, R15             ; host pointer for the length scan
+    XOR RCX, RCX
+console_print_len:
+    CMP byte [R8+RCX], 0
+    JE console_print_emit
+    INC RCX
+    JMP console_print_len
+console_print_emit:
+    MOV RDI, RCX            ; length
+    MOV RSI, R8             ; host pointer
+    CALL stdlib_emit
+    XOR EAX, EAX
+    RET
+
+; console.println(s_vm) — print a string, then a newline
+.global console_println
+console_println:
+    MOV R8, RDI
+    ADD R8, R15
+    XOR RCX, RCX
+console_println_len:
+    CMP byte [R8+RCX], 0
+    JE console_println_emit
+    INC RCX
+    JMP console_println_len
+console_println_emit:
+    MOV RDI, RCX
+    MOV RSI, R8
+    CALL stdlib_emit
+    MOV RDI, 1              ; length 1
+    LEA RAX, [stdlib_nl]    ; host address (PC-relative)
+    MOV RSI, RAX
+    CALL stdlib_emit
+    XOR EAX, EAX
+    RET
+
+; console.print_int(n) — signed decimal
+.global console_print_int
+console_print_int:
+    MOV RAX, RDI
+    LEA R9, [stdlib_numbuf] ; host address; fill digits from the end
+    ADD R9, 20
+    MOV byte [R9], 0
+    MOV R10, 0              ; negative flag
+    TEST RAX, RAX
+    JNS console_print_int_abs
+    MOV R10, 1
+    NEG RAX
+console_print_int_abs:
+    MOV R8, 10
+console_print_int_digits:
+    XOR EDX, EDX
+    DIV R8
+    ADD DX, 48              ; '0'
+    DEC R9
+    MOV [R9], DL
+    TEST RAX, RAX
+    JNZ console_print_int_digits
+    TEST R10, R10
+    JZ console_print_int_emit
+    DEC R9
+    MOV byte [R9], 45       ; '-'
+console_print_int_emit:
+    MOV RSI, R9
+    LEA R8, [stdlib_numbuf]
+    ADD R8, 20
+    SUB R8, R9              ; length
+    MOV RDI, R8
+    CALL stdlib_emit
+    XOR EAX, EAX
+    RET
+
+; console.print_i32(n) — low byte of n as one raw character
+.global console_print_i32
+console_print_i32:
+    SUB RSP, 16
+    MOV [RSP], EDI          ; low byte is the character (write 4, emit 1)
+    MOV RDI, 1              ; length
+    MOV RSI, RSP
+    CALL stdlib_emit
+    ADD RSP, 16
+    XOR EAX, EAX
+    RET
+
+; console.print_hex(n) — 8 uppercase hex digits
+.global console_print_hex
+console_print_hex:
+    MOV RAX, RDI
+    LEA R9, [stdlib_numbuf]
+    ADD R9, 8               ; write exactly 8 digits, left to right
+    MOV R10, 8
+console_print_hex_loop:
+    DEC R9
+    MOV RCX, RAX
+    AND RCX, 15             ; nibble
+    CMP RCX, 10
+    JL console_print_hex_digit
+    ADD RCX, 55             ; 'A' - 10
+    JMP console_print_hex_store
+console_print_hex_digit:
+    ADD RCX, 48             ; '0'
+console_print_hex_store:
+    MOV [R9], CL
+    SHR RAX, 4
+    DEC R10
+    JNZ console_print_hex_loop
+    MOV RDI, 8
+    LEA RAX, [stdlib_numbuf]
+    MOV RSI, RAX
+    CALL stdlib_emit
+    XOR EAX, EAX
+    RET
+
+.data
+stdlib_nl:  DB 10, 0
+stdlib_numbuf: RESB 32

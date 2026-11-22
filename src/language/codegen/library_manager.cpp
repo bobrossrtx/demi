@@ -1,0 +1,139 @@
+#include "library_manager.hpp"
+#include "stdlib_loader.hpp"
+#include <dlfcn.h>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+
+namespace fs = std::filesystem;
+
+namespace DemiLanguage {
+
+std::optional<LibraryManifest> read_library_conf(const std::string& conf_path) {
+    std::ifstream f(conf_path);
+    if (!f) return std::nullopt;
+    LibraryManifest m;
+    m.root = fs::path(conf_path).parent_path().string();
+    std::string line;
+    while (std::getline(f, line)) {
+        size_t hash = line.find('#');
+        if (hash != std::string::npos) line = line.substr(0, hash);
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = line.substr(0, eq);
+        std::string value = line.substr(eq + 1);
+        // trim whitespace around the key; value must be a "quoted" string
+        while (!key.empty() && (key.back() == ' ' || key.back() == '\t' || key.back() == '\r')) key.pop_back();
+        size_t vs = value.find_first_not_of(" \t\r");
+        if (vs != std::string::npos) value = value.substr(vs);
+        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') {
+            value = value.substr(1, value.size() - 2);
+        }
+        if (key == "library_name") m.name = value;
+        else if (key == "library_version") m.version = value;
+        else if (key == "author") m.author = value;
+        else if (key == "description") m.description = value;
+        else if (key == "license") m.license = value;
+        else if (key == "native") m.native = value;
+    }
+    return m;
+}
+
+std::optional<LibraryManifest> find_library(const std::string& name) {
+    std::vector<fs::path> roots;
+    if (const char* env = std::getenv("DEMI_LIBRARY_PATH")) {
+        std::string paths = env;
+        size_t start = 0;
+        while (start <= paths.size()) {
+            size_t end = paths.find(':', start);
+            std::string dir = end == std::string::npos
+                ? paths.substr(start) : paths.substr(start, end - start);
+            if (!dir.empty()) roots.push_back(fs::path(dir) / name);
+            if (end == std::string::npos) break;
+            start = end + 1;
+        }
+    }
+    roots.emplace_back(name);  // development tree: ./stdlib
+    if (const char* home = std::getenv("HOME")) {
+        roots.emplace_back(fs::path(home) / ".local/lib/demi/libraries" / name);
+    }
+    for (const auto& root : roots) {
+        auto conf = read_library_conf((root / "library.conf").string());
+        if (conf && conf->name == name) return conf;
+    }
+    return std::nullopt;
+}
+
+std::string resolve_library_module(const std::string& library,
+                                   const std::string& module_path,
+                                   std::string* version) {
+    auto lib = find_library(library);
+    if (!lib) {
+        if (version) version->clear();
+        return "";
+    }
+    if (version) *version = lib->version;
+    // Module path io.console → io/console.demh under the library root.
+    std::string rel = module_path;
+    for (auto& c : rel) {
+        if (c == '.') c = '/';
+    }
+    fs::path header = fs::path(lib->root) / (rel + ".demh");
+    std::ifstream f(header);
+    if (!f) return "";
+    std::stringstream buf;
+    buf << f.rdbuf();
+    return buf.str();
+}
+
+std::optional<std::vector<void*>> load_library_symbols(
+    const std::vector<std::string>& extern_symbols,
+    const std::vector<std::string>& extern_libraries,
+    std::string* error) {
+    // Group: library name → dlopen handle. Intrinsics and file-include
+    // declarations (empty library) resolve to nullptr.
+    std::unordered_map<std::string, void*> handles;
+    auto open_library = [&](const std::string& lib) -> void* {
+        auto it = handles.find(lib);
+        if (it != handles.end()) return it->second;
+        auto manifest = find_library(lib);
+        void* handle = nullptr;
+        if (manifest && !manifest->native.empty()) {
+            fs::path so = fs::path(manifest->root) / manifest->native;
+            if (!fs::exists(so)) {
+                // Development layout keeps the built .so under build/.
+                fs::path alt = fs::path(manifest->root) / "build" / manifest->native;
+                if (fs::exists(alt)) so = alt;
+            }
+            handle = dlopen(so.c_str(), RTLD_NOW | RTLD_LOCAL);
+        }
+        handles[lib] = handle;  // cache misses too, to report once
+        return handle;
+    };
+
+    std::vector<void*> fns;
+    for (size_t i = 0; i < extern_symbols.size(); ++i) {
+        const std::string& sym = extern_symbols[i];
+        const std::string& lib = i < extern_libraries.size() ? extern_libraries[i] : std::string();
+        if (sym.empty() || lib.empty()) {
+            fns.push_back(nullptr);
+            continue;
+        }
+        void* handle = open_library(lib);
+        if (!handle) {
+            if (error) *error = "native library for '" + lib + "' could not be loaded (set DEMI_LIBRARY_PATH or install to ~/.local/lib/demi/libraries)";
+            return std::nullopt;
+        }
+        void* fn = dlsym(handle, sym.c_str());
+        if (!fn) {
+            if (error) *error = "symbol '" + sym + "' not found in library '" + lib + "'";
+            return std::nullopt;
+        }
+        fns.push_back(fn);
+    }
+    return fns;
+}
+
+} // namespace DemiLanguage
