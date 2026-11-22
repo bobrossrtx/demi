@@ -60,6 +60,8 @@ namespace fs = std::experimental::filesystem;
 #include "language/codegen/native_compiler.hpp"
 #include "language/codegen/stdlib_loader.hpp"
 #include "language/codegen/library_manager.hpp"
+#include "language/diagnostics.hpp"
+#include <algorithm>
 
 // Defined below main(); handed to libdemi_stdlib.so via the ABI block.
 class ArgParser;
@@ -169,7 +171,9 @@ public:
             
             if (!matched) {
                 if (token.rfind("-", 0) == 0) {
-                    std::cerr << "Unknown argument: " << token << std::endl;
+                    // ArgParser runs before includes are set up — keep this
+                    // one direct (rendered like a diagnostic by hand).
+                    std::fprintf(stderr, "error[0xE701]: unknown argument '%s'\n", token.c_str());
                 } else {
                     // This is a positional argument (doesn't start with -)
                     positional_args_.push_back(token);
@@ -958,8 +962,17 @@ public:
                 Logging::HexDumper::enable();
             });
         // Verbose argument
-        parser.add_bool_arg("verbose", "--verbose", "-v", "Show informational messages (use --verbose=false to disable)", "General",
-            [this](bool value) { Config::verbose = value; });
+        parser.add_bool_arg("verbose", "--verbose", "-v", "Verbose: informational messages + diagnostic excerpts/notes (repeat -vv, -vvv for more)", "General",
+            [this](bool value) { Config::verbose = value; if (value && Config::verbosity < 2) Config::verbosity = 2; });
+        // Diagnostic verbosity: -v shows source excerpts and notes, -vv adds
+        // info-level diagnostics, -vvv adds internal detail. Each flag raises
+        // the floor so -vvv implies the lower tiers.
+        parser.add_bool_arg("verbosity_v", "-vv", "", "Verbose diagnostics: source excerpts, notes, suggestions", "General",
+            [this](bool value) { if (value) Config::verbosity = 2; Config::verbose = value; });
+        parser.add_bool_arg("verbosity_vv", "-vvv", "", "More verbose: adds info-level diagnostics", "General",
+            [this](bool value) { if (value) Config::verbosity = 3; Config::verbose = value; });
+        parser.add_bool_arg("verbosity_vvv", "-vvvv", "", "Maximum verbosity: adds internal detail (offsets, tables)", "General",
+            [this](bool value) { if (value) Config::verbosity = 4; Config::verbose = value; });
 
         // Extended registers argument
         parser.add_bool_arg("extended_registers", "--extended-registers", "-er", "Show extended register output (50 registers)", "Debugging",
@@ -1771,6 +1784,38 @@ private:
     bool show_version = false;
     bool had_failure_ = false;
 
+    // Read one source line for diagnostic excerpts (1-based; empty when the
+    // file or line is unavailable).
+    static std::string read_source_line(const std::string& path, size_t line) {
+        std::ifstream f(path);
+        if (!f) return "";
+        std::string buf;
+        for (size_t i = 0; i < line; ++i) {
+            if (!std::getline(f, buf)) return "";
+        }
+        return buf;
+    }
+
+    // Attach the offending source line to the most recent diagnostic so -v
+    // can render an excerpt with a caret.
+    static void attach_source_excerpt(const std::string& path, size_t line) {
+        auto& diag = DemiLanguage::DiagnosticEngine::instance();
+        std::string text = read_source_line(path, line);
+        if (!text.empty()) {
+            diag.attach_excerpt(text, line);
+        }
+    }
+
+    // Configure the diagnostic engine from CLI state and print everything
+    // buffered so far.
+    void flush_diagnostics() {
+        auto& diag = DemiLanguage::DiagnosticEngine::instance();
+        diag.set_verbosity(static_cast<DemiLanguage::Verbosity>(
+            Config::verbosity == 0 ? 1 : Config::verbosity));
+        diag.set_color(true);
+        diag.flush();
+    }
+
 public:
     // Exit status for the process: 0 = success, 1 = any compile/assembly/runtime error
     int exit_code() const { return had_failure_ ? 1 : 0; }
@@ -1820,7 +1865,10 @@ public:
 
         // Check if file exists and has .asm extension
         if (!fs::exists(Config::assembly_file)) {
-            std::cerr << "Error: Assembly file not found: " << Config::assembly_file << std::endl;
+            DemiLanguage::DiagnosticEngine::instance().error(
+                DemiLanguage::DiagnosticCode::CLI_FILE_NOT_FOUND,
+                "assembly file not found: " + Config::assembly_file);
+            flush_diagnostics();
             return;
         }
 
@@ -1882,14 +1930,83 @@ public:
             });
             auto mod = parser.parse();
             if (parser.has_errors()) {
-                for (auto& e : parser.get_errors()) std::cerr << "Parse: " << e << std::endl;
+                for (auto& e : parser.get_errors()) {
+                    // Parser errors embed "at line L:C (got 'x')" — pull the
+                    // location out for the structured fields and the source
+                    // excerpt; the message keeps the "(got 'x')" context.
+                    size_t line = 0, col = 0;
+                    std::string msg = e;
+                    auto lp = msg.find(" at line ");
+                    if (lp != std::string::npos) {
+                        size_t num_start = lp + 9;
+                        size_t num_end = msg.find(':', num_start);
+                        if (num_end != std::string::npos) {
+                            try {
+                                line = std::stoul(msg.substr(num_start, num_end - num_start));
+                                size_t col_end = msg.find(' ', num_end + 1);
+                                col = std::stoul(msg.substr(num_end + 1,
+                                                            col_end - num_end - 1));
+                            } catch (...) {}
+                            // "… at line L:C (got 'x')" → "… (got 'x')"
+                            msg = msg.substr(0, lp) + msg.substr(msg.find(" (got", lp) == std::string::npos
+                                                                    ? msg.size()
+                                                                    : msg.find(" (got", lp));
+                        }
+                    }
+                    DemiLanguage::DiagnosticEngine::instance().error(
+                        DemiLanguage::DiagnosticCode::PARSE_UNEXPECTED_TOKEN, msg,
+                        Config::assembly_file, line, col);
+                    if (line > 0) {
+                        attach_source_excerpt(Config::assembly_file, line);
+                        // Common cause: the PREVIOUS statement is missing its
+                        // terminating ';' — point at it.
+                        std::string prev = read_source_line(Config::assembly_file, line - 1);
+                        if (!prev.empty()) {
+                            std::string trimmed = prev;
+                            while (!trimmed.empty() && (trimmed.back() == ' ' || trimmed.back() == '\t'))
+                                trimmed.pop_back();
+                            if (!trimmed.empty() && trimmed.back() != ';' &&
+                                trimmed.back() != '{' && trimmed.back() != '}') {
+                                DemiLanguage::DiagnosticEngine::instance().attach_note(
+                                    "previous statement (line " + std::to_string(line - 1) +
+                                    ") may be missing ';': " + trimmed);
+                            }
+                        }
+                    }
+                }
+                flush_diagnostics();
                 had_failure_ = true;
                 return;
             }
             SemanticAnalyzer sema;
             sema.analyze(*mod);
             if (sema.has_errors()) {
-                for (auto& e : sema.get_errors()) std::cerr << "Semantic: " << e.message << std::endl;
+                for (auto& e : sema.get_errors()) {
+                    // Pick the code from the message's leading phrase; the
+                    // semantic pass has a handful of distinct shapes.
+                    using DC = DemiLanguage::DiagnosticCode;
+                    auto code = DC::SEM_UNDEFINED_FUNCTION;
+                    if (e.message.rfind("Unknown library call", 0) == 0)
+                        code = DC::SEM_UNKNOWN_LIBRARY_CALL;
+                    else if (e.message.rfind("Undefined function", 0) == 0)
+                        code = DC::SEM_UNDEFINED_FUNCTION;
+                    else if (e.message.rfind("Undefined variable", 0) == 0)
+                        code = DC::SEM_UNDEFINED_VARIABLE;
+                    else if (e.message.rfind("Duplicate", 0) == 0)
+                        code = DC::SEM_DUPLICATE_SYMBOL;
+                    else if (e.message.rfind("Type mismatch", 0) == 0 ||
+                             e.message.rfind("Return type mismatch", 0) == 0)
+                        code = DC::SEM_TYPE_MISMATCH;
+                    else if (e.message.rfind("Invalid", 0) == 0)
+                        code = DC::SEM_BAD_CALL_TARGET;
+                    else if (e.message.rfind("Cannot dereference", 0) == 0)
+                        code = DC::SEM_TYPE_MISMATCH;
+                    auto& diag = DemiLanguage::DiagnosticEngine::instance();
+                    diag.error(code, e.message, Config::assembly_file, e.line, e.column);
+                    if (e.line > 0)
+                        attach_source_excerpt(Config::assembly_file, e.line);
+                }
+                flush_diagnostics();
                 had_failure_ = true;
                 return;
             }
@@ -1897,7 +2014,11 @@ public:
             codegen.set_native_target(Config::compile_only);
             auto result = codegen.generate(*mod);
             if (!codegen.get_errors().empty()) {
-                for (auto& e : codegen.get_errors()) std::cerr << "Codegen: " << e << std::endl;
+                for (auto& e : codegen.get_errors()) {
+                    DemiLanguage::DiagnosticEngine::instance().error(
+                        DemiLanguage::DiagnosticCode::CG_INTERNAL, e, Config::assembly_file);
+                }
+                flush_diagnostics();
                 had_failure_ = true;
                 return;
             }
@@ -1905,10 +2026,6 @@ public:
             if (should_print_compile_details()) {
                 print_compile_detail(fmt::format("[DEM] input            : {}", Config::assembly_file));
                 print_compile_detail(fmt::format("[DEM] bytecode size    : {} bytes", result.bytecode.size()));
-            }            if (getenv("DEMI_DUMP_BC")) {
-                std::ofstream bc("/tmp/opencode/prog.bc", std::ios::binary);
-                bc.write(reinterpret_cast<const char*>(result.bytecode.data()),
-                         static_cast<std::streamsize>(result.bytecode.size()));
             }
             // Native compilation (--compile) or VM execution
             if (Config::compile_only) {
@@ -1932,17 +2049,20 @@ public:
                 auto fns = load_library_symbols(result.extern_symbols,
                                                 result.extern_libraries, &load_error);
                 if (!fns) {
-                    std::cerr << "Error: " << load_error << std::endl;
+                    DemiLanguage::DiagnosticEngine::instance().error(
+                        DemiLanguage::DiagnosticCode::LIB_NO_NATIVE, load_error);
+                    flush_diagnostics();
                     had_failure_ = true;
                     return;
                 }
                 for (size_t i = 0; i < result.extern_symbols.size(); ++i) {
                     if (result.extern_symbols[i].empty()) continue;
                     if (result.extern_libraries[i].empty()) {
-                        std::cerr << "Warning: extern '" << result.extern_symbols[i]
-                                  << "' has no native library (file-form #include outside a "
-                                  << "library directory) — calling it will fail at runtime"
-                                  << std::endl;
+                        DemiLanguage::DiagnosticEngine::instance().warning(
+                            DemiLanguage::DiagnosticCode::WARN_INCLUDE_NO_NATIVE,
+                            "extern '" + result.extern_symbols[i] +
+                            "' has no native library (file-form #include outside a "
+                            "library directory) — calling it will fail at runtime");
                     }
                 }
                 cpu.set_extern_symbols(std::move(*fns));
@@ -1951,6 +2071,7 @@ public:
                 cpu.set_abi_block(stdlib_abi_block());
             }
 
+            flush_diagnostics();
             cpu.execute(result.bytecode, 0, static_cast<size_t>(Config::max_steps));
             return;
         }

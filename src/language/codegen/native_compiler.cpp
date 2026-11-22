@@ -1,6 +1,7 @@
 #include "native_compiler.hpp"
 #include "ir_generator.hpp"
 #include "library_manager.hpp"
+#include "../diagnostics.hpp"
 #include "../../config.hpp"
 #include "../../codegen/disa_compiler.hpp"
 #include "../../codegen/elf_emitter.hpp"
@@ -82,9 +83,10 @@ std::optional<ExternLibrary> build_extern_library(
     if (involved.empty()) involved.push_back("stdlib");
     std::string src = find_library_source(involved[0]);
     if (src.empty()) {
-        std::cerr << "Error: extern calls present but the native source for library '"
-                  << involved[0] << "' was not found (install it with `make install-stdlib` "
-                  << "or set DEMI_STDLIB_SRC)" << std::endl;
+        DemiLanguage::DiagnosticEngine::instance().error(
+            DemiLanguage::DiagnosticCode::LIB_NOT_FOUND,
+            "native source for library '" + involved[0] + "' not found "
+            "(install it with `make install-stdlib` or set DEMI_STDLIB_SRC)");
         return std::nullopt;
     }
 
@@ -100,15 +102,21 @@ std::optional<ExternLibrary> build_extern_library(
     Config::compile_only = saved_compile_only;
     Config::shared_library = saved_shared;
     if (assembler.has_errors()) {
-        std::cerr << "Error: stdlib assembly failed:" << std::endl;
-        for (const auto& e : assembler.get_errors()) std::cerr << "  " << e << std::endl;
+        DemiLanguage::DiagnosticEngine::instance().error(
+            DemiLanguage::DiagnosticCode::NAT_ASM_FAILED,
+            "library assembly failed");
+        for (const auto& e : assembler.get_errors()) {
+            DemiLanguage::DiagnosticEngine::instance().attach_detail(e);
+        }
         return std::nullopt;
     }
 
     // --- ELF64 object parse ---
     if (obj.size() < 64 || std::memcmp(obj.data(), "\x7f" "ELF", 4) != 0 ||
         obj[4] != 2 /* ELFCLASS64 */) {
-        std::cerr << "Error: stdlib object is not an ELF64 image" << std::endl;
+        DemiLanguage::DiagnosticEngine::instance().error(
+            DemiLanguage::DiagnosticCode::NAT_OBJECT_MALFORMED,
+            "assembled library object is not a valid ELF64 image");
         return std::nullopt;
     }
     uint64_t shoff = rd64(obj, 0x28);
@@ -145,7 +153,9 @@ std::optional<ExternLibrary> build_extern_library(
 
     const Section* symtab = find_section(".symtab");
     if (!symtab || symtab->entsize == 0) {
-        std::cerr << "Error: stdlib object has no symbol table" << std::endl;
+        DemiLanguage::DiagnosticEngine::instance().error(
+            DemiLanguage::DiagnosticCode::NAT_OBJECT_MALFORMED,
+            "assembled library object has no symbol table");
         return std::nullopt;
     }
     const Section& strsec = sections[symtab->link];
@@ -209,15 +219,19 @@ std::optional<ExternLibrary> build_extern_library(
             uint32_t rtype = static_cast<uint32_t>(r_info & 0xFFFFFFFF);
             uint32_t rsym = static_cast<uint32_t>(r_info >> 32);
             if (rtype != 2 /* R_X86_64_PC32 */) {
-                std::cerr << "Error: unsupported stdlib relocation type " << rtype
-                          << " (only PC32 supported)" << std::endl;
+                DemiLanguage::DiagnosticEngine::instance().error(
+                    DemiLanguage::DiagnosticCode::NAT_RELOC_UNSUPPORTED,
+                    "unsupported relocation type " + std::to_string(rtype) +
+                    " in library object (only PC32 supported)");
                 return std::nullopt;
             }
             const Sym& s = syms[rsym];
             auto s_base = s.shndx < sections.size() ? section_blob_base(s.shndx) : std::nullopt;
             if (!s_base) {
-                std::cerr << "Error: stdlib relocation against unloaded section "
-                          << static_cast<int>(s.shndx) << std::endl;
+                DemiLanguage::DiagnosticEngine::instance().error(
+                    DemiLanguage::DiagnosticCode::NAT_OBJECT_MALFORMED,
+                    "library relocation against unloaded section " +
+                    std::to_string(s.shndx));
                 return std::nullopt;
             }
             uint64_t site = *target_base + r_offset;
@@ -243,7 +257,9 @@ std::optional<ExternLibrary> build_extern_library(
             break;
         }
         if (!found) {
-            std::cerr << "Error: extern symbol '" << name << "' not found in stdlib" << std::endl;
+            DemiLanguage::DiagnosticEngine::instance().error(
+                DemiLanguage::DiagnosticCode::LIB_SYMBOL_MISSING,
+                "extern symbol '" + name + "' not found in the library");
             return std::nullopt;
         }
     }
@@ -265,13 +281,19 @@ bool compile_dem_to_native(const std::string& source_path,
     CodeGen::DISAToX86Compiler compiler;
     if (!result.extern_symbols.empty()) {
         auto lib = build_extern_library(result.extern_symbols, result.extern_libraries);
-        if (!lib) return false;
+        if (!lib) {
+            DemiLanguage::DiagnosticEngine::instance().flush();
+            return false;
+        }
         compiler.set_extern_library(std::move(lib->blob), std::move(lib->symbol_offsets));
     }
     auto native_code = compiler.compile_program(result.bytecode, 0, nullptr, true, &result.rodata);
 
+    auto& diag = DemiLanguage::DiagnosticEngine::instance();
     if (native_code.empty()) {
-        std::cerr << "Error: Native compilation produced no code" << std::endl;
+        DemiLanguage::DiagnosticEngine::instance().error(
+            DemiLanguage::DiagnosticCode::NAT_NO_TARGET,
+            "native compilation produced no code");
         return false;
     }
 
@@ -291,7 +313,8 @@ bool compile_dem_to_native(const std::string& source_path,
     if (elf_emitter.write_to_file(elf_data, output_path)) {
         std::string cmd = "chmod +x " + output_path;
         if (std::system(cmd.c_str()) != 0) {
-            std::cerr << "Warning: could not chmod +x " << output_path << std::endl;
+            diag.warning(DemiLanguage::DiagnosticCode::CLI_INVALID_VALUE,
+                         "could not chmod +x " + output_path);
         }
         std::cout << "Successfully compiled to: " << output_path << std::endl;
         std::string run_path = output_path;
@@ -299,10 +322,13 @@ bool compile_dem_to_native(const std::string& source_path,
             run_path = "./" + run_path;
         }
         std::cout << "Run with: " << run_path << std::endl;
+        diag.flush();
         return true;
     }
-    
-    std::cerr << "Error: Failed to write ELF file" << std::endl;
+
+    diag.error(DemiLanguage::DiagnosticCode::CLI_INVALID_VALUE,
+               "failed to write ELF file: " + output_path);
+    diag.flush();
     return false;
 }
 

@@ -138,7 +138,8 @@ void Parser::parse_import(DemiModule& mod) {
 // Console.println(...) and dispatched to the console_print export.
 void Parser::parse_hash_include(DemiModule& mod, int depth) {
     if (depth > 8) {
-        errors_.push_back("#include nesting too deep (possible include cycle)");
+        errors_.push_back("#include nesting too deep (possible include cycle) at line "
+                          + std::to_string(peek().line) + ":" + std::to_string(peek().column));
         synchronize();
         return;
     }
@@ -161,12 +162,14 @@ void Parser::parse_hash_include(DemiModule& mod, int depth) {
         match(TokenType::OP_SEMI);  // trailing ';' optional
         inc.is_file = false;
         if (!library_resolver_) {
-            errors_.push_back("#include <" + inc.library + "." + inc.module_path + "> failed: no library resolver installed");
+            errors_.push_back("#include <" + inc.library + "." + inc.module_path + "> failed: no library resolver installed at line "
+                              + std::to_string(alias.line) + ":" + std::to_string(alias.column));
             return;
         }
         source = library_resolver_(inc.library, inc.module_path, &inc.library_version);
         if (source.empty()) {
-            errors_.push_back("#include <" + inc.library + "." + inc.module_path + "> failed: library module not found");
+            errors_.push_back("#include <" + inc.library + "." + inc.module_path + "> failed: library module not found at line "
+                              + std::to_string(alias.line) + ":" + std::to_string(alias.column));
             return;
         }
     } else if (match(TokenType::DELIM_LPAREN)) {
@@ -205,12 +208,14 @@ void Parser::parse_hash_include(DemiModule& mod, int depth) {
 
         }
         if (!include_resolver_) {
-            errors_.push_back("#include (\"" + str.string_value + "\") failed: no include resolver installed");
+            errors_.push_back("#include (\"" + str.string_value + "\") failed: no include resolver installed at line "
+                              + std::to_string(alias.line) + ":" + std::to_string(alias.column));
             return;
         }
         source = include_resolver_(str.string_value);
         if (source.empty()) {
-            errors_.push_back("#include (\"" + str.string_value + "\") failed: file not found or empty");
+            errors_.push_back("#include (\"" + str.string_value + "\") failed: file not found or empty at line "
+                              + std::to_string(alias.line) + ":" + std::to_string(alias.column));
             return;
         }
     } else {
@@ -270,7 +275,8 @@ std::vector<std::unique_ptr<DemiExternFunction>> Parser::parse_header() {
                         if (fn) out.push_back(std::move(fn));
                     } else {
                         errors_.push_back("Only 'fn' declarations are allowed inside a namespace (got '"
-                                          + peek().lexeme + "')");
+                                          + peek().lexeme + "') at line "
+                                          + std::to_string(peek().line) + ":" + std::to_string(peek().column));
                         advance();
                     }
                 }
@@ -282,10 +288,12 @@ std::vector<std::unique_ptr<DemiExternFunction>> Parser::parse_header() {
             } else if (match(TokenType::KW_INCLUDE)) {
                 // nested includes are not supported in headers (resolver
                 // depth applies to the top-level module)
-                errors_.push_back("Nested includes inside headers are not supported");
+                errors_.push_back("Nested includes inside headers are not supported at line "
+                                  + std::to_string(peek().line) + ":" + std::to_string(peek().column));
                 synchronize();
             } else {
-                errors_.push_back("Unexpected token in header: '" + peek().lexeme + "'");
+                errors_.push_back("Unexpected token in header: '" + peek().lexeme + "' at line "
+                                  + std::to_string(peek().line) + ":" + std::to_string(peek().column));
                 synchronize();
             }
         } catch (const std::runtime_error&) {

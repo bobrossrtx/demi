@@ -81,6 +81,7 @@ public:
     inline static bool debug = false;
     inline static bool trace = false;  // Runtime tracing enabled via .trace directive
     inline static bool verbose = false;  // Default to showing info messages
+    inline static int verbosity = 0;     // -v/-vv/-vvv depth (0..4, see diagnostics.hpp)
     inline static bool running_tests = false;
     inline static bool compile_only = false;  // Run without debug outputs
     inline static bool extended_registers = false;  // Show extended register output

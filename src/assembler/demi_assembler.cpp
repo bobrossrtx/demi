@@ -8,6 +8,7 @@
 #include "x86_backend.hpp"
 #include "../test/in_assembly_test_validator.hpp"
 #include "../debug/debug_handler.hpp"
+#include "../language/diagnostics.hpp"
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -147,7 +148,8 @@ std::vector<uint8_t> DemiAssembler::assemble_internal(const std::string& source,
 
     // Print backend warnings
     for (const auto& w : artifact.warnings) {
-        std::cerr << w << std::endl;
+        DemiLanguage::DiagnosticEngine::instance().warning(
+            DemiLanguage::DiagnosticCode::WARN_UNSIZED_MEMORY, w);
     }
 
     entry_address = 0;

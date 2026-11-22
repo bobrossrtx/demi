@@ -94,9 +94,9 @@ bool SemanticAnalyzer::analyze(DemiModule& module) {
 }
 
 void SemanticAnalyzer::error(size_t line, size_t col, const std::string& msg) {
-    std::stringstream ss;
-    ss << "[" << line << ":" << col << "] " << msg;
-    errors_.push_back({ss.str(), line, col});
+    // Message text stays position-free; the engine renders file:line:col
+    // from the structured fields (unknown positions stay silent).
+    errors_.push_back({msg, line, col});
 }
 
 // === Module-level declarations ===
