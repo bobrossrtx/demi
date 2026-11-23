@@ -210,6 +210,29 @@ std::vector<uint8_t> DISAToX86Compiler::compile_program(const std::vector<uint8_
         int80_used_ = false;
     }
 
+    // Pre-scan the bytecode for every CALL target so function boundaries
+    // are known BEFORE the linear walk reaches them (the walk emits the
+    // callee frame at each boundary; a target discovered mid-walk — e.g. a
+    // function placed before its caller, as with namespaced .dem functions
+    // after the entry trampoline — would otherwise be translated without
+    // its callee frame).
+    {
+        size_t pos = 0;
+        while (pos < disa_bytecode.size()) {
+            uint8_t op = disa_bytecode[pos];
+            size_t len = get_instruction_length(op, disa_bytecode.data(), pos, disa_bytecode.size());
+            if (len == 0) len = 1;
+            if (op == static_cast<uint8_t>(Opcode::CALL) && pos + 5 <= disa_bytecode.size()) {
+                uint32_t target = static_cast<uint32_t>(disa_bytecode[pos + 1]) |
+                                  (static_cast<uint32_t>(disa_bytecode[pos + 2]) << 8) |
+                                  (static_cast<uint32_t>(disa_bytecode[pos + 3]) << 16) |
+                                  (static_cast<uint32_t>(disa_bytecode[pos + 4]) << 24);
+                call_target_addresses[static_cast<size_t>(target)] = true;
+            }
+            pos += len;
+        }
+    }
+
     emit_function_prologue();
 
     // Emit data initialization for the entire bytecode (code + data)

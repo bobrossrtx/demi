@@ -1,0 +1,29 @@
+// test_namespaces.dem — namespace scoping, prefixed calls, privacy
+#include Console = <stdlib.io.console>;
+
+namespace outer {
+    namespace inner {
+        pub fn deep() -> i32 {
+            return 99;
+        }
+    }
+    pub fn mid() -> i32 {
+        return inner.deep() + 1;
+    }
+    fn hidden() -> i32 {
+        return 5;
+    }
+    pub fn uses_hidden() -> i32 {
+        return hidden();   // same-namespace bare call
+    }
+}
+
+pub fn main() -> i32 {
+    Console.print_int(outer.mid());
+    Console.print_i32(32);
+    Console.print_int(outer.inner.deep());
+    Console.print_i32(32);
+    Console.print_int(outer.uses_hidden());
+    Console.print_i32(10);
+    return 0;
+}

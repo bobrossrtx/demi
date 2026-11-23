@@ -5,6 +5,7 @@
 
 ; console.print(s_vm) — print a NUL-terminated string
 .global console_print
+.function console_print
 console_print:
     MOV R8, RDI
     ADD R8, R15             ; host pointer for the length scan
@@ -23,6 +24,7 @@ console_print_emit:
 
 ; console.println(s_vm) — print a string, then a newline
 .global console_println
+.function console_println
 console_println:
     MOV R8, RDI
     ADD R8, R15
@@ -43,10 +45,15 @@ console_println_emit:
     XOR EAX, EAX
     RET
 
-; console.print_int(n) — signed decimal
+; console.print_int(n) — signed decimal. n arrives as a 32-bit i32
+; zero-extended in RDI: bit 31 is the sign. Rotate the sign bit into RAX's
+; high bit so TEST/NEG operate on the true 64-bit two's-complement value.
 .global console_print_int
+.function console_print_int
 console_print_int:
     MOV RAX, RDI
+    SHL RAX, 32
+    SAR RAX, 32
     LEA R9, [stdlib_numbuf] ; host address; fill digits from the end
     ADD R9, 20
     MOV byte [R9], 0
@@ -81,6 +88,7 @@ console_print_int_emit:
 
 ; console.print_i32(n) — low byte of n as one raw character
 .global console_print_i32
+.function console_print_i32
 console_print_i32:
     SUB RSP, 16
     MOV [RSP], EDI          ; low byte is the character (write 4, emit 1)
@@ -93,6 +101,7 @@ console_print_i32:
 
 ; console.print_hex(n) — 8 uppercase hex digits
 .global console_print_hex
+.function console_print_hex
 console_print_hex:
     MOV RAX, RDI
     LEA R9, [stdlib_numbuf]
@@ -120,6 +129,29 @@ console_print_hex_store:
     XOR EAX, EAX
     RET
 
+; console.print_bool(v) — prints "true" or "false" from the library's
+; own data section (host addresses, no r15 translation needed).
+.global console_print_bool
+.function console_print_bool
+console_print_bool:
+    TEST EDI, EDI
+    JZ console_print_bool_false
+    LEA RSI, [console_true]
+    MOV RDX, 4
+    JMP console_print_bool_go
+console_print_bool_false:
+    LEA RSI, [console_false]
+    MOV RDX, 5
+console_print_bool_go:
+    ; stdlib_emit(host, len) — rdi=len, rsi=host
+    MOV RDI, RDX
+    CALL stdlib_emit
+    XOR EAX, EAX
+    RET
+
+
 .data
 stdlib_nl:  DB 10, 0
 stdlib_numbuf: RESB 32
+console_true:  DB 116, 114, 117, 101, 0      ; "true"
+console_false: DB 102, 97, 108, 115, 101, 0  ; "false"

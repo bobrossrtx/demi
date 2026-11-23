@@ -693,15 +693,64 @@ DemiType SemanticAnalyzer::analyze_call(DemiExpr& expr) {
         return DemiType(TypeKind::Primitive, "i32");
     }
 
-    // Dotted calls (e.g. console.println, test.Function, c.inc): resolve in
-    // order — (1) declared dotted function (library extern, namespaced
-    // function, or class method), (2) instance method on a class-typed
-    // variable, (3) error.
+    // Dotted calls (e.g. console.println, test.Function, c.inc, and the
+    // multi-segment outer.inner.deep): flatten the left chain to a dotted
+    // path, resolve in order — (1) declared dotted function (library
+    // extern, namespaced function, or class method), (2) instance method
+    // on a class-typed variable, (3) error. The flattened obj is written
+    // back as a single Identifier so codegen sees obj.method.
     if (expr.left->kind == DemiExpr::Kind::Member) {
+        // Flatten: walk to the leftmost identifier collecting segments.
+        std::vector<std::string> segments;
+        DemiExpr* node = expr.left.get();
+        while (node && node->kind == DemiExpr::Kind::Member) {
+            segments.push_back(node->literal);
+            node = node->left.get();
+        }
+        if (node && node->kind == DemiExpr::Kind::Identifier) {
+            segments.push_back(node->literal);
+            std::string obj_name;
+            for (size_t i = segments.size(); i-- > 1;) {
+                obj_name += segments[i];
+                if (i > 1) obj_name += ".";
+            }
+            // Rewrite to a ONE-LEVEL member: Identifier(flattened obj)
+            // . method — the codegen and the resolution below both expect
+            // the obj.method shape. make_identifier puts its argument in
+            // `literal`, so reuse it for both nodes.
+            auto obj_node = DemiExpr::make_identifier(obj_name);
+            obj_node->line = expr.left->line;
+            obj_node->column = expr.left->column;
+            auto member_node = DemiExpr::make_identifier(segments[0]);
+            member_node->kind = DemiExpr::Kind::Member;
+            member_node->left = std::move(obj_node);
+            expr.left = std::move(member_node);
+        }
         if (expr.left->left && expr.left->left->kind == DemiExpr::Kind::Identifier) {
             const std::string& obj_name = expr.left->left->literal;
             std::string dotted = obj_name + "." + expr.left->literal;
             Symbol* sym = symbols_.lookup(dotted);
+            // Relative namespace resolution: `inner.deep()` called from
+            // outer.mid() resolves to outer.inner.deep — try each prefix of
+            // the current function's namespace chain.
+            if ((!sym || sym->kind != SymbolKind::Function) && current_function_) {
+                const std::string& cfn = current_function_->name;
+                for (size_t pos = cfn.find('.'); pos != std::string::npos;
+                     pos = cfn.find('.', pos + 1)) {
+                    std::string qualified = cfn.substr(0, pos + 1) + dotted;
+                    Symbol* q = symbols_.lookup(qualified);
+                    if (q && q->kind == SymbolKind::Function) {
+                        dotted = qualified;
+                        // Split the qualified name back into obj + method
+                        // so the codegen's member path reconstructs it.
+                        size_t split = qualified.rfind('.');
+                        expr.left->left->literal = qualified.substr(0, split);
+                        expr.left->literal = qualified.substr(split + 1);
+                        sym = q;
+                        break;
+                    }
+                }
+            }
             // Overridden extern: the aliased name routes to the program's
             // replacement implementation.
             {

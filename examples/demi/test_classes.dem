@@ -1,0 +1,29 @@
+// test_classes.dem — classes: fields, methods, self, constructors
+#include Console = <stdlib.io.console>;
+
+class Accumulator {
+    private total: i32;
+    private step: i32;
+
+    pub fn init(s: i32) {
+        self.total = 0;
+        self.step = s;
+    }
+    pub fn add() -> i32 {
+        self.total = self.total + self.step;
+        return self.total;
+    }
+    pub fn get() -> i32 {
+        return self.total;
+    }
+}
+
+pub fn main() -> i32 {
+    let a = Accumulator { total: 0, step: 0 };
+    a.init(3);
+    a.add();
+    a.add();
+    Console.print_int(a.get());   // 6
+    Console.print_i32(10);
+    return 0;
+}

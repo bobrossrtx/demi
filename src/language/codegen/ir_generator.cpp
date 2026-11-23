@@ -244,6 +244,10 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
     }
     
     CodegenResult result;
+    if (getenv("DEMI_INC_DEBUG")) {
+        for (const auto& [name, off] : symbols_)
+            fprintf(stderr, "[sym] %s = %u\n", name.c_str(), off);
+    }
     result.bytecode = std::move(code_);
     result.entry_label = "main";
     result.symbol_offsets = std::move(symbols_);
@@ -1040,6 +1044,20 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                         if (expr.left->left->expr_type &&
                             expr.left->left->expr_type->kind == TypeKind::Struct) {
                             vm_name = expr.left->left->expr_type->name + "." + method;
+                        } else if (!symbols_.count(vm_name) && current_func_.find('.') != std::string::npos) {
+                            // Relative namespace: inner.deep called from
+                            // outer.mid → try each prefix of the caller's
+                            // namespace chain.
+                            const std::string& cfn = current_func_;
+                            for (size_t pos = cfn.find('.'); pos != std::string::npos;
+                                 pos = cfn.find('.', pos + 1)) {
+                                std::string qualified = cfn.substr(0, pos + 1) + vm_name;
+                                if (symbols_.count(qualified)) {
+                                    vm_name = qualified;
+                                    expr.left->left->literal = qualified.substr(0, pos);
+                                    break;
+                                }
+                            }
                         }
                         // Semantic validated the method; emit unconditionally —
                         // pending_calls_ resolves forward references (methods

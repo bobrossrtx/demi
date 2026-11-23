@@ -2,8 +2,12 @@
 // Implemented in stdlib/src/mem.asm, exported by libdemi_stdlib.so.
 
 namespace mem {
-    // Copy n bytes from src to dst. Returns dst.
+    // Copy n bytes from src to dst; returns dst.
     fn copy(dst: i32, src: i32, n: i32) -> i32;
-    // Zero n bytes starting at addr.
+    // Fill n bytes at addr with 0.
     fn zero(addr: i32, n: i32) -> void;
+    // Fill n bytes at addr with the low byte of val.
+    fn set(addr: i32, val: i32, n: i32) -> void;
+    // Compare n bytes: 0 equal, <0 when a<b, >0 when a>b (unsigned bytes).
+    fn compare(a: i32, b: i32, n: i32) -> i32;
 }

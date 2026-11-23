@@ -2053,6 +2053,11 @@ public:
                 print_compile_detail(fmt::format("[DEM] input            : {}", Config::assembly_file));
                 print_compile_detail(fmt::format("[DEM] bytecode size    : {} bytes", result.bytecode.size()));
             }
+            if (getenv("DEMI_DUMP_BC")) {
+                std::ofstream bc("/tmp/opencode/prog.bc", std::ios::binary);
+                bc.write(reinterpret_cast<const char*>(result.bytecode.data()),
+                         static_cast<std::streamsize>(result.bytecode.size()));
+            }
             // Native compilation (--compile) or VM execution
             if (Config::compile_only) {
                 std::string output_name = Config::output_name.empty()

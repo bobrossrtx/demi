@@ -2,6 +2,19 @@
 // Implemented in stdlib/src/str.asm, exported by libdemi_stdlib.so.
 
 namespace str {
-    // Length in bytes of the NUL-terminated string at addr.
-    fn len(addr: i32) -> i32;
+    // Length of a NUL-terminated string, in bytes.
+    fn len(s: str) -> i32;
+    // Byte-wise comparison: 0 equal, <0 when a<b, >0 when a>b.
+    fn cmp(a: str, b: str) -> i32;
+    // Equality test: 1 when the strings are identical, else 0.
+    fn eq(a: str, b: str) -> i32;
+    // Copy src (including the NUL) into dst; returns dst.
+    fn copy(dst: str, src: str) -> str;
+    // Append b after a into dst (room for len(a)+len(b)+1 required);
+    // returns dst.
+    fn concat(dst: str, a: str, b: str) -> str;
+    // The i-th byte of s (0 when i is past the NUL terminator).
+    fn char_at(s: str, i: i32) -> i32;
+    // Parse a signed decimal integer; 0 when no digits are present.
+    fn to_int(s: str) -> i64;
 }

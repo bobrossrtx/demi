@@ -325,6 +325,10 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
     // Collect function entry instruction indices
     std::unordered_map<uint64_t, std::string> function_entries; // instruction_index -> name
     for (const auto& symbol : program.symbols) {
+        if (getenv("DASM_SIZE_DEBUG") && symbol.name.find("abs") != std::string::npos)
+            fprintf(stderr, "[entries] sym %s abi=%d defined=%d sect=%d off=%u\n",
+                    symbol.name.c_str(), (int)symbol.abi_function, (int)symbol.defined,
+                    (int)symbol.section, symbol.offset);
         if (symbol.abi_function && symbol.defined && symbol.section == IRSectionKind::Text) {
             // The entry point (e.g. _start) is invoked by the kernel, not via CALL,
             // so it must not receive a frame-pointer prologue or LEAVE epilogue —
@@ -352,14 +356,24 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
     // causing LEAVE to be emitted for RETs in non-function code.
     std::unordered_map<uint64_t, std::string> instruction_function;
     {
-        // A function's extent ends at its own RET — LEAVE pairs with the
-        // prologue pushed at entry, so anything after the RET belongs to
-        // top-level code again (next function starts fresh).
+        // A function's extent runs from its entry to the NEXT function's
+        // entry (multiple RETs are common — early returns + a fall-through
+        // return — and every one of them needs the LEAVE that pairs with
+        // the entry prologue). Stop at the first RET *after* which no
+        // instruction of this function follows: i.e. at the next entry or
+        // end of text.
+        std::vector<size_t> entries;
         for (const auto& [entry_idx, fname] : function_entries) {
-            for (size_t i = entry_idx; i < program.instructions.size(); ++i) {
+            entries.push_back(entry_idx);
+        }
+        std::sort(entries.begin(), entries.end());
+        for (size_t e = 0; e < entries.size(); ++e) {
+            const size_t start = entries[e];
+            const size_t end = (e + 1 < entries.size()) ? entries[e + 1]
+                                                        : program.instructions.size();
+            for (size_t i = start; i < end; ++i) {
                 if (program.instructions[i].section != IRSectionKind::Text) continue;
-                instruction_function[i] = fname;
-                if (program.instructions[i].mnemonic == "RET") break;
+                instruction_function[i] = function_entries.at(start);
             }
         }
     }
@@ -423,6 +437,12 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
     }
 
     std::vector<IRRelocation> text_relocations;
+
+    if (getenv("DASM_SIZE_DEBUG")) {
+        fprintf(stderr, "[emit] function_entries=%zu\n", function_entries.size());
+        for (const auto& [idx, nm] : function_entries)
+            fprintf(stderr, "[emit] entry idx=%zu name=%s\n", idx, nm.c_str());
+    }
 
     for (size_t instruction_index = 0; instruction_index < program.instructions.size(); ++instruction_index) {
         const auto& instruction = program.instructions[instruction_index];
@@ -1545,6 +1565,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
                 }
                 return true;
             }
+            errors.push_back("x86 backend: unsupported CMP operand combination");
             return false;
         };
 
@@ -1607,21 +1628,44 @@ EncodedInstructionResult X86Backend::encode_instruction(
             if (src.kind == IROperandKind::Register) {
                 const auto src_reg = encode_register_id(std::get<IRRegisterOperand>(src.value).name);
                 if (!src_reg) { errors.push_back("bad src register in CMP"); return false; }
-                if (is_64bit_mode()) result.bytes.push_back(0x48);
+                // Extended registers (R8-R15) need REX.R (src) and REX.B
+                // (dst) — a hardcoded 0x48 silently drops both.
+                result.bytes.push_back(compute_rex(is_64bit_mode(), src_reg, dst_reg));
                 result.bytes.push_back(0x39);
                 result.bytes.push_back(static_cast<uint8_t>(0xC0 | ((*src_reg & 0x7) << 3) | (dst_reg & 0x7)));
                 return true;
             }
             if (src.kind == IROperandKind::Immediate) {
                 const int64_t imm = std::get<IRImmediateOperand>(src.value).value;
-                if (is_64bit_mode()) result.bytes.push_back(0x48);
+                if (getenv("DASM_SIZE_DEBUG")) {
+                    std::string nm = std::get<IRRegisterOperand>(dst.value).name;
+                    fprintf(stderr, "[cmp] reg-imm dst=%s imm=%lld is8=%d\n", nm.c_str(),
+                            (long long)imm,
+                            (int)(operand_size_from_reg(nm) == 1));
+                }
+                // 8-bit registers (AL, R8B, …) use the 0x80 /7 form with no
+                // REX.W — the 0x83 form reads 8 bytes and would test stale
+                // upper bits.
+                const bool is_8bit = operand_size_from_reg(
+                    std::get<IRRegisterOperand>(dst.value).name) == 1;
+                if (is_8bit) {
+                    // CMP r/m8, imm8: opcode 0x80 /7, no REX.W (REX.B for
+                    // extended byte registers).
+                    result.bytes.push_back(compute_rex(false, std::nullopt, dst_reg));
+                    result.bytes.push_back(0x80);
+                    result.bytes.push_back(static_cast<uint8_t>(0xF8 | (dst_reg & 0x7)));
+                    result.bytes.push_back(static_cast<uint8_t>(static_cast<int8_t>(imm)));
+                    return true;
+                }
+                // /7 form: dst_reg is the rm — extended regs need REX.B
+                result.bytes.push_back(compute_rex(is_64bit_mode(), std::nullopt, dst_reg));
                 if (fits_i8(imm)) {
                     result.bytes.push_back(0x83);
-                    result.bytes.push_back(static_cast<uint8_t>(0xF8 | dst_reg));
+                    result.bytes.push_back(static_cast<uint8_t>(0xF8 | (dst_reg & 0x7)));
                     result.bytes.push_back(static_cast<uint8_t>(static_cast<int8_t>(imm)));
                 } else {
                     result.bytes.push_back(0x81);
-                    result.bytes.push_back(static_cast<uint8_t>(0xF8 | dst_reg));
+                    result.bytes.push_back(static_cast<uint8_t>(0xF8 | (dst_reg & 0x7)));
                     append_u32(result.bytes, static_cast<uint32_t>(imm));
                 }
                 return true;
@@ -2016,15 +2060,16 @@ EncodedInstructionResult X86Backend::encode_instruction(
         const auto& src = inst.operands[1];
         const uint8_t subcode = mnemonic == "MOVSX" ? 0xBE : 0xB6;
 
-        // MOVSX/MOVZX reg, reg
+        // MOVSX/MOVZX reg, reg — the DESTINATION is the reg field, the
+        // SOURCE is the rm field.
         if (dst.kind == IROperandKind::Register && src.kind == IROperandKind::Register) {
             const auto d = encode_register_id(std::get<IRRegisterOperand>(dst.value).name);
             const auto s = encode_register_id(std::get<IRRegisterOperand>(src.value).name);
             if (!d || !s) { errors.push_back("bad register in " + inst.mnemonic); return result; }
-            if (is_64bit_mode()) result.bytes.push_back(compute_rex(true, s, d));
+            if (is_64bit_mode()) result.bytes.push_back(compute_rex(true, d, s));
             result.bytes.push_back(0x0F);
             result.bytes.push_back(subcode);
-            result.bytes.push_back(static_cast<uint8_t>(0xC0 | ((*s & 0x7) << 3) | (*d & 0x7)));
+            result.bytes.push_back(static_cast<uint8_t>(0xC0 | ((*d & 0x7) << 3) | (*s & 0x7)));
             return result;
         }
         // MOVSX/MOVZX reg, [mem] — encoding: [REX] 0F B6/B7 modrm...

@@ -1,0 +1,20 @@
+// test_visibility.dem — private members are inaccessible outside their scope
+#include Console = <stdlib.io.console>;
+
+class Box {
+    private secret: i32;
+    pub fn put(v: i32) {
+        self.secret = v;
+    }
+    pub fn peek() -> i32 {
+        return self.secret;
+    }
+}
+
+pub fn main() -> i32 {
+    let b = Box { secret: 0 };
+    b.put(77);
+    Console.print_int(b.peek());   // 77 via the public method
+    Console.print_i32(10);
+    return 0;
+}

@@ -109,6 +109,7 @@ void LoweringContext::lower_instruction(const Instruction& instruction, IRProgra
 }
 
 void LoweringContext::lower_directive(const Directive& directive, IRProgram& ir_program) {
+    if (getenv("DASM_SIZE_DEBUG")) fprintf(stderr, "[lower-dir] '%s' args=%zu\n", directive.name.c_str(), directive.arguments.size());
     if (directive.name == ".text" || directive.name == ".data" || directive.name == ".bss" ||
         directive.name == "section" || directive.name == ".section") {
         if (directive.name == ".text" || directive.name == ".data" || directive.name == ".bss") {
@@ -162,7 +163,23 @@ void LoweringContext::lower_directive(const Directive& directive, IRProgram& ir_
                             sym.is_function = true;
                             sym.abi_function = true;
                         }
-                        // @object is the default (already STT_OBJECT via section check)
+                        break;
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    if (directive.name == "function" || directive.name == ".function") {
+        // .function name — mark the symbol as an ABI function: the backend
+        // emits the frame-pointer prologue/epilogue pair around it.
+        if (!directive.arguments.empty()) {
+            if (auto name_ident = dynamic_cast<const IdentifierExpression*>(directive.arguments[0].get())) {
+                for (auto& sym : ir_program.symbols) {
+                    if (sym.name == name_ident->name) {
+                        sym.is_function = true;
+                        sym.abi_function = true;
                         break;
                     }
                 }

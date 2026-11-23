@@ -31,6 +31,10 @@ TESTS=(
   "point|30"
   "classes|Counter: 510"
   "dynamics|chained: 16"
+  "test_namespaces|100 99 5"
+  "test_classes|6"
+  "test_visibility|77"
+  "stdlib_showcase|cmp_mem=0"
 )
 
 mkdir -p "$BIN_DIR"
