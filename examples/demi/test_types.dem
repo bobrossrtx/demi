@@ -1,0 +1,46 @@
+// test_types.dem — the type system: builtin methods, inference, user types
+//
+// Expected Output:
+//   4 8
+//   1 -15 101 42
+//   7 65 30
+
+#include Console = <stdlib.io.console>;
+
+type Vec2 {
+    x: <int>;
+    y: <int>;
+}
+
+pub fn main() -> i32 {
+    // Inference: both a and b are strings
+    let a: <string> = "test";
+    let b = "mystring";
+
+    // Builtin string methods
+    Console.print_int(a.len());
+    Console.print_i32(32);
+    Console.print_int(b.len());
+    Console.print_i32(10);
+
+    Console.print_int(a.eq("test"));
+    Console.print_i32(32);
+    Console.print_int(a.cmp("world"));
+    Console.print_i32(32);
+    Console.print_int(a.char_at(1));
+    Console.print_i32(32);
+    Console.print_int("42".to_int());
+    Console.print_i32(10);
+
+    // User-defined type + aliases + inference
+    let count: uint = 7;
+    let code: char = 65;
+    let v = Vec2 { x: 10, y: 20 };
+    Console.print_int(count);
+    Console.print_i32(32);
+    Console.print_int(code);
+    Console.print_i32(32);
+    Console.print_int(v.x + v.y);
+    Console.print_i32(10);
+    return 0;
+}

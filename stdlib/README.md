@@ -107,6 +107,20 @@ Callees preserve r14/r15 and touch only caller-saved registers. In VM mode
 the engine registers its stdout emitter in the ABI block; in native builds
 the compiled program passes r14 = NULL and r15 = the VM memory base.
 
+## Builtin-type methods
+
+Values of builtin types expose library functions as methods — always
+available, no include required. The receiver becomes argument 0:
+
+```demi
+let a = "hello";
+a.len();          // 5   (str_len)
+a.eq("world");    // 0   (str_eq)
+a.cmp("hi");      // compares byte-wise (str_cmp)
+a.char_at(1);     // 101 (str_char_at)
+"42".to_int();    // 42  (str_to_int)
+```
+
 ## Module reference
 
 | Module | Functions |

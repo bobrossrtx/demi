@@ -38,6 +38,7 @@ void Lexer::init_keywords() {
     keywords_["include"]  = TokenType::KW_INCLUDE;
     keywords_["namespace"] = TokenType::KW_NAMESPACE;
     keywords_["class"]    = TokenType::KW_CLASS;
+    keywords_["type"]     = TokenType::KW_TYPE;
     keywords_["private"]  = TokenType::KW_PRIVATE;
     keywords_["self"]     = TokenType::KW_SELF;
 
@@ -362,6 +363,7 @@ const char* token_type_name(TokenType type) {
         case TokenType::KW_AS: return "as";
         case TokenType::KW_INCLUDE: return "include";
         case TokenType::KW_CLASS: return "class";
+        case TokenType::KW_TYPE: return "type";
         case TokenType::KW_PRIVATE: return "private";
         case TokenType::KW_SELF: return "self";
         case TokenType::KW_NAMESPACE: return "namespace";

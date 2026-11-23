@@ -85,6 +85,16 @@ private:
     // Overridden extern call names → the program function replacing them
     // ([override] of a library function).
     std::unordered_map<std::string, std::string> override_aliases_;
+    // Builtin-type method declarations: "string.len" → params/return +
+    // the owning library + native export. Resolved through the same
+    // instance-method path as class methods; dispatched as externs.
+    struct BuiltinMethod {
+        std::vector<std::pair<std::string, std::unique_ptr<DemiType>>> params;
+        std::unique_ptr<DemiType> return_type;
+        std::string library;
+        std::string symbol;
+    };
+    std::unordered_map<std::string, BuiltinMethod> builtin_methods_;
     
     void error(size_t line, size_t col, const std::string& msg);
     

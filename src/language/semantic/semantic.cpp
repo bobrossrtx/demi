@@ -95,6 +95,77 @@ void populate_builtins(SymbolTable& symbols) {
 
 SemanticAnalyzer::SemanticAnalyzer() {
     populate_builtins(symbols_);
+
+    // Builtin-type methods — always available, no include needed. Each
+    // entry maps to a stdlib export; the receiver becomes argument 0.
+    auto prim = [](const std::string& n) {
+        return std::make_unique<DemiType>(TypeKind::Primitive, n);
+    };
+    auto str_t = []() { return std::make_unique<DemiType>(TypeKind::Slice, "string"); };
+
+    // string.len() -> i32
+    {
+        BuiltinMethod m;
+        m.return_type = prim("i32");
+        m.library = "stdlib";
+        m.symbol = "str_len";
+        builtin_methods_["string.len"] = std::move(m);
+    }
+    // string.eq(other) -> i32
+    {
+        BuiltinMethod m;
+        m.params.emplace_back("other", str_t());
+        m.return_type = prim("i32");
+        m.library = "stdlib";
+        m.symbol = "str_eq";
+        builtin_methods_["string.eq"] = std::move(m);
+    }
+    // string.cmp(other) -> i32
+    {
+        BuiltinMethod m;
+        m.params.emplace_back("other", str_t());
+        m.return_type = prim("i32");
+        m.library = "stdlib";
+        m.symbol = "str_cmp";
+        builtin_methods_["string.cmp"] = std::move(m);
+    }
+    // string.copy() -> str (a fresh copy needs a destination — copy into
+    // a caller-provided buffer instead: copy_into(dst))
+    {
+        BuiltinMethod m;
+        m.params.emplace_back("dst", str_t());
+        m.return_type = str_t();
+        m.library = "stdlib";
+        m.symbol = "str_copy";
+        builtin_methods_["string.copy_into"] = std::move(m);
+    }
+    // string.concat_into(dst, other) -> str
+    {
+        BuiltinMethod m;
+        m.params.emplace_back("dst", str_t());
+        m.params.emplace_back("other", str_t());
+        m.return_type = str_t();
+        m.library = "stdlib";
+        m.symbol = "str_concat";
+        builtin_methods_["string.concat_into"] = std::move(m);
+    }
+    // string.char_at(i) -> i32
+    {
+        BuiltinMethod m;
+        m.params.emplace_back("i", prim("i32"));
+        m.return_type = prim("i32");
+        m.library = "stdlib";
+        m.symbol = "str_char_at";
+        builtin_methods_["string.char_at"] = std::move(m);
+    }
+    // string.to_int() -> i32
+    {
+        BuiltinMethod m;
+        m.return_type = prim("i32");
+        m.library = "stdlib";
+        m.symbol = "str_to_int";
+        builtin_methods_["string.to_int"] = std::move(m);
+    }
 }
 
 bool SemanticAnalyzer::analyze(DemiModule& module) {
@@ -103,6 +174,8 @@ bool SemanticAnalyzer::analyze(DemiModule& module) {
     
     resolve_dynamic_overrides(module);
     declare_module_symbols(module);
+
+
     
     for (auto& func : module.functions) {
         // Track the enclosing class for private-member visibility: methods
@@ -331,6 +404,23 @@ void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
                 error(method->line, method->column, "Duplicate function: " + s.name);
             }
         }
+    }
+
+    // Builtin-type methods ("string.len") become extern declarations so
+    // the IR assigns dispatch ids and the engine binds them from their
+    // library. The receiver travels as argument 0 at the call site.
+    for (const auto& [name, bm] : builtin_methods_) {
+        auto ext = std::make_unique<DemiExternFunction>();
+        ext->name = name;
+        ext->symbol = bm.symbol;
+        ext->library = bm.library;
+        for (auto& p : bm.params) {
+            ext->params.emplace_back(p.first, std::make_unique<DemiType>(*p.second));
+        }
+        ext->return_type = bm.return_type
+            ? std::make_unique<DemiType>(*bm.return_type)
+            : std::make_unique<DemiType>(TypeKind::Void);
+        mod.extern_functions.push_back(std::move(ext));
     }
 
     // Declare extern functions from .demh includes — keyed by their dotted
@@ -700,6 +790,22 @@ DemiType SemanticAnalyzer::analyze_call(DemiExpr& expr) {
     // on a class-typed variable, (3) error. The flattened obj is written
     // back as a single Identifier so codegen sees obj.method.
     if (expr.left->kind == DemiExpr::Kind::Member) {
+        // Literal receivers: "42".to_int(), "abc".len() — the string type
+        // applies to the literal; dispatched as a builtin method.
+        if (expr.left->left && expr.left->left->kind == DemiExpr::Kind::LiteralString) {
+            expr.left->left->expr_type =
+                std::make_unique<DemiType>(TypeKind::Slice, "string");
+            auto bm = builtin_methods_.find("string." + expr.left->literal);
+            if (bm != builtin_methods_.end()) {
+                expr.builtin_method = bm->first;
+                for (auto& arg : expr.args) analyze_expr(*arg);
+                if (bm->second.return_type) {
+                    expr.expr_type = std::make_unique<DemiType>(*bm->second.return_type);
+                    return *bm->second.return_type;
+                }
+                return DemiType(TypeKind::Void);
+            }
+        }
         // Flatten: walk to the leftmost identifier collecting segments.
         std::vector<std::string> segments;
         DemiExpr* node = expr.left.get();
@@ -769,6 +875,42 @@ DemiType SemanticAnalyzer::analyze_call(DemiExpr& expr) {
             // Instance-method shape first: obj is a class-typed variable —
             // method visibility follows `pub`/`private` on the method.
             Symbol* inst = symbols_.lookup(obj_name);
+            // Literal receivers ("42".to_int()): the string type applies.
+            if (!inst && expr.left->left->kind == DemiExpr::Kind::LiteralString) {
+                // The codegen reads the receiver's TYPE from expr_type.
+                expr.left->left->expr_type =
+                    std::make_unique<DemiType>(TypeKind::Slice, "string");
+                auto bm = builtin_methods_.find("string." + expr.left->literal);
+                if (bm != builtin_methods_.end()) {
+                    expr.builtin_method = bm->first;
+                    for (auto& arg : expr.args) analyze_expr(*arg);
+                    if (bm->second.return_type) {
+                        expr.expr_type = std::make_unique<DemiType>(*bm->second.return_type);
+                        return *bm->second.return_type;
+                    }
+                    return DemiType(TypeKind::Void);
+                }
+                inst = nullptr;  // not a builtin method after all
+            }
+            // Builtin-type methods (a.len() on a string): resolved through
+            // builtin_methods_ and dispatched as library externs with the
+            // receiver as argument 0.
+            if (inst && inst->type && !inst->type->name.empty()) {
+                auto bm = builtin_methods_.find(inst->type->name + "." + expr.left->literal);
+                if (bm != builtin_methods_.end()) {
+                    // Mark the canonical dispatch name for the codegen and
+                    // bind the receiver's type (self = R0).
+                    expr.builtin_method = bm->first;
+                    expr.left->left->expr_type =
+                        std::make_unique<DemiType>(*inst->type);
+                    for (auto& arg : expr.args) analyze_expr(*arg);
+                    if (bm->second.return_type) {
+                        expr.expr_type = std::make_unique<DemiType>(*bm->second.return_type);
+                        return *bm->second.return_type;
+                    }
+                    return DemiType(TypeKind::Void);
+                }
+            }
             bool instance_call = inst && inst->type && inst->type->kind == TypeKind::Struct;
             if (sym && sym->kind == SymbolKind::Function && !instance_call) {
                 // Declared dotted function: library extern or namespaced
@@ -931,7 +1073,8 @@ bool SemanticAnalyzer::is_arithmetic(const DemiType& t) {
     return t.kind == TypeKind::Primitive && 
            (t.name == "i8" || t.name == "i16" || t.name == "i32" || t.name == "i64" ||
             t.name == "u8" || t.name == "u16" || t.name == "u32" || t.name == "u64" ||
-            t.name == "f32" || t.name == "f64");
+            t.name == "f32" || t.name == "f64" ||
+            t.name == "char");   // a char is a small integer (codepoint)
 }
 
 bool SemanticAnalyzer::is_comparable(const DemiType& t) {

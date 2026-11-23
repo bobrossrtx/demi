@@ -85,6 +85,9 @@ private:
     void parse_program_namespace(DemiModule& mod);
     // `class C { fields; methods; }` — a DemiStruct with is_class set.
     std::unique_ptr<DemiStruct> parse_class(bool is_pub);
+    // `type T { field: <i32>; ... }` — a data-only type (fields, no
+    // methods); identical to a struct after parsing.
+    std::unique_ptr<DemiStruct> parse_type_decl(bool is_pub);
     // Header-body parser: namespace blocks + bodyless fn declarations
     std::vector<std::unique_ptr<DemiExternFunction>> parse_header();
     std::unique_ptr<DemiExternFunction> parse_extern_fn(const std::string& ns_prefix);

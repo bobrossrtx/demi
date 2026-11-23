@@ -110,6 +110,8 @@ std::unique_ptr<DemiModule> Parser::parse() {
                 mod->structs.push_back(parse_struct(false));
             } else if (check(TokenType::KW_CLASS)) {
                 mod->structs.push_back(parse_class(false));
+            } else if (check(TokenType::KW_TYPE)) {
+                mod->structs.push_back(parse_type_decl(false));
             } else if (check(TokenType::KW_ENUM)) {
                 mod->enums.push_back(parse_enum(false));
             } else {
@@ -415,6 +417,8 @@ void Parser::parse_program_namespace(DemiModule& mod) {
                 mod.structs.push_back(parse_struct(false));
             } else if (check(TokenType::KW_CLASS)) {
                 mod.structs.push_back(parse_class(false));
+            } else if (check(TokenType::KW_TYPE)) {
+                mod.structs.push_back(parse_type_decl(false));
             } else if (check(TokenType::KW_ENUM)) {
                 mod.enums.push_back(parse_enum(false));
             } else {
@@ -540,7 +544,15 @@ std::pair<std::string, std::unique_ptr<DemiType>> Parser::parse_param() {
 std::unique_ptr<DemiType> Parser::parse_type() {
     std::string name;
     TypeKind kind = TypeKind::Primitive;
-    
+
+    // Bracketed type form: <i32>, <string>, <MyType> — sugar for the bare
+    // name; the angle brackets are cosmetic.
+    if (match(TokenType::OP_LT)) {
+        auto inner = parse_type();
+        consume(TokenType::OP_GT, "Expected '>' to close the type");
+        return parse_type_suffix(std::move(inner));
+    }
+
     if (match_any({TokenType::TYPE_I8, TokenType::TYPE_I16, TokenType::TYPE_I32, TokenType::TYPE_I64,
                    TokenType::TYPE_U8, TokenType::TYPE_U16, TokenType::TYPE_U32, TokenType::TYPE_U64,
                    TokenType::TYPE_F32, TokenType::TYPE_F64, TokenType::TYPE_BOOL, TokenType::TYPE_VOID,
@@ -548,10 +560,19 @@ std::unique_ptr<DemiType> Parser::parse_type() {
         name = previous().lexeme;
         if (name == "void") kind = TypeKind::Void;
         else if (name == "string") kind = TypeKind::Slice;
+    } else if (check(TokenType::IDENTIFIER) &&
+               (peek().lexeme == "int" || peek().lexeme == "uint" ||
+                peek().lexeme == "char")) {
+        // Friendly aliases: int → i32, uint → u32, char → i32 (a codepoint).
+        Token id = advance();
+        name = id.lexeme;
+        if (name == "int") name = "i32";
+        else if (name == "uint") name = "u32";
+        else if (name == "char") { name = "char"; kind = TypeKind::Primitive; }
     } else {
         Token id = consume(TokenType::IDENTIFIER, "Expected type name");
         name = id.lexeme;
-        kind = TypeKind::Struct; // Assume struct type — semantic pass resolves
+        kind = TypeKind::Struct; // Assume struct/type name — semantic pass resolves
     }
     
     auto type = std::make_unique<DemiType>(kind, name);
@@ -602,6 +623,34 @@ std::unique_ptr<DemiStruct> Parser::parse_struct(bool is_pub) {
         st->fields.emplace_back(field_name.lexeme, std::move(field_type), true);
     }
     consume(TokenType::DELIM_RBRACE, "Expected '}' after struct body");
+    return st;
+}
+
+// `type T { field: <i32>; ... }` — a data-only user type: identical to a
+// struct after parsing (fields with visibility, no methods).
+std::unique_ptr<DemiStruct> Parser::parse_type_decl(bool is_pub) {
+    consume(TokenType::KW_TYPE, "Expected 'type'");
+    Token name = consume(TokenType::IDENTIFIER, "Expected type name");
+    consume(TokenType::DELIM_LBRACE, "Expected '{' after type name");
+
+    auto st = std::make_unique<DemiStruct>();
+    st->name = namespace_prefix_ + name.lexeme;
+    st->is_public = is_pub;
+    st->line = name.line;
+    st->column = name.column;
+
+    while (!check(TokenType::DELIM_RBRACE) && !is_at_end()) {
+        bool pub_kw = match(TokenType::KW_PUB);
+        bool priv_kw = match(TokenType::KW_PRIVATE);
+        (void)priv_kw;
+        Token field_name = consume_ident_like("Expected field name");
+        consume(TokenType::OP_COLON, "Expected ':' after field name");
+        auto field_type = parse_type();
+        consume(TokenType::OP_SEMI, "Expected ';' after field type");
+        st->fields.emplace_back(field_name.lexeme, std::move(field_type),
+                                pub_kw || !priv_kw);
+    }
+    consume(TokenType::DELIM_RBRACE, "Expected '}' to close type body");
     return st;
 }
 

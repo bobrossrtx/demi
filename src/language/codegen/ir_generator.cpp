@@ -905,6 +905,37 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                 if (expr.left->kind == DemiExpr::Kind::Identifier) {
                     func_name = expr.left->literal;
                 } else if (expr.left->kind == DemiExpr::Kind::Member) {
+                    // Builtin-type methods (a.len(), "42".to_int()): the
+                    // semantic pass stamps the canonical dispatch name;
+                    // dispatch as an extern with the receiver as arg0.
+                    if (!expr.builtin_method.empty()) {
+                        auto ext_it2 = extern_ids_.find(expr.builtin_method);
+                        if (ext_it2 != extern_ids_.end()) {
+                            std::vector<int> live_regs2 = collect_saved_regs();
+                            for (int reg : live_regs2) {
+                                emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
+                            }
+                            int self_reg = alloc_temp();
+                            generate_expr(*expr.left->left, self_reg);
+                            emit_opcode(OP_MOV); emit_byte(0); emit_byte(static_cast<uint8_t>(self_reg));
+                            for (size_t i = 0; i < expr.args.size() && i < 3; i++) {
+                                int arg_reg = alloc_temp();
+                                generate_expr(*expr.args[i], arg_reg);
+                                if (arg_reg != static_cast<int>(i + 1)) {
+                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i + 1)); emit_byte(static_cast<uint8_t>(arg_reg));
+                                }
+                            }
+                            emit_load_imm(6, static_cast<uint32_t>(ext_it2->second));
+                            emit_opcode(0xCD); emit_byte(0x81);
+                            for (auto rit = live_regs2.rbegin(); rit != live_regs2.rend(); ++rit) {
+                                emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                            }
+                            if (dest_reg != 0) {
+                                emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                            }
+                            break;
+                        }
+                    }
                     // Method call like console.println — map to builtins
                     if (expr.left->left && expr.left->left->kind == DemiExpr::Kind::Identifier) {
                         std::string obj = expr.left->left->literal;
@@ -914,19 +945,29 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                         if (ext_it != extern_ids_.end()) {
                             // Extern (stdlib) call: save live locals, move
                             // args into R0-R3, set R6 = id, INT 0x81.
+                            // Builtin-type methods (a.len()) are receiver
+                            // calls: R0 = the receiver, args start at R1.
+                            const bool receiver_call = expr.left->left &&
+                                expr.left->left->expr_type != nullptr;
                             std::vector<int> live_regs = collect_saved_regs();
                             for (int reg : live_regs) {
                                 emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
                             }
+                            const uint8_t arg_base = receiver_call ? 1 : 0;
+                            if (receiver_call) {
+                                int self_reg = alloc_temp();
+                                generate_expr(*expr.left->left, self_reg);
+                                emit_opcode(OP_MOV); emit_byte(0); emit_byte(static_cast<uint8_t>(self_reg));
+                            }
                             std::vector<int> arg_regs;
-                            for (size_t i = 0; i < expr.args.size() && i < 4; i++) {
+                            for (size_t i = 0; i < expr.args.size() && i + arg_base < 4; i++) {
                                 int arg_reg = alloc_temp();
                                 generate_expr(*expr.args[i], arg_reg);
                                 arg_regs.push_back(arg_reg);
                             }
                             for (size_t i = 0; i < arg_regs.size(); i++) {
-                                if (arg_regs[i] != static_cast<int>(i)) {
-                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i)); emit_byte(static_cast<uint8_t>(arg_regs[i]));
+                                if (arg_regs[i] != static_cast<int>(i + arg_base)) {
+                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i + arg_base)); emit_byte(static_cast<uint8_t>(arg_regs[i]));
                                 }
                             }
                             emit_load_imm(6, static_cast<uint32_t>(ext_it->second));  // R6 = id
@@ -1040,6 +1081,36 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                         //   - instance method:      c.bump(...) →
                         //     "Class.method" where Class comes from the
                         //     instance expression's semantic type
+                        // Builtin-type method (a.len()): dispatch as an
+                        // extern with the receiver as argument 0.
+                        if (!expr.builtin_method.empty()) {
+                            auto ext_it2 = extern_ids_.find(expr.builtin_method);
+                            if (ext_it2 != extern_ids_.end()) {
+                                std::vector<int> live_regs = collect_saved_regs();
+                                for (int reg : live_regs) {
+                                    emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
+                                }
+                                int self_reg = alloc_temp();
+                                generate_expr(*expr.left->left, self_reg);
+                                emit_opcode(OP_MOV); emit_byte(0); emit_byte(static_cast<uint8_t>(self_reg));
+                                for (size_t i = 0; i < expr.args.size() && i < 3; i++) {
+                                    int arg_reg = alloc_temp();
+                                    generate_expr(*expr.args[i], arg_reg);
+                                    if (arg_reg != static_cast<int>(i + 1)) {
+                                        emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i + 1)); emit_byte(static_cast<uint8_t>(arg_reg));
+                                    }
+                                }
+                                emit_load_imm(6, static_cast<uint32_t>(ext_it2->second));
+                                emit_opcode(0xCD); emit_byte(0x81);
+                                for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
+                                    emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                                }
+                                if (dest_reg != 0) {
+                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                }
+                                break;
+                            }
+                        }
                         std::string vm_name = obj + "." + method;
                         if (expr.left->left->expr_type &&
                             expr.left->left->expr_type->kind == TypeKind::Struct) {

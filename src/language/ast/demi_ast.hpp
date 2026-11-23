@@ -70,6 +70,10 @@ struct DemiExpr {
     Kind kind;
     size_t line = 0;    // 1-based source position (0 = unknown); stamped by
     size_t column = 0;  // the parser for diagnostics.
+    // Builtin-type method calls (a.len() on a string): the semantic pass
+    // sets this to the canonical dispatch name ("string.len"); the codegen
+    // routes the call as an extern with the receiver as argument 0.
+    std::string builtin_method;
     std::unique_ptr<DemiType> expr_type; // inferred by semantic analysis
 
     // LiteralInt

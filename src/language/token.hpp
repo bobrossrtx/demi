@@ -35,6 +35,7 @@ enum class TokenType {
     KW_INCLUDE,    // #include preprocessor directive
     KW_NAMESPACE,  // namespace name { ... } — header scoping
     KW_CLASS,      // class name { fields; methods; }
+    KW_TYPE,       // type name { fields; } — user-defined type (struct alias)
     KW_PRIVATE,    // private field/method visibility
     KW_SELF,       // self — the class instance inside methods
 
