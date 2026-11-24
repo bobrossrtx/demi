@@ -718,6 +718,17 @@ std::unique_ptr<DemiStmt> Parser::parse_statement() {
     // semantic diagnostics.
     Token start = peek();
     std::unique_ptr<DemiStmt> stmt;
+    if (check(TokenType::ASM_RAW)) {
+        // ASM!( ... ) — inline DASM, spliced into the bytecode at this
+        // statement's position.
+        Token raw = advance();
+        auto s2 = std::make_unique<DemiStmt>();
+        s2->kind = StmtKind::AsmBlock;
+        s2->asm_code = raw.string_value;
+        s2->line = raw.line;
+        s2->column = raw.column;
+        return s2;
+    }
     if (match(TokenType::KW_LET)) stmt = parse_let();
     else if (match(TokenType::KW_IF)) stmt = parse_if();
     else if (match(TokenType::KW_WHILE)) stmt = parse_while();

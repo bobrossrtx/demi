@@ -150,6 +150,45 @@ Token Lexer::scan_identifier_or_keyword() {
         lexeme += advance();
     }
 
+    // ASM!( ... ) — inline DASM block: capture the raw text (newlines and
+    // all) up to the paren that closes the ASM! opening paren. Depth is
+    // tracked; DASM comments ('#' to end-of-line and ';' to end-of-line)
+    // are skipped so parens inside them cannot unbalance the scan.
+    if (lexeme == "ASM" && peek() == '!') {
+        advance();  // '!'
+        while (!is_at_end() && (peek() == ' ' || peek() == '\t' || peek() == '\r' || peek() == '\n'))
+            advance();
+        if (peek() != '(') {
+            return make_error("Expected '(' after ASM!");
+        }
+        advance();  // '('
+        std::string raw;
+        int depth = 1;
+        while (!is_at_end()) {
+            char c = peek();
+            if (c == '#' || c == ';') {
+                // DASM line comment: keep the text, parens inside are inert
+                while (!is_at_end() && peek() != '\n') {
+                    raw += advance();
+                }
+                continue;
+            }
+            if (c == '(') depth++;
+            if (c == ')') {
+                depth--;
+                if (depth == 0) {
+                    advance();
+                    Token t(TokenType::ASM_RAW, raw, line_, start_col);
+                    t.string_value = raw;
+                    return t;
+                }
+            }
+            raw += advance();
+            if (c == '\n') { /* line_/column_ already advanced */ }
+        }
+        return make_error("Unterminated ASM! block (missing ')')");
+    }
+
     auto it = keywords_.find(lexeme);
     if (it != keywords_.end()) {
         return Token(it->second, lexeme, line_, start_col);
@@ -412,6 +451,7 @@ const char* token_type_name(TokenType type) {
         case TokenType::DELIM_LBRACKET: return "[";
         case TokenType::DELIM_RBRACKET: return "]";
         case TokenType::DELIM_HASH: return "#";
+        case TokenType::ASM_RAW: return "ASM_RAW";
         case TokenType::END_OF_FILE: return "EOF";
         case TokenType::ERROR: return "ERROR";
         default: return "UNKNOWN";

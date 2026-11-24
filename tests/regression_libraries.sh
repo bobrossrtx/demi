@@ -38,7 +38,7 @@ check() {
 # --- 1. Module form: installed library (make install-stdlib required) ---
 cat > "$WORK/mod.dem" <<'EOF'
 #include Console = <stdlib.io.console>;
-#include Math = <stdlib.math.basic>;
+#include Math = <stdlib.math>;
 
 pub fn main() -> i32 {
     Console.print("mod: ");

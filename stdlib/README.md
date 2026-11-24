@@ -110,6 +110,31 @@ Callees preserve r14/r15 and touch only caller-saved registers. In VM mode
 the engine registers its stdout emitter in the ABI block; in native builds
 the compiled program passes r14 = NULL and r15 = the VM memory base.
 
+## Inline DASM — the ASM! keyword
+
+`.dem` programs can inject raw DASM assembly that splices into the VM
+bytecode at the statement's position (works interpreted and compiled):
+
+```demi
+let x = 5;
+ASM!(
+    LOAD_IMM R1, 10
+    ADD R8, R1      // x lives in R8 (locals allocate from R8)
+)
+Console.print_int(x);   // 15
+```
+
+Contract:
+
+- The block sees VM registers; `.dem` locals allocate from R8 upward
+  (the first `let` is R8, the second R9, ...).
+- DASM labels and relative jumps resolve block-internally; the compiler
+  shifts them to program-absolute addresses when splicing.
+- Straight-line code is fully supported in both engines. Loops work in
+  the VM; in native builds the register spill between flag-setting and
+  conditional instructions can lose flags — prefer `CMP reg, reg / Jcc`
+  with a register operand, and verify native output for loops.
+
 ## Builtin-type methods
 
 Values of builtin types expose library functions as methods — always

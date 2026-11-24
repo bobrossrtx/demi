@@ -1,7 +1,7 @@
 // stdlib.math — arithmetic helpers
 // Including <stdlib.math> exposes every math sub-namespace.
 
-namespace math.basic {
+namespace math {
     // Absolute value.
     fn abs(n: i32) -> i32;
     // The smaller of a and b.

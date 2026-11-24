@@ -107,6 +107,7 @@ enum class TokenType {
     DELIM_RBRACKET,   // ]
     DELIM_SINGLE_QUOTE,// '
     DELIM_HASH,       // # — preprocessor directives (#include)
+    ASM_RAW,          // raw DASM text captured from an ASM!( ... ) block
 
     // Special
     END_OF_FILE,

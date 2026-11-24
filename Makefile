@@ -302,7 +302,7 @@ install-stdlib: stdlib
 	@cp stdlib/library.conf $(HOME)/.local/lib/demi/libraries/stdlib/
 	@cp stdlib/*.demh $(HOME)/.local/lib/demi/libraries/stdlib/
 	@cp stdlib/io/console.demh $(HOME)/.local/lib/demi/libraries/stdlib/io/
-	@cp stdlib/math/basic.demh $(HOME)/.local/lib/demi/libraries/stdlib/math/
+	@cp stdlib/math/math.demh $(HOME)/.local/lib/demi/libraries/stdlib/math/
 	@cp stdlib/memory/block.demh $(HOME)/.local/lib/demi/libraries/stdlib/memory/
 	@cp stdlib/text/str.demh $(HOME)/.local/lib/demi/libraries/stdlib/text/
 	@cp stdlib/net/socket.demh $(HOME)/.local/lib/demi/libraries/stdlib/net/
