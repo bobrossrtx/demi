@@ -16,7 +16,6 @@
 ; one is registered, else via a raw write(2) syscall.
 ; clobbers: rax, rdi, rsi, rdx, r10, r11
 .global stdlib_emit
-.function stdlib_emit
 stdlib_emit:
     TEST R14, R14
     JZ stdlib_emit_raw

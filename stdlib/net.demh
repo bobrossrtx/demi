@@ -21,4 +21,11 @@ namespace net.socket {
     fn recv(fd: i32, buf_vm: i32, n: i32) -> i32;
     // Close a socket fd.
     fn close(fd: i32) -> i32;
+    // Build a 16-byte AF_INET sockaddr at buf_vm from a big-endian port
+    // and IPv4 address.
+    fn sockaddr_in(buf_vm: i32, port_be: i32, ip_be: i32) -> void;
+    // Byte-swap a host port into network order.
+    fn port_be(port: i32) -> i32;
+    // Pack four octets (a.b.c.d) into a big-endian IPv4 u32.
+    fn addr_be(a: i32, b: i32, c: i32, d: i32) -> i32;
 }

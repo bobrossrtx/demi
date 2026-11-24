@@ -18,15 +18,15 @@
 #include Mem = <stdlib.memory>;
 
 fn show_mem(buf: i32) {
-    Mem.set(buf, 65, 4);           // "AAAA"
+    Mem.block_set(buf, 65, 4);           // "AAAA"
     let term = buf + 4;
-    Mem.set(term, 0, 1);           // NUL-terminate
+    Mem.block_set(term, 0, 1);           // NUL-terminate
     Console.print("set=");
     Console.print(buf);
     Console.print_i32(10);
 
     Console.print("cmp_mem=");
-    Console.print_int(Mem.compare(buf, buf, 4));
+    Console.print_int(Mem.block_compare(buf, buf, 4));
     Console.print_i32(10);
 }
 

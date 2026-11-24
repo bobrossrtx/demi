@@ -1,13 +1,33 @@
-// stdlib.memory — block memory operations
-// Including <stdlib.memory> exposes every memory sub-namespace.
+// stdlib.memory — block memory operations and slices
+// Including <stdlib.memory> exposes every memory sub-namespace; each
+// function embeds its sub-namespace (block_set, slice_get, ...).
 
-namespace memory.block {
+namespace memory {
+    // --- block ---
     // Copy n bytes from src to dst; returns dst.
-    fn copy(dst: i32, src: i32, n: i32) -> i32;
+    fn block_copy(dst: i32, src: i32, n: i32) -> i32;
     // Fill n bytes at addr with 0.
-    fn zero(addr: i32, n: i32) -> void;
+    fn block_zero(addr: i32, n: i32) -> void;
     // Fill n bytes at addr with the low byte of val.
-    fn set(addr: i32, val: i32, n: i32) -> void;
+    fn block_set(addr: i32, val: i32, n: i32) -> void;
     // Compare n bytes: 0 equal, <0 when a<b, >0 when a>b (unsigned bytes).
-    fn compare(a: i32, b: i32, n: i32) -> i32;
+    fn block_compare(a: i32, b: i32, n: i32) -> i32;
+    // First index of byte in buf[0..n), or -1.
+    fn block_find_byte(buf: i32, n: i32, byte: i32) -> i32;
+    // Overlap-safe copy (backward when dst > src); returns dst.
+    fn block_move(dst: i32, src: i32, n: i32) -> i32;
+
+    // --- slice ---
+    // Write the length header and zero the elements of a count-element
+    // slice over a pre-allocated buffer; returns the element-0 address.
+    fn slice_init(buf: i32, count: i32) -> i32;
+    // Element count of a slice.
+    fn slice_len(slice: i32) -> i32;
+    // Element i (0 when out of range).
+    fn slice_get(slice: i32, i: i32) -> i32;
+    // Store val at element i (0 ok / -1 out of range).
+    fn slice_set(slice: i32, i: i32, val: i32) -> i32;
+    // Append val when the spare capacity allows; returns the element-0
+    // address or -1 when full.
+    fn slice_push(slice: i32, val: i32, spare: i32) -> i32;
 }

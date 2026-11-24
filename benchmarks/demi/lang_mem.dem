@@ -20,12 +20,12 @@ pub fn main() -> i32 {
     while i < 500 {
         let dst = sys.alloc(32);
         let src = sys.alloc(32);
-        Mem.zero(dst, 32);
-        Mem.zero(src, 32);
+        Mem.block_zero(dst, 32);
+        Mem.block_zero(src, 32);
 
         // Copy the first 16 bytes dst -> src, then zero 8 bytes of dst again
-        let r1 = Mem.copy(src, dst, 16);
-        Mem.zero(dst, 8);
+        let r1 = Mem.block_copy(src, dst, 16);
+        Mem.block_zero(dst, 8);
 
         // Zeroed buffers are all NUL bytes: strlen == 0; warm (untouched
         // bump memory, zero-initialized by SYS_ARRAY_NEW only for arrays)

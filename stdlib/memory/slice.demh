@@ -1,0 +1,18 @@
+// memory/slice.demh — module stdlib.memory.slice
+// Growable i32 slices over the [len][elems] header protocol. Create raw
+// storage with sys.alloc(bytes), then slice.init.
+
+namespace memory.slice {
+    // Write the length header and zero the elements of a count-element
+    // slice over a pre-allocated buffer; returns the element-0 address.
+    fn init(buf: i32, count: i32) -> i32;
+    // Element count of a slice.
+    fn len(slice: i32) -> i32;
+    // Element i (0 when out of range).
+    fn get(slice: i32, i: i32) -> i32;
+    // Store val at element i (0 ok / -1 out of range).
+    fn set(slice: i32, i: i32, val: i32) -> i32;
+    // Append val when the spare capacity allows; returns the element-0
+    // address or -1 when full.
+    fn push(slice: i32, val: i32, spare: i32) -> i32;
+}

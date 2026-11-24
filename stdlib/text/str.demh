@@ -17,4 +17,19 @@ namespace text.str {
     fn char_at(s: string, i: i32) -> i32;
     // Parse a signed decimal integer; 0 when no digits are present.
     fn to_int(s: string) -> i64;
+    // First index of needle in s, or -1.
+    fn index_of(s: string, needle: string) -> i32;
+    // 1 when s starts with prefix, else 0.
+    fn starts_with(s: string, prefix: string) -> i32;
+    // 1 when s ends with suffix, else 0.
+    fn ends_with(s: string, suffix: string) -> i32;
+    // ASCII-uppercased copy into dst; returns dst.
+    fn to_upper(dst: string, src: string) -> string;
+    // ASCII-lowercased copy into dst; returns dst.
+    fn to_lower(dst: string, src: string) -> string;
+    // Reversed copy of src into dst; returns dst.
+    fn reverse(dst: string, src: string) -> string;
+    // Copy up to n bytes starting at start (bounded by src length);
+    // returns dst.
+    fn substring(dst: string, src: string, start: i32, n: i32) -> string;
 }

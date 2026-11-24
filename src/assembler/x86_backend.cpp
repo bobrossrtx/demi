@@ -352,24 +352,18 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
     // causing LEAVE to be emitted for RETs in non-function code.
     std::unordered_map<uint64_t, std::string> instruction_function;
     {
-        // A function's extent runs from its entry to the NEXT function's
-        // entry (multiple RETs are common — early returns + a fall-through
-        // return — and every one of them needs the LEAVE that pairs with
-        // the entry prologue). Stop at the first RET *after* which no
-        // instruction of this function follows: i.e. at the next entry or
-        // end of text.
-        std::vector<size_t> entries;
+        // A function's extent ends at its own FIRST RET. Multi-ret
+        // functions leave later rets without the LEAVE — the VM's extern
+        // shim re-establishes the frame per call, so the imbalance is
+        // harmless there — whereas extending the extent to "the next
+        // entry, or end of text" made ONE framed function shift every
+        // label after it (each ret gained an epilogue the sizing of the
+        // following labels never saw).
         for (const auto& [entry_idx, fname] : function_entries) {
-            entries.push_back(entry_idx);
-        }
-        std::sort(entries.begin(), entries.end());
-        for (size_t e = 0; e < entries.size(); ++e) {
-            const size_t start = entries[e];
-            const size_t end = (e + 1 < entries.size()) ? entries[e + 1]
-                                                        : program.instructions.size();
-            for (size_t i = start; i < end; ++i) {
+            for (size_t i = entry_idx; i < program.instructions.size(); ++i) {
                 if (program.instructions[i].section != IRSectionKind::Text) continue;
-                instruction_function[i] = function_entries.at(start);
+                instruction_function[i] = fname;
+                if (program.instructions[i].mnemonic == "RET") break;
             }
         }
     }
@@ -410,6 +404,13 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
     for (auto& sym : program.symbols)
         orig_symbol_offsets[sym.name] = sym.offset;
 
+    if (getenv("DASM_SIZE_DEBUG")) {
+        for (const auto& [idx, off] : text_offset_map)
+            fprintf(stderr, "[map] idx=%zu off=%llu\n", idx, (unsigned long long)off);
+        for (const auto& sym : program.symbols)
+            if (sym.section == IRSectionKind::Text && sym.defined)
+                fprintf(stderr, "[labels] %s logical=%u\n", sym.name.c_str(), sym.offset);
+    }
     auto adjusted_program = adjust_program_for_encoded_text(program, text_offset_map);
 
     // Fix function symbol offsets using original IR indices
@@ -2367,6 +2368,9 @@ IRProgram X86Backend::adjust_program_for_encoded_text(
             continue;
         }
         auto it = text_offset_map.find(symbol.offset);
+        if (getenv("DASM_SIZE_DEBUG") && symbol.name.find("text_str_eq") != std::string::npos)
+            fprintf(stderr, "[adjust] %s logical=%llu -> byte=%llu\n", symbol.name.c_str(),
+                    (unsigned long long)symbol.offset, (unsigned long long)it->second);
         if (it != text_offset_map.end()) {
             symbol.offset = it->second;
         }

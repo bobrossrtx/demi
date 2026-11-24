@@ -4,7 +4,6 @@
 
 ; math.abs(n)
 .global math_basic_abs
-.function math_basic_abs
 math_basic_abs:
     MOV RAX, RDI
     TEST RAX, RAX
@@ -15,7 +14,6 @@ math_abs_done:
 
 ; math.min(a, b)
 .global math_basic_min
-.function math_basic_min
 math_basic_min:
     MOV RAX, RDI
     CMP RAX, RSI
@@ -26,7 +24,6 @@ math_min_done:
 
 ; math.max(a, b)
 .global math_basic_max
-.function math_basic_max
 math_basic_max:
     MOV RAX, RDI
     CMP RAX, RSI
@@ -37,7 +34,6 @@ math_max_done:
 
 ; math.clamp(x, lo, hi)
 .global math_basic_clamp
-.function math_basic_clamp
 math_basic_clamp:
     MOV RAX, RDI
     CMP RAX, RSI
@@ -56,7 +52,6 @@ math_clamp_done:
 
 ; math.pow(base, exp) -> base raised to exp (exp >= 0; 0^0 = 1)
 .global math_basic_pow
-.function math_basic_pow
 math_basic_pow:
     MOV RAX, 1
     TEST RSI, RSI
@@ -77,7 +72,6 @@ math_pow_done:
 
 ; math.is_even(n) -> 1 when n is even, else 0
 .global math_basic_is_even
-.function math_basic_is_even
 math_basic_is_even:
     MOV EAX, EDI
     AND EAX, 1
@@ -86,7 +80,6 @@ math_basic_is_even:
 
 ; math.is_odd(n) -> 1 when n is odd, else 0
 .global math_basic_is_odd
-.function math_basic_is_odd
 math_basic_is_odd:
     MOV EAX, EDI
     AND EAX, 1
@@ -94,7 +87,6 @@ math_basic_is_odd:
 
 ; math.digit_count(n) -> number of decimal digits (0 → 1; sign ignored)
 .global math_basic_digit_count
-.function math_basic_digit_count
 math_basic_digit_count:
     MOV R9, 1                ; result: at least one digit
     MOV RCX, RDI

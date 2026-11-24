@@ -5,7 +5,6 @@
 
 ; console.print(s_vm) — print a NUL-terminated string
 .global io_console_print
-.function io_console_print
 io_console_print:
     MOV R8, RDI
     ADD R8, R15             ; host pointer for the length scan
@@ -24,7 +23,6 @@ console_print_emit:
 
 ; console.println(s_vm) — print a string, then a newline
 .global io_console_println
-.function io_console_println
 io_console_println:
     MOV R8, RDI
     ADD R8, R15
@@ -49,7 +47,6 @@ console_println_emit:
 ; zero-extended in RDI: bit 31 is the sign. Rotate the sign bit into RAX's
 ; high bit so TEST/NEG operate on the true 64-bit two's-complement value.
 .global io_console_print_int
-.function io_console_print_int
 io_console_print_int:
     MOV RAX, RDI
     SHL RAX, 32
@@ -88,7 +85,6 @@ console_print_int_emit:
 
 ; console.print_i32(n) — low byte of n as one raw character
 .global io_console_print_i32
-.function io_console_print_i32
 io_console_print_i32:
     SUB RSP, 16
     MOV [RSP], EDI          ; low byte is the character (write 4, emit 1)
@@ -101,7 +97,6 @@ io_console_print_i32:
 
 ; console.print_hex(n) — 8 uppercase hex digits
 .global io_console_print_hex
-.function io_console_print_hex
 io_console_print_hex:
     MOV RAX, RDI
     LEA R9, [stdlib_numbuf]
@@ -132,7 +127,6 @@ console_print_hex_store:
 ; console.print_bool(v) — prints "true" or "false" from the library's
 ; own data section (host addresses, no r15 translation needed).
 .global io_console_print_bool
-.function io_console_print_bool
 io_console_print_bool:
     TEST EDI, EDI
     JZ console_print_bool_false
@@ -149,6 +143,68 @@ console_print_bool_go:
     XOR EAX, EAX
     RET
 
+
+
+; console.print_u32(n) — unsigned decimal
+.global io_console_print_u32
+io_console_print_u32:
+    MOV RAX, RDI
+    LEA R9, [stdlib_numbuf]
+    ADD R9, 20
+    MOV byte [R9], 0
+    MOV R8, 10
+io_print_u32_digits:
+    XOR EDX, EDX
+    DIV R8
+    MOV EAX, EDX
+    ADD EAX, 48
+    DEC R9
+    MOV [R9], AL
+    TEST RAX, RAX
+    JNZ io_print_u32_digits
+    LEA RDI, [stdlib_numbuf]
+    ADD RDI, 20
+    SUB RDI, R9
+    MOV RSI, R9
+    CALL stdlib_emit
+    XOR EAX, EAX
+    RET
+
+; console.print_i64(n) — signed 64-bit decimal
+.global io_console_print_i64
+io_console_print_i64:
+    MOV RAX, RDI
+    LEA R9, [stdlib_numbuf]
+    ADD R9, 32
+    MOV byte [R9], 0
+    MOV R10, 0
+    TEST RAX, RAX
+    JNS io_print_i64_abs
+    MOV R10, 1
+    NEG RAX
+io_print_i64_abs:
+    MOV R8, 10
+io_print_i64_digits:
+    XOR EDX, EDX
+    DIV R8
+    MOV EAX, EDX
+    ADD EAX, 48
+    DEC R9
+    MOV [R9], AL
+    TEST RAX, RAX
+    JNZ io_print_i64_digits
+    TEST R10, R10
+    JZ io_print_i64_emit
+    DEC R9
+    MOV byte [R9], 45       ; '-'
+io_print_i64_emit:
+    LEA RDI, [stdlib_numbuf]
+    ADD RDI, 32
+    SUB RDI, R9
+    MOV RSI, R9
+    CALL stdlib_emit
+    XOR EAX, EAX
+    RET
 
 .data
 stdlib_nl:  DB 10, 0

@@ -10,4 +10,8 @@ namespace memory.block {
     fn set(addr: i32, val: i32, n: i32) -> void;
     // Compare n bytes: 0 equal, <0 when a<b, >0 when a>b (unsigned bytes).
     fn compare(a: i32, b: i32, n: i32) -> i32;
+    // First index of byte in buf[0..n), or -1.
+    fn find_byte(buf: i32, n: i32, byte: i32) -> i32;
+    // Overlap-safe copy (backward when dst > src); returns dst.
+    fn move(dst: i32, src: i32, n: i32) -> i32;
 }

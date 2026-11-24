@@ -14,4 +14,8 @@ namespace io.console {
     fn print_hex(n: i32) -> void;
     // Print "true" or "false" for a nonzero/zero value.
     fn print_bool(v: i32) -> void;
+    // Print n as unsigned decimal.
+    fn print_u32(n: u32) -> void;
+    // Print n as signed 64-bit decimal.
+    fn print_i64(n: i64) -> void;
 }
