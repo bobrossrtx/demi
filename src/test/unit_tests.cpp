@@ -4509,12 +4509,17 @@ TEST_CASE(encoder_map_cmp_immediate_64bit, "encoder_map") {
         CMP RAX, 1000
         HALT
     )");
-    // CMP with immediate expansion uses LOAD_IMM (not LOAD_IMM64) for temp register
-    // LOAD_IMM (6 bytes: 1+1+4) + CMP64 (3 bytes) = 9
-    // MODE64 (1) + 9 + HALT (1) = 11
-    ctx.assert_program_size(11);
+    // CMP64 with immediate expansion uses LOAD_IMM64 for the temp register:
+    // the immediate keeps full 64-bit width (a 32-bit LOAD_IMM would
+    // truncate comparisons against values above 4 GiB), and the 10-byte
+    // form matches get_instruction_size()'s 13-byte accounting so labels
+    // after the instruction resolve consistently.
+    // LOAD_IMM64 (10 bytes: 1+1+8) + CMP64 (3 bytes) = 13
+    // MODE64 (1) + 13 + HALT (1) = 15
+    ctx.assert_program_size(15);
     ctx.assert_byte_at(0, 0x71); // MODE64
-    ctx.assert_byte_at(1, 0x01); // LOAD_IMM opcode (expanded from CMP immediate)
+    ctx.assert_byte_at(1, 0x53); // LOAD_IMM64 opcode (expanded from CMP immediate)
+    ctx.assert_byte_at(2, 0x0f); // R15 (expansion temp register)
 }
 
 TEST_CASE(encoder_map_alu_3_operand, "encoder_map") {

@@ -706,7 +706,7 @@ std::vector<uint8_t> AssemblerEngine::assemble(const Program& program) {
 }
 
 void AssemblerEngine::first_pass(const Program& program) {
-    current_address = 0;
+    current_address = base_address_;
     use_simple_db_format = false; // Reset flag
     
     // Detect DB format: count DB instructions and check for .org
@@ -925,7 +925,7 @@ void AssemblerEngine::first_pass(const Program& program) {
 }
 
 void Assembler::AssemblerEngine::second_pass(const Assembler::Program& program) {
-    current_address = 0;
+    current_address = base_address_;
     bytecode.clear();
     entry_address = 0;
     std::string last_label_name; // Track the most recent label for DB assignment
@@ -1255,13 +1255,27 @@ void Assembler::AssemblerEngine::encode_instruction(const Assembler::Instruction
         std::string symbol_name;
         int64_t imm_value = evaluate_expression(*instruction.operands[1], is_symbol, symbol_name);
         
-        // Emit LOAD_IMM temp_reg, immediate
-        emit_byte(static_cast<uint8_t>(Opcode::LOAD_IMM));
-        emit_byte(temp_reg);
-        if (is_symbol) {
-            emit_forward_ref(symbol_name, 4);
+        // Emit LOAD_IMM temp_reg, immediate. The width must match
+        // get_instruction_size()'s accounting for this instruction (13
+        // bytes for CMP64+imm): in x64 mode that means a 10-byte
+        // LOAD_IMM64, otherwise the label cursor desyncs between the
+        // passes and every following label resolves 4 bytes early.
+        if (mnemonic == "CMP64" || mnemonic == "CMPEX") {
+            emit_byte(static_cast<uint8_t>(Opcode::LOAD_IMM64));
+            emit_byte(temp_reg);
+            if (is_symbol) {
+                emit_forward_ref(symbol_name, 8);
+            } else {
+                emit_qword(static_cast<uint64_t>(imm_value));
+            }
         } else {
-            emit_dword(static_cast<uint32_t>(imm_value));
+            emit_byte(static_cast<uint8_t>(Opcode::LOAD_IMM));
+            emit_byte(temp_reg);
+            if (is_symbol) {
+                emit_forward_ref(symbol_name, 4);
+            } else {
+                emit_dword(static_cast<uint32_t>(imm_value));
+            }
         }
         
         // Emit CMP dest_reg, temp_reg
@@ -2019,7 +2033,12 @@ bool Assembler::AssemblerEngine::resolve_memory_operand_address(const MemoryRefe
 
 size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemonic, const std::vector<std::unique_ptr<Assembler::Expression>>& operands) {
     // Mirror encode_instruction()'s x64 auto-upgrade logic so label addresses
-    // computed during the first pass match the bytes emitted in the second pass.
+    // computed during the first pass match the bytes emitted in the second
+    // pass. A first-pass estimate smaller than the real encoding makes the
+    // next label's second-pass address point backwards into already-emitted
+    // bytes (emit_byte's "overlaps already-emitted code/data" error); larger
+    // estimates leave stray padding. Every special case here must have a
+    // matching one in the encoders.
     std::string effective_mnemonic = mnemonic;
     bool use_64bit = false;
     for (const auto& operand : operands) {
@@ -2101,11 +2120,45 @@ size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemo
                effective_mnemonic == "XOR64" || effective_mnemonic == "MOD64" ||
                effective_mnemonic == "MULEX" || effective_mnemonic == "DIVEX") {
         return 4; // opcode + dest_reg + src_reg1 + src_reg2
-    } else if (effective_mnemonic == "ADD" || effective_mnemonic == "SUB" || effective_mnemonic == "MOV" ||
+    } else if (effective_mnemonic == "MOV" || effective_mnemonic == "MOV64" || effective_mnemonic == "MOVEX") {
+        // enc_mov dispatches on the actual operand kinds: register-to-register
+        // forms are 3 bytes, but reg<-imm becomes a 10-byte LOAD_IMM64 for any
+        // register 32 bits wide or wider (every named register qualifies), and
+        // memory forms are LOADR/STORER (3), LOAD/STORE (6), or
+        // LOADEX/STOREX (10) depending on the register width and the operand
+        // shape.
+        if (operands.size() != 2) return 3;
+        const auto* dst_reg = dynamic_cast<const RegisterExpression*>(operands[0].get());
+        if (dst_reg) {
+            if (dynamic_cast<const RegisterExpression*>(operands[1].get())) return 3;
+            if (dynamic_cast<const ImmediateExpression*>(operands[1].get()) ||
+                dynamic_cast<const IdentifierExpression*>(operands[1].get())) {
+                const auto size_it = register_sizes.find(dst_reg->name);
+                return (size_it != register_sizes.end() && size_it->second >= 32) ? 10 : 2;
+            }
+            if (is_bracket_register_syntax(operands[1].get())) return 3;
+            if (dynamic_cast<const MemoryReferenceExpression*>(operands[1].get())) {
+                const auto size_it = register_sizes.find(dst_reg->name);
+                return (size_it != register_sizes.end() && size_it->second == 64) ? 10 : 6;
+            }
+        }
+        const auto* dst_mem = dynamic_cast<const MemoryReferenceExpression*>(operands[0].get());
+        if (dst_mem) {
+            const auto* src_reg = dynamic_cast<const RegisterExpression*>(operands[1].get());
+            if (!src_reg) return 3;
+            if (is_bracket_register_syntax(operands[0].get())) return 3;
+            const auto size_it = register_sizes.find(src_reg->name);
+            return (size_it != register_sizes.end() && size_it->second == 64) ? 10 : 6;
+        }
+        return 3;
+    } else if (effective_mnemonic == "ADC" || effective_mnemonic == "SBB" ||
+               effective_mnemonic == "IMUL" || effective_mnemonic == "IDIV" ||
+               effective_mnemonic == "XCHG" || effective_mnemonic == "MODECMP" ||
+               effective_mnemonic == "ADDEX" || effective_mnemonic == "SUBEX" ||
+               effective_mnemonic == "ADD" || effective_mnemonic == "SUB" ||
                effective_mnemonic == "MUL" || effective_mnemonic == "DIV" ||
                effective_mnemonic == "MOD" || effective_mnemonic == "AND" || effective_mnemonic == "OR" ||
                effective_mnemonic == "XOR" || effective_mnemonic == "ADD64" || effective_mnemonic == "SUB64" ||
-               effective_mnemonic == "MOV64" ||
                // SSE-style reg-reg SIMD (opcode + dst + src)
                effective_mnemonic == "MOVAPS" || effective_mnemonic == "MOVUPS" || effective_mnemonic == "MOVPS" ||
                effective_mnemonic == "ADDPS" || effective_mnemonic == "SUBPS" || effective_mnemonic == "MULPS" ||
@@ -2118,6 +2171,19 @@ size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemo
                effective_mnemonic == "ANDPD" || effective_mnemonic == "ORPD" || effective_mnemonic == "XORPD" ||
                effective_mnemonic == "CMPPD" ||
                effective_mnemonic.rfind("CMOV", 0) == 0) {
+        // enc_alu_2reg's 3-operand form prepends a MOV when dest != src1
+        // (3 bytes), then emits the ALU op (3 bytes).
+        if ((effective_mnemonic == "ADD64" || effective_mnemonic == "SUB64" ||
+             effective_mnemonic == "MOD" || effective_mnemonic == "ADDEX" ||
+             effective_mnemonic == "SUBEX") &&
+            operands.size() == 3) {
+            const auto* dst = dynamic_cast<const RegisterExpression*>(operands[0].get());
+            const auto* src1 = dynamic_cast<const RegisterExpression*>(operands[1].get());
+            if (dst && src1 && get_register_number(dst->name) != get_register_number(src1->name)) {
+                return 6; // MOV (3) + ALU (3)
+            }
+            return 3;
+        }
         return 3; // opcode + reg1 + reg2 (2-operand instructions)
     } else if (effective_mnemonic == "JMP" || effective_mnemonic == "JZ" || effective_mnemonic == "JE" ||
                effective_mnemonic == "JNZ" || effective_mnemonic == "JNE" ||
@@ -2155,20 +2221,23 @@ size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemo
         }
         return 6;
     } else if (effective_mnemonic == "LOAD" || effective_mnemonic == "STORE" || effective_mnemonic == "LEA") {
-        // Check if EITHER operand is [register] syntax -> will become LOADR/STORER (3 bytes)
+        // Mirrors enc_load_store and encode_instruction's auto-upgrade: LOAD
+        // with a 64-bit register becomes LOADEX (opcode + register + 8-byte
+        // address); with 32-bit registers it stays 6 bytes. Bracket [reg]
+        // operands always become the 3-byte LOADR/STORER form.
         if (operands.size() >= 2) {
-            // Check operand 0 (for STORE [reg], value syntax if it exists)
-            if (is_bracket_register_syntax(operands[0].get())) {
-                DEBUG_DETAIL(Logging::DebugCategory::ASM_ENCODING, "[PASS1_SIZE] {} with operand[0] bracket syntax -> 3 bytes (will become LOADR/STORER)", effective_mnemonic);
-                return 3; // opcode + dest_reg + addr_reg
-            }
-            // Check operand 1 (for LOAD reg, [reg] or STORE reg, [reg] syntax)
-            if (is_bracket_register_syntax(operands[1].get())) {
-                DEBUG_DETAIL(Logging::DebugCategory::ASM_ENCODING, "[PASS1_SIZE] {} with operand[1] bracket syntax -> 3 bytes (will become LOADR/STORER)", effective_mnemonic);
-                return 3; // opcode + dest_reg + addr_reg
-            }
+            if (is_bracket_register_syntax(operands[0].get())) return 3;
+            if (is_bracket_register_syntax(operands[1].get())) return 3;
         }
-        DEBUG_DETAIL(Logging::DebugCategory::ASM_ENCODING, "[PASS1_SIZE] {} without bracket syntax -> 6 bytes (normal LOAD/STORE)", effective_mnemonic);
+        bool mem_or_imm_second = false;
+        if (operands.size() >= 2) {
+            mem_or_imm_second = dynamic_cast<const MemoryReferenceExpression*>(operands[1].get()) != nullptr ||
+                                dynamic_cast<const ImmediateExpression*>(operands[1].get()) != nullptr ||
+                                dynamic_cast<const IdentifierExpression*>(operands[1].get()) != nullptr;
+        }
+        if (use_64bit && mem_or_imm_second) {
+            return 10; // LOADEX/STOREX: opcode + register + 8-byte address
+        }
         return 6; // opcode + register + 4-byte address
     } else if (effective_mnemonic == "OUT" || effective_mnemonic == "IN" || effective_mnemonic == "OUTB" ||
                effective_mnemonic == "INB" || effective_mnemonic == "OUTW" || effective_mnemonic == "INW" ||

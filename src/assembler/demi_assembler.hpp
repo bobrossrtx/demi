@@ -67,6 +67,9 @@ public:
      * @param symbol Entry point symbol name
      */
     void set_entry_point_symbol(const std::string& symbol) { entry_point_symbol = symbol; }
+    // Base address labels and absolute operands resolve against (defaults
+    // to 0); forwarded to the DemiBytecode assembler engine.
+    void set_base_address(uint32_t base) { base_address_ = base; }
     void set_target(AssemblyTarget target) { target_ = target; }
 
     // Get bytecode-to-source-line mapping (for DWARF debug info)
@@ -90,6 +93,7 @@ private:
     uint32_t entry_address = 0;
     size_t memory_size = 0; // Memory size set by .memory directive
     std::string entry_point_symbol = "_start"; // Entry point symbol name
+    uint32_t base_address_ = 0; // Base address for label resolution (ASM! splice)
     AssemblyTarget target_ = AssemblyTarget::DemiBytecode;
     std::vector<std::pair<size_t, uint32_t>> bytecode_line_map;
     

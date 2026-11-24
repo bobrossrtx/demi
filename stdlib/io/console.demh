@@ -10,6 +10,8 @@ namespace io.console {
     fn print_int(n: i32) -> void;
     // Print the low byte of n as one raw character.
     fn print_i32(n: i32) -> void;
+    // Print one raw character (the low byte of c).
+    fn print_char(c: i32) -> void;
     // Print n as 8 uppercase hex digits.
     fn print_hex(n: i32) -> void;
     // Print "true" or "false" for a nonzero/zero value.

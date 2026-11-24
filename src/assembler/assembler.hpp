@@ -79,6 +79,9 @@ public:
     
     // Set entry point symbol (default: "_start")
     void set_entry_point_symbol(const std::string& symbol) { entry_point_symbol = symbol; }
+    // Set the base address labels and absolute operands resolve against
+    // (defaults to 0). Call before assemble().
+    void set_base_address(uint32_t base) { base_address_ = base; }
 
     // Get bytecode-to-source-line mapping (for DWARF debug info)
     const std::vector<std::pair<size_t, uint32_t>>& get_line_map() const { return bytecode_line_map; }
@@ -102,6 +105,11 @@ private:
     
     // Current assembly state
     uint32_t current_address;
+    // Base address for label resolution and emission: when nonzero, labels
+    // and absolute jump operands resolve to base+offset so the emitted
+    // bytecode can be spliced at that offset of a larger program (the
+    // ASM! keyword splice does exactly this).
+    uint32_t base_address_ = 0;
     std::vector<uint8_t> bytecode;
     std::vector<std::pair<size_t, uint32_t>> bytecode_line_map; // (offset, source_line)
     uint32_t entry_address = 0; // Entry point for execution

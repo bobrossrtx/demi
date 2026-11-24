@@ -2343,21 +2343,46 @@ void DISAToX86Compiler::translate_int80() {
     // INT 0x81 = external (stdlib) call. With an extern library linked in,
     // lower the site to a direct call into the blob. The IRGenerator always
     // emits LOAD_IMM R6, <extern id> immediately before INT 0x81, so the id
-    // is recovered statically from the preceding 6-byte LOAD_IMM. Without a
+    // is recovered statically from the preceding 6-byte LOAD_IMM. ASM!
+    // blocks hand-write the id load, and the DASM assembler encodes
+    // MOV R6, <imm> as a 10-byte LOAD_IMM64 for every register 32 bits
+    // wide or wider, so accept that form too (checked at pos-10). Without a
     // library, fall through to the INT80 runtime, which reports the
     // unknown vector.
-    if (encoder.is_64bit() && !extern_symbol_offsets_.empty() &&
-        current_bytecode_pos >= 6 && current_program &&
-        (*current_program)[current_bytecode_pos - 6] == static_cast<uint8_t>(Opcode::LOAD_IMM) &&
-        (*current_program)[current_bytecode_pos - 5] == 6) {
-        uint64_t extern_id = 0;
-        for (int i = 0; i < 4; ++i) {
-            extern_id |= static_cast<uint64_t>((*current_program)[current_bytecode_pos - 4 + i]) << (i * 8);
+    if (encoder.is_64bit() && !extern_symbol_offsets_.empty() && current_program) {
+        auto try_load_imm_form = [&](size_t opcode_pos, uint8_t load_imm_op,
+                                     size_t reg_pos, size_t imm_pos) -> std::optional<uint64_t> {
+            if (current_bytecode_pos < opcode_pos + 1) return std::nullopt;
+            if ((*current_program)[current_bytecode_pos - opcode_pos] != load_imm_op) return std::nullopt;
+            if ((*current_program)[current_bytecode_pos - reg_pos] != 6) return std::nullopt;
+            uint64_t extern_id = 0;
+            for (int i = 0; i < 4; ++i) {
+                extern_id |= static_cast<uint64_t>((*current_program)[current_bytecode_pos - imm_pos + i]) << (i * 8);
+            }
+            return extern_id;
+        };
+        std::optional<uint64_t> extern_id;
+        if (current_bytecode_pos >= 6) {
+            extern_id = try_load_imm_form(6, static_cast<uint8_t>(Opcode::LOAD_IMM), 5, 4);
         }
-        auto sym_it = extern_symbol_offsets_.find(extern_id);
-        if (sym_it != extern_symbol_offsets_.end()) {
-            emit_extern_call(sym_it->second);
-            return;
+        if (!extern_id && current_bytecode_pos >= 10) {
+            // LOAD_IMM64: opcode(1) + reg(1) + 8-byte imm; the id lives in
+            // the low 4 bytes of the immediate.
+            if ((*current_program)[current_bytecode_pos - 10] == static_cast<uint8_t>(Opcode::LOAD_IMM64) &&
+                (*current_program)[current_bytecode_pos - 9] == 6) {
+                uint64_t id = 0;
+                for (int i = 0; i < 4; ++i) {
+                    id |= static_cast<uint64_t>((*current_program)[current_bytecode_pos - 8 + i]) << (i * 8);
+                }
+                extern_id = id;
+            }
+        }
+        if (extern_id) {
+            auto sym_it = extern_symbol_offsets_.find(*extern_id);
+            if (sym_it != extern_symbol_offsets_.end()) {
+                emit_extern_call(sym_it->second);
+                return;
+            }
         }
     }
 

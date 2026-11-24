@@ -865,7 +865,11 @@ std::unique_ptr<DemiStmt> Parser::parse_let() {
 }
 
 std::unique_ptr<DemiStmt> Parser::parse_if() {
+    // `if x == limit { ... }` — the '{' opens the then-block, not a
+    // struct literal on the condition's last identifier.
+    suppress_struct_literal_ = true;
     auto cond = parse_expression();
+    suppress_struct_literal_ = false;
     auto then_body = parse_block();
 
     auto stmt = std::make_unique<DemiStmt>();
@@ -880,7 +884,9 @@ std::unique_ptr<DemiStmt> Parser::parse_if() {
     std::unique_ptr<DemiStmt> else_block;
     while (match(TokenType::KW_ELSE)) {
         if (match(TokenType::KW_IF)) {
+            suppress_struct_literal_ = true;
             auto elif_cond = parse_expression();
+            suppress_struct_literal_ = false;
             auto elif_body = parse_block();
             auto elif_stmt = std::make_unique<DemiStmt>();
             elif_stmt->kind = StmtKind::If;
@@ -919,7 +925,11 @@ std::unique_ptr<DemiStmt> Parser::parse_if() {
 }
 
 std::unique_ptr<DemiStmt> Parser::parse_while() {
+    // `while i > count { ... }` — the '{' opens the loop body, not a
+    // struct literal on the condition's last identifier.
+    suppress_struct_literal_ = true;
     auto cond = parse_expression();
+    suppress_struct_literal_ = false;
     auto body = parse_block();
     auto stmt = std::make_unique<DemiStmt>();
     stmt->kind = StmtKind::While;

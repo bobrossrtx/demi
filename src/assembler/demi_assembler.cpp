@@ -76,6 +76,7 @@ std::vector<uint8_t> DemiAssembler::assemble_internal(const std::string& source,
         // Code generation
         AssemblerEngine assembler;
         assembler.set_entry_point_symbol(entry_point_symbol);
+        assembler.set_base_address(base_address_);
         // Architecture auto-detection temporarily mutates the global
         // Config::architecture (the engine reads it when constructing the
         // CPU). Restore it on scope exit so callers that assemble many

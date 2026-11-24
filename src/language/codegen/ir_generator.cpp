@@ -430,11 +430,13 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
     switch (stmt.kind) {
         case StmtKind::AsmBlock: {
             // ASM!( ... ) — assemble the raw DASM text to Demi VM bytecode
-            // and splice the opcodes at this statement's position. The DASM
-            // labels resolve block-internally, so relative jumps stay within
-            // the block.
+            // and splice the opcodes at this statement's position. The
+            // assembler resolves the block's labels against the splice
+            // position (base address), so jump targets come out program-
+            // absolute with no post-patching.
             Assembler::DemiAssembler asm_asmblr;
             asm_asmblr.set_target(AssemblyTarget::DemiBytecode);
+            asm_asmblr.set_base_address(static_cast<uint32_t>(code_.size()));
             bool saved_compile = Config::compile_only;
             bool saved_shared = Config::shared_library;
             Config::compile_only = false;
@@ -449,46 +451,14 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
                                        : asm_asmblr.get_errors().front()));
                 break;
             }
-            // The block's internal jump targets are byte offsets relative
-            // to the block's own start; the VM's jumps are program-
-            // absolute. Shift every jump target by the splice position.
-            const uint32_t splice_base = static_cast<uint32_t>(code_.size());
-            {
-                size_t i = 0;
-                while (i < spliced.size()) {
-                    uint8_t op = spliced[i];
-                    bool is_jump = (op == 0x05 || op == 0x0B || op == 0x0C ||
-                                    (op >= 0x0D && op <= 0x0F) ||
-                                    (op >= 0x22 && op <= 0x28) || op == 0x1A);
-                    if (is_jump && i + 5 <= spliced.size()) {
-                        uint32_t target = static_cast<uint32_t>(spliced[i + 1]) |
-                                          (static_cast<uint32_t>(spliced[i + 2]) << 8) |
-                                          (static_cast<uint32_t>(spliced[i + 3]) << 16) |
-                                          (static_cast<uint32_t>(spliced[i + 4]) << 24);
-                        target += splice_base;
-                        for (int b = 0; b < 4; ++b)
-                            spliced[i + 1 + b] = static_cast<uint8_t>((target >> (b * 8)) & 0xFF);
-                        i += 5;
-                    } else if (op == 0x01) {
-                        i += 6;
-                    } else if (op == 0x39) {
-                        i += 3;
-                    } else if (op == 0xCD) {
-                        i += 2;
-                    } else if (op == 0x07 || op == 0x06) {
-                        i += 6;
-                    } else if ((op >= 0x02 && op <= 0x0A) || op == 0x10 || op == 0x11 ||
-                               op == 0x14 || op == 0x15 || op == 0x16 || op == 0x29) {
-                        i += 3;
-                    } else if (op == 0x08 || op == 0x09 || op == 0x12 || op == 0x13 ||
-                               op == 0x17 || op == 0x18 || op == 0x19) {
-                        i += 2;
-                    } else {
-                        ++i;
-                    }
-                }
-            }
-            for (uint8_t b : spliced) code_.push_back(b);
+            // The assembler pads its output stream to the base address
+            // (current_address starts at base), so the result begins with
+            // code_.size() zero bytes. code_ is already at that offset —
+            // drop the padding, otherwise the block's instructions land at
+            // 2*offset, labels/jumps resolve to the wrong addresses, and
+            // adjacent-opcode patterns (LOAD_IMM+INT 0x81) break.
+            size_t pad = std::min<size_t>(spliced.size(), static_cast<size_t>(code_.size()));
+            for (size_t i = pad; i < spliced.size(); ++i) code_.push_back(spliced[i]);
             break;
         }
 

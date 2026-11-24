@@ -84,8 +84,11 @@ console_print_int_emit:
     RET
 
 ; console.print_i32(n) — low byte of n as one raw character
+; console.print_char(c) — the same operation under a clearer name
 .global io_console_print_i32
 io_console_print_i32:
+.global io_console_print_char
+io_console_print_char:
     SUB RSP, 16
     MOV [RSP], EDI          ; low byte is the character (write 4, emit 1)
     MOV RDI, 1              ; length
