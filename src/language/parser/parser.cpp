@@ -562,13 +562,15 @@ std::unique_ptr<DemiType> Parser::parse_type() {
         else if (name == "string") kind = TypeKind::Slice;
     } else if (check(TokenType::IDENTIFIER) &&
                (peek().lexeme == "int" || peek().lexeme == "uint" ||
-                peek().lexeme == "char")) {
-        // Friendly aliases: int → i32, uint → u32, char → i32 (a codepoint).
+                peek().lexeme == "char" || peek().lexeme == "str")) {
+        // Friendly aliases: int → i32, uint → u32, char → i32 (a
+        // codepoint), str → string (both spellings are the same type).
         Token id = advance();
         name = id.lexeme;
         if (name == "int") name = "i32";
         else if (name == "uint") name = "u32";
         else if (name == "char") { name = "char"; kind = TypeKind::Primitive; }
+        else if (name == "str") { name = "string"; kind = TypeKind::Slice; }
     } else {
         Token id = consume(TokenType::IDENTIFIER, "Expected type name");
         name = id.lexeme;

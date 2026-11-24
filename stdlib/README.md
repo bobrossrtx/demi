@@ -121,6 +121,9 @@ a.char_at(1);     // 101 (str_char_at)
 "42".to_int();    // 42  (str_to_int)
 ```
 
+The type is spelled `string`; `str` is an accepted alias for the same type
+(both appear in older headers).
+
 ## Module reference
 
 | Module | Functions |

@@ -1,8 +1,10 @@
 // test_types.dem — the type system: builtin methods, inference, user types
 //
 // Expected Output:
-//   4 8
-//   1 -15 101 42
+//   test
+//   mystring
+//   4 8 12
+//   1 -3 101 42
 //   7 65 30
 
 #include Console = <stdlib.io.console>;
@@ -13,14 +15,19 @@ type Vec2 {
 }
 
 pub fn main() -> i32 {
-    // Inference: both a and b are strings
+    // Inference: both a and b are strings; str and string are the same type
     let a: <string> = "test";
     let b = "mystring";
+    let alias: str = "str-spelling";
 
     // Builtin string methods
+    Console.println(a);
+    Console.println(b);
     Console.print_int(a.len());
     Console.print_i32(32);
     Console.print_int(b.len());
+    Console.print_i32(32);
+    Console.print_int(alias.len());
     Console.print_i32(10);
 
     Console.print_int(a.eq("test"));

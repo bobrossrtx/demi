@@ -3,9 +3,9 @@
 
 namespace console {
     // Print a NUL-terminated string.
-    fn print(s: str) -> void;
+    fn print(s: string) -> void;
     // Print a NUL-terminated string followed by a newline.
-    fn println(s: str) -> void;
+    fn println(s: string) -> void;
     // Print a 32-bit integer in decimal (signed).
     fn print_int(n: i32) -> void;
     // Print the low byte of n as one raw character.
