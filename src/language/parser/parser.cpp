@@ -261,6 +261,17 @@ void Parser::parse_hash_include(DemiModule& mod, int depth) {
     sub.included_files_ = included_files_;
     auto header = sub.parse_header();
     for (auto& e : sub.errors_) errors_.push_back("include parse: " + e);
+    // Types from the header keep their declared names (they are
+    // program-side types, not library exports).
+    for (auto& st : sub.header_types_out_) {
+        if (st) mod.structs.push_back(std::move(st));
+    }
+    sub.header_types_out_.clear();
+    // Function definitions from the header compile like normal functions.
+    for (auto& fn : sub.header_fns_out_) {
+        if (fn) mod.functions.push_back(std::move(fn));
+    }
+    sub.header_fns_out_.clear();
 
     // Rewrite declarations under the alias: the header's namespace path is
     // internal to the library; the program only ever sees alias.method.
@@ -301,9 +312,74 @@ std::vector<std::unique_ptr<DemiExternFunction>> Parser::parse_header() {
                 }
                 consume(TokenType::DELIM_LBRACE, "Expected '{' after namespace name");
                 while (!check(TokenType::DELIM_RBRACE) && !is_at_end()) {
+                    size_t stmt_start = pos_;
+                    bool pub_kw = match(TokenType::KW_PUB);
+                    // Types inside header namespaces: prefixed with the ns.
+                    if (check(TokenType::KW_TYPE)) {
+                        auto st = parse_type_decl(false);
+                        if (st) {
+                            st->name = name.lexeme + "." + st->name;
+                            header_types_out_.push_back(std::move(st));
+                        }
+                        continue;
+                    }
+                    if (check(TokenType::KW_STRUCT)) {
+                        auto st = parse_struct(false);
+                        if (st) {
+                            st->name = name.lexeme + "." + st->name;
+                            header_types_out_.push_back(std::move(st));
+                        }
+                        continue;
+                    }
+                    if (check(TokenType::KW_CLASS)) {
+                        auto st = parse_class(false);
+                        if (st) {
+                            // The class + its methods move under the header's
+                            // namespace; the implicit self parameter's type
+                            // follows the class name.
+                            st->name = name.lexeme + "." + st->name;
+                            for (auto& m : st->methods) {
+                                if (!m) continue;
+                                m->name = name.lexeme + "." + m->name;
+                                if (!m->params.empty() && m->params[0].first == "self" && m->params[0].second) {
+                                    m->params[0].second = std::make_unique<DemiType>(TypeKind::Struct, st->name);
+                                }
+                            }
+                            header_types_out_.push_back(std::move(st));
+                        }
+                        continue;
+                    }
                     if (match(TokenType::KW_FN)) {
-                        auto fn = parse_extern_fn(name.lexeme);
-                        if (fn) out.push_back(std::move(fn));
+                        // fn inside a namespace: a bodyless declaration
+                        // (fn f(...) -> T;) or a definition (fn f(...) { }).
+                        // parse_extern_fn stops right before a body brace;
+                        // if a '{' follows, roll back and parse as a full
+                        // definition via parse_function.
+                        size_t err_snapshot = errors_.size();
+                        auto fn = std::unique_ptr<DemiExternFunction>();
+                        bool is_def = false;
+                        try {
+                            fn = parse_extern_fn(name.lexeme);
+                            is_def = fn && check(TokenType::DELIM_LBRACE);
+                        } catch (const std::runtime_error&) {
+                            is_def = true;   // the decl parse choked — a body follows
+                        }
+                        if (is_def) {
+                            // Roll back the speculative decl parse: token
+                            // position AND the errors it spammed.
+                            pos_ = stmt_start;
+                            errors_.resize(err_snapshot);
+                            pub_kw = match(TokenType::KW_PUB);
+                            auto f = parse_function(pub_kw);
+                            if (f) {
+                                f->name = name.lexeme + "." + f->name;
+                                header_fns_out_.push_back(std::move(f));
+                            }
+                        } else if (fn) {
+                            out.push_back(std::move(fn));
+                        } else {
+                            synchronize();
+                        }
                     } else {
                         errors_.push_back("Only 'fn' declarations are allowed inside a namespace (got '"
                                           + peek().lexeme + "') at line "
@@ -313,9 +389,25 @@ std::vector<std::unique_ptr<DemiExternFunction>> Parser::parse_header() {
                 }
                 consume(TokenType::DELIM_RBRACE, "Expected '}' to close namespace");
             } else if (check(TokenType::KW_FN)) {
+                // A function DEFINITION (with body) in a header: legal —
+                // multi-file .dem projects put implementations in headers.
+                // The caller (parse_hash_include) reads header_fns_out_.
                 advance();
-                auto fn = parse_extern_fn("");
-                if (fn) out.push_back(std::move(fn));
+                auto fn = parse_function(false);
+                if (fn) header_fns_out_.push_back(std::move(fn));
+            } else if (check(TokenType::KW_FN)) {
+                // A function DEFINITION (with body) in a header — multi-file
+                // .dem projects put implementations in headers. The caller
+                // reads header_fns_out_.
+                advance();
+                auto fn = parse_function(false);
+                if (fn) header_fns_out_.push_back(std::move(fn));
+            } else if (check(TokenType::KW_TYPE)) {
+                header_types_out_.push_back(parse_type_decl(false));
+            } else if (check(TokenType::KW_STRUCT)) {
+                header_types_out_.push_back(parse_struct(false));
+            } else if (check(TokenType::KW_CLASS)) {
+                header_types_out_.push_back(parse_class(false));
             } else if (match(TokenType::KW_INCLUDE)) {
                 // nested includes are not supported in headers (resolver
                 // depth applies to the top-level module)
@@ -594,6 +686,12 @@ std::unique_ptr<DemiType> Parser::parse_type() {
     } else {
         Token id = consume(TokenType::IDENTIFIER, "Expected type name");
         name = id.lexeme;
+        // Dotted type names: sim.Entity — consume the segments.
+        while (check(TokenType::OP_DOT) && peek_next().type == TokenType::IDENTIFIER) {
+            advance();  // '.'
+            name += ".";
+            name += advance().lexeme;
+        }
         kind = TypeKind::Struct; // Assume struct/type name — semantic pass resolves
     }
     

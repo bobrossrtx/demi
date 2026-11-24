@@ -1,6 +1,6 @@
 // stdlib.memory — block memory operations and slices
 // Including <stdlib.memory> exposes every memory sub-namespace; each
-// function embeds its sub-namespace (block_set, slice_get, ...).
+// function embeds its sub-namespace (block_*, slice_*).
 
 namespace memory {
     // --- block ---
@@ -16,6 +16,14 @@ namespace memory {
     fn block_find_byte(buf: i32, n: i32, byte: i32) -> i32;
     // Overlap-safe copy (backward when dst > src); returns dst.
     fn block_move(dst: i32, src: i32, n: i32) -> i32;
+    // The 32-bit value stored at addr.
+    fn block_read_u32(addr: i32) -> i32;
+    // Store a 32-bit value at addr.
+    fn block_write_u32(addr: i32, val: i32) -> void;
+    // The byte at addr (zero-extended).
+    fn block_read_u8(addr: i32) -> i32;
+    // Store the low byte of val at addr.
+    fn block_write_u8(addr: i32, val: i32) -> void;
 
     // --- slice ---
     // Write the length header and zero the elements of a count-element

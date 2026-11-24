@@ -58,6 +58,13 @@ private:
     // `namespace Ns { ... }`), applied to function/class/struct names.
     std::string namespace_prefix_;
 
+    // Types parsed from the current header (type/struct/class decls) —
+    // parse_hash_include moves them into the module's struct list.
+    std::vector<std::unique_ptr<DemiStruct>> header_types_out_;
+    // Function DEFINITIONS parsed from the current header — parse_hash_include
+    // moves them into the module's function list.
+    std::vector<std::unique_ptr<DemiFunction>> header_fns_out_;
+
     // Pending [dynamic] / [override] attributes, captured by
     // parse_attributes() and consumed by parse_function().
     bool pending_is_dynamic_ = false;

@@ -123,3 +123,32 @@ mem_move_fwd_loop:
 mem_move_done:
     MOV RAX, RDI
     RET
+
+; mem.block.read_u32(addr_vm) -> the 32-bit value at addr_vm
+.global memory_block_read_u32
+memory_block_read_u32:
+    ADD RDI, R15
+    MOV EAX, [RDI]
+    RET
+
+; mem.block.write_u32(addr_vm, val) — store a 32-bit value
+.global memory_block_write_u32
+memory_block_write_u32:
+    ADD RDI, R15
+    MOV [RDI], ESI
+    RET
+
+; mem.block.read_u8(addr_vm) -> the byte at addr_vm (zero-extended)
+.global memory_block_read_u8
+memory_block_read_u8:
+    ADD RDI, R15
+    MOVZX EAX, byte [RDI]
+    RET
+
+; mem.block.write_u8(addr_vm, val) — store the low byte
+.global memory_block_write_u8
+memory_block_write_u8:
+    ADD RDI, R15
+    MOV EAX, ESI
+    MOV [RDI], AL
+    RET

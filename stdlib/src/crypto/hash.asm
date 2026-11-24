@@ -69,3 +69,22 @@ crypto_fnv_loop:
     JMP crypto_fnv_loop
 crypto_fnv_done:
     RET
+
+; crypto.hash.xor_to(dst_vm, src_vm, n, key) — XOR src into dst
+.global crypto_hash_xor_to
+crypto_hash_xor_to:
+    ADD RDI, R15
+    ADD RSI, R15
+    MOV R9, RCX
+    AND R9, 0xFF
+    XOR RCX, RCX
+crypto_xor_to_loop:
+    CMP RCX, RDX
+    JGE crypto_xor_to_done
+    MOVZX EAX, byte [RSI+RCX]
+    XOR EAX, R9D
+    MOV byte [RDI+RCX], AL
+    INC RCX
+    JMP crypto_xor_to_loop
+crypto_xor_to_done:
+    RET
