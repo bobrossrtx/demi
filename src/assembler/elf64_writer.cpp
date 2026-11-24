@@ -272,6 +272,8 @@ std::vector<uint8_t> ELF64ObjectWriter::write_object(
         uint8_t sym_type = symbol.is_function ? STT_FUNC : 
                            (symbol.section == IRSectionKind::Data || symbol.section == IRSectionKind::Rodata || 
                             symbol.section == IRSectionKind::Bss) ? STT_OBJECT : STT_NOTYPE;
+        if (getenv("DASM_SIZE_DEBUG") && symbol.name.find("text_str") != std::string::npos)
+            fprintf(stderr, "[writer] %s offset=%llu\n", symbol.name.c_str(), (unsigned long long)symbol.offset);
         write_symbol(name_offset, static_cast<uint8_t>((symbol_binding(symbol.binding) << 4) | sym_type), 0, shndx, symbol.offset, symbol.size);
         symbol_indices[symbol.name] = next_symbol_index++;
     }
@@ -281,6 +283,9 @@ std::vector<uint8_t> ELF64ObjectWriter::write_object(
         if (symbol.binding == IRSymbolBinding::Local) {
             continue;
         }
+        if (getenv("DASM_SIZE_DEBUG") && symbol.name.find("text_str_eq") != std::string::npos)
+            fprintf(stderr, "[writer-global] %s defined=%d offset=%llu\n", symbol.name.c_str(),
+                    (int)symbol.defined, (unsigned long long)symbol.offset);
 
         const uint32_t name_offset = static_cast<uint32_t>(append_string(strtab, symbol.name));
         uint16_t shndx = SHN_UNDEF;

@@ -655,8 +655,16 @@ DemiType SemanticAnalyzer::analyze_expr(DemiExpr& expr) {
                       "Unknown struct/class: " + base.name);
                 return DemiType(TypeKind::Primitive, "i32");
             }
+            if (getenv("DASI_DEBUG")) {
+                std::string fl;
+                for (const auto& [fname, ftype, fpublic] : it->second) fl += " " + fname;
+                fprintf(stderr, "[fields] %s:%s\n", base.name.c_str(), fl.c_str());
+            }
+            (void)0;
+            bool found_field = false;
             for (const auto& [fname, ftype, fpublic] : it->second) {
                 if (fname == expr.literal) {
+                    found_field = true;
                     if (!fpublic && base.name != current_class_) {
                         error(expr.line, expr.column,
                               "Field '" + fname + "' is private in class " + base.name);
@@ -665,6 +673,10 @@ DemiType SemanticAnalyzer::analyze_expr(DemiExpr& expr) {
                     expr.expr_type = std::make_unique<DemiType>(*ftype);
                     return *ftype;
                 }
+            }
+            if (!found_field && getenv("DASI_DEBUG")) {
+                fprintf(stderr, "[field-miss] %s in %s (self-type=%s)\n", expr.literal.c_str(),
+                        base.name.c_str(), expr.left->left->expr_type ? expr.left->left->expr_type->name.c_str() : "?");
             }
             error(expr.line, expr.column,
                   "Unknown field '" + expr.literal + "' in " + base.name);

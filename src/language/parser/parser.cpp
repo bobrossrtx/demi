@@ -342,6 +342,9 @@ std::vector<std::unique_ptr<DemiExternFunction>> Parser::parse_header() {
                                 if (!m) continue;
                                 m->name = name.lexeme + "." + m->name;
                                 if (!m->params.empty() && m->params[0].first == "self" && m->params[0].second) {
+                                    if (getenv("DASM_SIZE_DEBUG"))
+                                        fprintf(stderr, "[cls-fix] %s self-type %s -> %s\n", m->name.c_str(),
+                                                m->params[0].second->name.c_str(), st->name.c_str());
                                     m->params[0].second = std::make_unique<DemiType>(TypeKind::Struct, st->name);
                                 }
                             }
@@ -576,6 +579,14 @@ std::unique_ptr<DemiStruct> Parser::parse_class(bool is_pub) {
 
         if (check(TokenType::KW_FN)) {
             auto method = parse_function(pub_kw);   // methods default public
+            // Methods are named Class.method. parse_function already
+            // applied the namespace prefix ("sim.init") — strip it and
+            // prepend the class name instead ("sim.Entity.init").
+            {
+                size_t ns_dot = method->name.rfind('.');
+                if (ns_dot != std::string::npos) method->name = method->name.substr(ns_dot + 1);
+            }
+            method->name = st->name + "." + method->name;
             // Implicit `self` parameter: the instance address arrives in R0.
             method->params.insert(method->params.begin(),
                 {"self", std::make_unique<DemiType>(TypeKind::Struct, st->name)});
