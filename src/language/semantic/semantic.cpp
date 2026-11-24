@@ -178,6 +178,20 @@ bool SemanticAnalyzer::analyze(DemiModule& module) {
 
     
     for (auto& func : module.functions) {
+        // VM calling convention: parameters arrive in R0-R3 and R6-R7
+        // (R4/R5 are SP/FP and are reserved). 6 slots total; instance
+        // methods spend slot 0 on self.
+        bool is_method = func->name.rfind('.') != std::string::npos &&
+            struct_table_.count(func->name.substr(0, func->name.rfind('.')));
+        size_t max_params = is_method ? 5 : 6;
+        if (func->params.size() > max_params) {
+            error(func->line, func->column,
+                  "function '" + func->name + "' takes " +
+                  std::to_string(func->params.size()) +
+                  " parameter(s) — the VM calling convention passes at most " +
+                  std::to_string(max_params) +
+                  (is_method ? " (instance methods use slot 0 for self)" : ""));
+        }
         // Track the enclosing class for private-member visibility: methods
         // are named "Class.method".
         auto dot = func->name.rfind('.');
@@ -333,6 +347,12 @@ void SemanticAnalyzer::resolve_dynamic_overrides(DemiModule& mod) {
             ext->library = fn->extern_library;
             ext->line = fn->line;
             ext->column = fn->column;
+            if (fn->params.size() > 4) {
+                error(fn->line, fn->column,
+                      "extern function '" + fn->name + "' takes " +
+                      std::to_string(fn->params.size()) +
+                      " parameter(s) — the native ABI passes at most 4");
+            }
             for (auto& p : fn->params) {
                 ext->params.emplace_back(p.first, std::make_unique<DemiType>(*p.second));
             }

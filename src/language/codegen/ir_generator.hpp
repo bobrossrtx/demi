@@ -87,6 +87,20 @@ private:
 
     // String heap counter — advances per string literal (starts at 0xC0)
     int string_heap_ = 0xC0;
+
+    // Deferred string-literal placement: literal stores are emitted inline
+    // with placeholder addresses, then relocated after codegen to a region
+    // past the program image. A fixed low base (the old 0xC0) writes into
+    // the loaded program itself — any program larger than the base
+    // corrupted its own instructions on the first string evaluation.
+    struct PendingString {
+        std::string content;
+        uint32_t final_addr = 0;                       // VM address once placed
+        std::vector<std::pair<uint32_t, int>> store_patches;  // (code_ offset of STORE imm32 field, byte index)
+        std::vector<uint32_t> load_patch_offsets;       // code_ offsets of LOAD_IMM imm32 fields
+    };
+    std::vector<PendingString> pending_strings_;
+    std::unordered_map<std::string, size_t> string_pool_index_;
     
     // Current function context
     std::string current_func_;

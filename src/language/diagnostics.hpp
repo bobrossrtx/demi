@@ -59,6 +59,7 @@ enum class DiagnosticCode : uint16_t {
     SEM_PRIVATE_ACCESS       = 0xE208,  // private field accessed outside its class
     SEM_OVERRIDE_NO_BASE     = 0xE209,  // [override] with no [dynamic] base
     SEM_OVERRIDE_SIG_MISMATCH= 0xE20A,  // [override] signature differs from the base
+    SEM_PARAM_OVERFLOW       = 0xE20B,  // more parameters than the VM calling convention passes
 
     // --- 0xE4xx library / #include system ------------------------------
     LIB_NO_RESOLVER          = 0xE401,  // no library/include resolver installed

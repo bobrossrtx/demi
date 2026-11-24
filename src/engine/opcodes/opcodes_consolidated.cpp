@@ -1831,12 +1831,13 @@ void handle_push(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
             throw CPUException(message);
         }
 
-#ifndef NDEBUG
+        // Always validated: stack_limit_ is the user-configurable overflow
+        // threshold (set_stack_limit) — gating it behind NDEBUG silently
+        // disabled the feature in every release build.
         if (!cpu.validate_stack_push(4)) {
             running = false;
             throw CPUException("Stack overflow during PUSH");
         }
-#endif
         
         cpu.set_sp(cpu.get_sp() - 4);
         // Sync only SP to legacy R4 (don't overwrite other legacy registers)

@@ -8,6 +8,24 @@
 
 namespace DemiLanguage {
 
+// VM calling convention: parameter slots map to registers R0-R3 and R6-R7.
+// R4 (SP) and R5 (FP) are reserved by the engine and must never receive
+// arguments. Slot 6+ has no register — calls with more parameters are a
+// semantic error (SEM_PARAM_OVERFLOW).
+static constexpr size_t kMaxParamSlots = 6;
+static int param_slot_reg(size_t slot) {
+    return slot < 4 ? static_cast<int>(slot) : static_cast<int>(slot + 2);
+}
+
+// Registers the generated code may use for locals/temps. Everything outside
+// these bands is machine state: segments (16-21), control (31-49 where RIP
+// aliases the PC — writing a saved temp there hijacks control flow on the
+// next POP), XMM/FPU (50-101), stack/memory control (134+).
+static bool valid_local_reg(int reg) {
+    return (reg >= 8 && reg < 16) || (reg >= 22 && reg < 31) ||
+           (reg >= 102 && reg < 134);
+}
+
 // Demi VM opcodes (match opcodes.hpp)
 enum : uint8_t {
     OP_NOP = 0x00,
@@ -82,10 +100,15 @@ void IRGenerator::patch_jump(uint32_t jump_offset, uint32_t target_offset) {
 // logic as alloc_local (R8-R15, R22-R30, R102-R133). All alloc_temp()
 // sites must go through this so temps never land in machine-state registers.
 int IRGenerator::alloc_temp() {
-    if (next_local_reg_ == 16) {
+    // Range checks, not equality: the statement-temp reclaim path can move
+    // next_local_reg_ past a boundary directly, and an equality test would
+    // then hand out registers in the skipped reserved bands (segments,
+    // control, debug/RIP/RFLAGS, XMM) — a local landing in the RIP register
+    // hijacks control flow on every write.
+    if (next_local_reg_ >= 16 && next_local_reg_ < 22) {
         next_local_reg_ = 22;
     }
-    if (next_local_reg_ == 31) {
+    if (next_local_reg_ >= 31 && next_local_reg_ < 102) {
         next_local_reg_ = 102;
     }
     if (next_local_reg_ > 133) {
@@ -178,6 +201,8 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
     var_regs_.clear();
     rodata_pool_.clear();
     string_pool_offsets_.clear();
+    pending_strings_.clear();
+    string_pool_index_.clear();
     struct_fields_.clear();
     next_local_reg_ = 8;
     locals_watermark_ = 8;
@@ -239,12 +264,39 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
     for (const auto& [offset, name] : pending_calls_) {
         auto it = symbols_.find(name);
         if (it != symbols_.end()) {
+            if (it->second == 0) {
+                errors_.push_back("Call to never-generated function: " + name);
+            }
             patch_jump(offset, it->second);
         } else {
             errors_.push_back("Call to undefined function: " + name);
         }
     }
-    
+
+    // Place string literals past the program image and patch every inline
+    // store/load that references them. The region between the program end
+    // and the VM heap (0x10000) is untouched by the loader, sys.alloc, and
+    // the downward-growing stack. No code is appended — only the imm32
+    // fields of already-emitted STORE/LOAD_IMM instructions change.
+    uint32_t string_cursor = static_cast<uint32_t>(code_.size());
+    for (auto& ps : pending_strings_) {
+        ps.final_addr = string_cursor;
+        string_cursor += static_cast<uint32_t>(ps.content.size()) + 1;  // + NUL
+        for (const auto& [off, byte_idx] : ps.store_patches) {
+            uint32_t byte_addr = ps.final_addr + static_cast<uint32_t>(byte_idx);
+            code_[off] = byte_addr & 0xFF;
+            code_[off + 1] = (byte_addr >> 8) & 0xFF;
+            code_[off + 2] = (byte_addr >> 16) & 0xFF;
+            code_[off + 3] = (byte_addr >> 24) & 0xFF;
+        }
+        for (uint32_t off : ps.load_patch_offsets) {
+            code_[off] = ps.final_addr & 0xFF;
+            code_[off + 1] = (ps.final_addr >> 8) & 0xFF;
+            code_[off + 2] = (ps.final_addr >> 16) & 0xFF;
+            code_[off + 3] = (ps.final_addr >> 24) & 0xFF;
+        }
+    }
+
     CodegenResult result;
     result.bytecode = std::move(code_);
     result.entry_label = "main";
@@ -287,11 +339,13 @@ void IRGenerator::generate_function(const DemiFunction& func) {
     emit_opcode(OP_PUSH); emit_byte(5);
     emit_opcode(OP_MOV); emit_byte(5); emit_byte(4);
     
-    for (size_t i = 0; i < func.params.size() && i < 8; i++) {
+    for (size_t i = 0; i < func.params.size() && i < kMaxParamSlots; i++) {
         int local_reg = alloc_temp();
         var_regs_[func.params[i].first] = local_reg;
-        // MOV local_reg, R(i) — save param from call reg to local
-        emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(local_reg)); emit_byte(static_cast<uint8_t>(i));
+        // MOV local_reg, param_reg — save param from its call register
+        // (R0-R3, R6-R7; R4/R5 are SP/FP and hold no parameter)
+        emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(local_reg));
+        emit_byte(static_cast<uint8_t>(param_slot_reg(i)));
     }
     
     // Generate body
@@ -770,6 +824,15 @@ done_stmt:
     int floor_reg = stmt_start_reg > locals_watermark_ ? stmt_start_reg : locals_watermark_;
     if (next_local_reg_ > floor_reg + 1) {
         next_local_reg_ = floor_reg + 1;
+        // Re-apply the reserved-band skips: floor+1 can land inside a band
+        // (e.g. after the last named local of the R22-R30 range), and
+        // alloc_temp's guard must not be the only defense.
+        if (next_local_reg_ >= 16 && next_local_reg_ < 22) {
+            next_local_reg_ = 22;
+        }
+        if (next_local_reg_ >= 31 && next_local_reg_ < 102) {
+            next_local_reg_ = 102;
+        }
     }
 }
 
@@ -780,26 +843,43 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
             // arguments must be VM-space offsets everywhere (the extern ABI
             // translates them with a single flat base register), so the
             // native image keeps no separate .rodata string pool for .dem
-            // programs. Heap-based allocation so strings don't overlap.
-            int addr = string_heap_;
+            // programs. The stores are emitted inline (they run on first
+            // evaluation, preserving lazy-init semantics) with placeholder
+            // addresses; generate() relocates every literal to a region
+            // past the program image once the final code size is known.
+            size_t slot;
+            auto found = string_pool_index_.find(expr.literal);
+            if (found != string_pool_index_.end()) {
+                slot = found->second;
+            } else {
+                slot = pending_strings_.size();
+                string_pool_index_.emplace(expr.literal, slot);
+                PendingString ps;
+                ps.content = expr.literal;
+                pending_strings_.push_back(std::move(ps));
+            }
+            PendingString& ps = pending_strings_[slot];
             int len = static_cast<int>(expr.literal.size());
 
+            // One fixed scratch register (R7/RDI — unused by the engine's
+            // register ABI) for every character store: allocating a temp per
+            // character burned through the R102-R133 window on long literals
+            // and exhausted the register model inside a single statement.
+            constexpr int kStrScratchReg = 7;
             for (int i = 0; i < len; i++) {
-                int char_reg = alloc_temp();
-                emit_load_imm(char_reg, static_cast<uint8_t>(expr.literal[i]));
-                uint32_t a = static_cast<uint32_t>(addr + i);
-                emit_opcode(0x07); emit_byte(static_cast<uint8_t>(char_reg));
-                emit_byte(a & 0xFF); emit_byte((a>>8)&0xFF); emit_byte((a>>16)&0xFF); emit_byte((a>>24)&0xFF);
+                emit_load_imm(kStrScratchReg, static_cast<uint8_t>(expr.literal[i]));
+                ps.store_patches.emplace_back(static_cast<uint32_t>(code_.size() + 2), i);
+                emit_opcode(0x07); emit_byte(kStrScratchReg);
+                emit_u32(0);  // placeholder — patched to final address below
             }
             // Null terminator
-            int nul_reg = alloc_temp();
-            emit_load_imm(nul_reg, 0);
-            uint32_t null_addr = static_cast<uint32_t>(addr + len);
-            emit_opcode(0x07); emit_byte(static_cast<uint8_t>(nul_reg));
-            emit_byte(null_addr & 0xFF); emit_byte((null_addr>>8)&0xFF); emit_byte((null_addr>>16)&0xFF); emit_byte((null_addr>>24)&0xFF);
+            emit_load_imm(kStrScratchReg, 0);
+            ps.store_patches.emplace_back(static_cast<uint32_t>(code_.size() + 2), len);
+            emit_opcode(0x07); emit_byte(kStrScratchReg);
+            emit_u32(0);  // placeholder — patched to final address below
 
-            emit_load_imm(dest_reg, static_cast<uint32_t>(addr));
-            string_heap_ += len + 1;
+            emit_load_imm(dest_reg, 0);  // placeholder — patched to final address below
+            ps.load_patch_offsets.push_back(static_cast<uint32_t>(code_.size() - 4));
             break;
         }
         case DemiExpr::Kind::LiteralInt:
@@ -1204,7 +1284,9 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                         {
                             std::vector<int> live_regs;
                             for (int reg = 8; reg < next_local_reg_; ++reg) {
-                                live_regs.push_back(reg);
+                                if (valid_local_reg(reg)) {
+                                    live_regs.push_back(reg);
+                                }
                             }
                             for (int reg : live_regs) {
                                 emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
@@ -1216,11 +1298,16 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                                 emit_opcode(OP_MOV); emit_byte(0); emit_byte(static_cast<uint8_t>(self_reg));
                             }
                             const uint8_t arg_base = instance_call ? 1 : 0;
-                            for (size_t i = 0; i < expr.args.size() && i < 7; i++) {
+                            for (size_t i = 0; i < expr.args.size(); i++) {
+                                size_t slot = arg_base + i;
+                                if (slot >= kMaxParamSlots) {
+                                    break;  // SEM_PARAM_OVERFLOW reported in semantic analysis
+                                }
                                 int arg_reg = alloc_temp();
                                 generate_expr(*expr.args[i], arg_reg);
-                                if (arg_reg != static_cast<int>(i + arg_base)) {
-                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i + arg_base)); emit_byte(static_cast<uint8_t>(arg_reg));
+                                int param_reg = param_slot_reg(slot);
+                                if (arg_reg != param_reg) {
+                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(param_reg)); emit_byte(static_cast<uint8_t>(arg_reg));
                                 }
                             }
                             auto it2 = symbols_.find(vm_name);
@@ -1291,10 +1378,14 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                 // The VM has a single flat register file — the callee WILL
                 // clobber R8+ (its own locals and temps). Save every register
                 // this function has used so far (locals + live temps) to the
-                // VM stack across the call.
+                // VM stack across the call, skipping machine-state registers
+                // (a saved temp landing in the RIP band is written back to PC
+                // by the restore POPs).
                 std::vector<int> live_regs;
                 for (int reg = 8; reg < next_local_reg_; ++reg) {
-                    live_regs.push_back(reg);
+                    if (valid_local_reg(reg)) {
+                        live_regs.push_back(reg);
+                    }
                 }
                 for (int reg : live_regs) {
                     emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
@@ -1302,15 +1393,17 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
 
                 // Evaluate args into temp regs first (to avoid clobbering params)
                 std::vector<int> arg_regs;
-                for (size_t i = 0; i < expr.args.size() && i < 8; i++) {
+                for (size_t i = 0; i < expr.args.size() && i < kMaxParamSlots; i++) {
                     int arg_reg = alloc_temp();
                     generate_expr(*expr.args[i], arg_reg);
                     arg_regs.push_back(arg_reg);
                 }
-                // Copy temps to parameter registers R0-R7
-                for (size_t i = 0; i < arg_regs.size(); i++) {
-                    if (arg_regs[i] != static_cast<int>(i)) {
-                        emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i)); emit_byte(static_cast<uint8_t>(arg_regs[i]));
+                // Copy temps to parameter registers (R0-R3, R6-R7; R4/R5
+                // are SP/FP and must never receive arguments)
+                for (size_t i = 0; i < arg_regs.size() && i < kMaxParamSlots; i++) {
+                    int param_reg = param_slot_reg(i);
+                    if (arg_regs[i] != param_reg) {
+                        emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(param_reg)); emit_byte(static_cast<uint8_t>(arg_regs[i]));
                     }
                 }
                 // CALL to function label — func_name may have been
