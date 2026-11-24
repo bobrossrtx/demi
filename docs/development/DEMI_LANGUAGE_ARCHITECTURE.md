@@ -67,12 +67,35 @@ fn main() -> i32 {
 
 ```
 Primitives:   i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, bool, void
-Pointers:     *T        (raw pointer to T)
+Pointers:     *T        (raw pointer to T; also T*)
 Option:       T?        (sugar for Option<T>, no null)
 Arrays:       T[N]      (fixed-size, N must be compile-time constant)
 Slices:       T[]       (ptr + length, fat pointer)
 Strings:      string    (alias for u8[], UTF-8 encoded)
 ```
+
+#### Primitive aliases
+
+Type position accepts the usual C-family spellings; they normalize to the
+canonical primitives above before semantic analysis.
+
+```
+explicit widths:   int8/int8_t/sbyte → i8      uint8/uint8_t/byte → u8
+                   int16/int16_t → i16          uint16/uint16_t → u16
+                   int32/int32_t → i32          uint32/uint32_t → u32
+                   int64/int64_t → i64          uint64/uint64_t → u64
+C words:           short → i16    ushort → u16
+                   int → i32      uint/unsigned → u32    signed → i32
+                   long/long long → i64         ulong → u64
+                   float → f32    double → f64
+C#/Rust/POSIX:     isize/nint/ssize_t/ptrdiff_t/intptr_t → i64
+                   usize/nuint/size_t/uintptr_t → u64
+pre-existing:      char → char (a codepoint)    str → string
+```
+
+Multi-word C forms (`long long`, `unsigned long`, `signed char`,
+`unsigned short`) parse as combinations of the words above. Alias words are
+only special in type position — `let float = 5` still names a variable.
 
 ### 3.3 Variables
 

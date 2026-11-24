@@ -5,6 +5,8 @@
 #include <vector>
 #include <string>
 #include <memory>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace DemiLanguage {
 
@@ -104,6 +106,14 @@ private:
     std::pair<std::string, std::unique_ptr<DemiType>> parse_param();
     std::unique_ptr<DemiType> parse_type();
     std::unique_ptr<DemiType> parse_type_suffix(std::unique_ptr<DemiType> base);
+
+    // True when an identifier names a primitive alias (int, long, float,
+    // size_t, int32_t, ...). Multi-word forms start with these words too.
+    static bool is_primitive_alias(const std::string& name);
+    // Normalize a primitive alias to its canonical type name: int → i32,
+    // long → i64, float → f32, size_t → u64, ... Unaliased names pass
+    // through (char stays char, string stays string).
+    static std::string canonical_type_name(const std::string& alias);
 
     // Statements
     std::unique_ptr<DemiStmt> parse_statement();

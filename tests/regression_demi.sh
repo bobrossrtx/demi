@@ -37,6 +37,7 @@ TESTS=(
   "test_visibility|77"
   "stdlib_showcase|cmp_mem=0"
   "test_types|4 8 12"
+  "test_types|1100 65540"
 )
 
 mkdir -p "$BIN_DIR"

@@ -664,16 +664,79 @@ std::pair<std::string, std::unique_ptr<DemiType>> Parser::parse_param() {
 
 // === Types ===
 
+bool Parser::is_primitive_alias(const std::string& name) {
+    // C/C++/Rust/C#-style aliases recognized in type position. The words
+    // that begin multi-word forms (long, short, unsigned, signed) are
+    // listed so "long long" and "unsigned long" reach the combo handling.
+    static const std::unordered_set<std::string> aliases = {
+        // explicit widths and their stdint forms
+        "int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64",
+        "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t",
+        "int64_t", "uint64_t",
+        // C words (including the ones that start multi-word forms)
+        "char", "short", "int", "long", "float", "double", "signed", "unsigned",
+        // C# / Rust / POSIX spellings
+        "byte", "sbyte", "short", "ushort", "nint", "nuint", "isize", "usize",
+        "size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t",
+        // pre-existing friendly aliases
+        "uint", "ulong", "str",
+    };
+    return aliases.count(name) > 0;
+}
+
+std::string Parser::canonical_type_name(const std::string& alias) {
+    static const std::unordered_map<std::string, std::string> table = {
+        {"char",      "char"},
+        {"int8",      "i8"},   {"uint8",      "u8"},
+        {"int8_t",    "i8"},   {"uint8_t",    "u8"},
+        {"sbyte",     "i8"},   {"byte",       "u8"},
+        {"int16",     "i16"},  {"uint16",     "u16"},
+        {"int16_t",   "i16"},  {"uint16_t",   "u16"},
+        {"short",     "i16"},  {"ushort",     "u16"},
+        {"int",       "i32"},  {"uint",       "u32"},
+        {"int32",     "i32"},  {"uint32",     "u32"},
+        {"int32_t",   "i32"},  {"uint32_t",   "u32"},
+        {"signed",    "i32"},  {"unsigned",   "u32"},
+        {"int64",     "i64"},  {"uint64",     "u64"},
+        {"int64_t",   "i64"},  {"uint64_t",   "u64"},
+        {"long",      "i64"},  {"ulong",      "u64"},
+        {"isize",     "i64"},  {"usize",      "u64"},
+        {"nint",      "i64"},  {"nuint",      "u64"},
+        {"size_t",    "u64"},  {"ssize_t",    "i64"},
+        {"ptrdiff_t", "i64"},
+        {"intptr_t",  "i64"},  {"uintptr_t",  "u64"},
+        {"float",     "f32"},  {"double",     "f64"},
+        {"str",       "string"},
+    };
+    auto it = table.find(alias);
+    return it != table.end() ? it->second : alias;
+}
+
 std::unique_ptr<DemiType> Parser::parse_type() {
     std::string name;
     TypeKind kind = TypeKind::Primitive;
+
+    // Pointer prefix form: *i32 (the docs' spelling) — same type as i32*.
+    bool pointer_prefix = match(TokenType::OP_STAR);
 
     // Bracketed type form: <i32>, <string>, <MyType> — sugar for the bare
     // name; the angle brackets are cosmetic.
     if (match(TokenType::OP_LT)) {
         auto inner = parse_type();
         consume(TokenType::OP_GT, "Expected '>' to close the type");
+        if (pointer_prefix) {
+            auto ptr = std::make_unique<DemiType>(TypeKind::Pointer);
+            ptr->inner = std::move(inner);
+            inner = std::move(ptr);
+        }
         return parse_type_suffix(std::move(inner));
+    }
+
+    if (pointer_prefix) {
+        auto inner = parse_type();
+        auto ptr = std::make_unique<DemiType>(TypeKind::Pointer);
+        ptr->inner = std::move(inner);
+        return parse_type_suffix(std::move(ptr));
     }
 
     if (match_any({TokenType::TYPE_I8, TokenType::TYPE_I16, TokenType::TYPE_I32, TokenType::TYPE_I64,
@@ -683,17 +746,39 @@ std::unique_ptr<DemiType> Parser::parse_type() {
         name = previous().lexeme;
         if (name == "void") kind = TypeKind::Void;
         else if (name == "string") kind = TypeKind::Slice;
-    } else if (check(TokenType::IDENTIFIER) &&
-               (peek().lexeme == "int" || peek().lexeme == "uint" ||
-                peek().lexeme == "char" || peek().lexeme == "str")) {
-        // Friendly aliases: int → i32, uint → u32, char → i32 (a
-        // codepoint), str → string (both spellings are the same type).
-        Token id = advance();
-        name = id.lexeme;
-        if (name == "int") name = "i32";
-        else if (name == "uint") name = "u32";
-        else if (name == "char") { name = "char"; kind = TypeKind::Primitive; }
-        else if (name == "str") { name = "string"; kind = TypeKind::Slice; }
+    } else if (check(TokenType::IDENTIFIER) && is_primitive_alias(peek().lexeme)) {
+        // C-family aliases: int, uint, long, long long, unsigned, float,
+        // double, byte, short, usize, size_t, int32_t, ... They normalize
+        // to the canonical primitive names the rest of the pipeline uses.
+        std::string alias = advance().lexeme;
+        // Multi-word C forms: "long long" and the "unsigned/signed + long
+        // (+ long)" combinations. Width-wise these all collapse to the
+        // 64-bit LP64 reading of long.
+        if ((alias == "unsigned" || alias == "signed") &&
+            check(TokenType::IDENTIFIER) &&
+            (peek().lexeme == "long" || peek().lexeme == "char" ||
+             peek().lexeme == "short" || peek().lexeme == "int")) {
+            std::string second = advance().lexeme;
+            bool is_unsigned = (alias == "unsigned");
+            if (second == "long" && check(TokenType::IDENTIFIER) && peek().lexeme == "long") {
+                advance(); // long long
+                alias = is_unsigned ? "u64" : "i64";
+            } else if (second == "long") {
+                alias = is_unsigned ? "u64" : "i64";
+            } else if (second == "short") {
+                alias = is_unsigned ? "u16" : "i16";
+            } else if (second == "char") {
+                alias = is_unsigned ? "u8" : "char";
+            } else { // plain int
+                alias = is_unsigned ? "u32" : "i32";
+            }
+        } else if (alias == "long" && check(TokenType::IDENTIFIER) && peek().lexeme == "long") {
+            advance(); // long long
+            alias = "i64";
+        }
+        name = canonical_type_name(alias);
+        if (name == "char") kind = TypeKind::Primitive;
+        else if (name == "string") kind = TypeKind::Slice;
     } else {
         Token id = consume(TokenType::IDENTIFIER, "Expected type name");
         name = id.lexeme;
