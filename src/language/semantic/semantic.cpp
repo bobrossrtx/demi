@@ -662,8 +662,13 @@ DemiType SemanticAnalyzer::analyze_expr(DemiExpr& expr) {
             // Field access: base.expr_type names the struct/class; look up
             // the field for its offset + visibility. `self.field` inside a
             // method always has access; private fields elsewhere are an
-            // error.
+            // error. A pointer base (`pp.field`) is the C arrow sugar: it
+            // means (*pp).field.
             DemiType base = analyze_expr(*expr.left);
+            if (base.kind == TypeKind::Pointer && base.inner &&
+                base.inner->kind == TypeKind::Struct) {
+                base = *base.inner;
+            }
             if (base.kind != TypeKind::Struct) {
                 error(expr.left->line, expr.left->column,
                       "Cannot access member '" + expr.literal + "' on non-struct type " + base.name);

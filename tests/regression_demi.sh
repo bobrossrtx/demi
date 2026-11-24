@@ -29,6 +29,7 @@ TESTS=(
   "fizzbuzz|1 2 FIZZ 4 BUZZ FIZZ 7 8 FIZZ BUZZ 11 FIZZ 13 14 FIZZBUZZ"
   "math|49 27"
   "point|30"
+  "pointers|null ok"
   "classes|Counter: 510"
   "dynamics|chained: 16"
   "test_namespaces|100 99 5"

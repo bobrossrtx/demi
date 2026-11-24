@@ -74,6 +74,11 @@ private:
     // through the cell so *p and x observe each other. Cleared per function.
     std::unordered_set<std::string> var_boxes_;
 
+    // Function-wide set of address-taken variable names, computed before the
+    // body generates. Lets consult it to box a variable at declaration time
+    // even when the &x appears in a later statement.
+    std::unordered_set<std::string> address_taken_;
+
     // Emit a load of `name`'s value into dest (deref the box when boxed).
     void emit_var_load(const std::string& name, int dest_reg);
     // Emit a store of src into `name`'s home (through the box when boxed).
@@ -140,7 +145,27 @@ private:
     void emit_array_get(int dest_reg, int arr_reg, int idx_reg);
     void emit_array_new(int dest_reg, int size_reg);
     bool is_string_expr(const DemiExpr& expr) const;
-    
+
+    // Collect the names of variables address-taken (&x) anywhere inside a
+    // statement subtree, so they can be boxed BEFORE the body generates.
+    // A mid-body home-rewrite is unsafe: the next call's save/restore
+    // snapshot resurrects the pre-boxing register content while var_boxes_
+    // still claims the register holds a cell address.
+    void collect_address_taken(const DemiStmt& stmt, std::unordered_set<std::string>& out) const;
+    void collect_address_taken(const DemiExpr& expr, std::unordered_set<std::string>& out) const;
+
+    // Box a variable whose home register currently holds its VALUE: alloc a
+    // cell (SYS_ALLOC(8)), copy the value in, and rewrite the home register
+    // to the cell address. Used at function/let entry for address-taken
+    // variables — never mid-call. Struct/slice/array/pointer-typed variables
+    // are skipped: their register already holds a VM-space address, so &x
+    // passes it through directly.
+    void emit_box_variable(const std::string& name);
+
+    // True when a value of this type already lives at a VM-space address in
+    // its home register (no boxing needed for &x).
+    static bool type_holds_address(const DemiType* t);
+
     // Allocate a register for a local variable
     int alloc_local(const std::string& name);
     int alloc_temp();

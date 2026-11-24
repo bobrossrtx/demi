@@ -145,10 +145,13 @@ int IRGenerator::get_var_reg(const std::string& name) {
 int IRGenerator::struct_field_offset(const DemiExpr& member) const {
     // member: `.field` applied to base. Resolve the base's struct type:
     // the semantic pass stamps expr_type on identifiers; fall back to the
-    // legacy demo layout when the type is unknown.
+    // legacy demo layout when the type is unknown. A pointer base
+    // (`pp.field`, the arrow sugar) resolves through the pointee type.
     std::string struct_name;
     if (member.left && member.left->expr_type) {
-        struct_name = member.left->expr_type->name;
+        const DemiType* t = member.left->expr_type.get();
+        if (t->kind == TypeKind::Pointer && t->inner) t = t->inner.get();
+        struct_name = t->name;
     }
     auto it = struct_fields_.find(struct_name);
     if (it != struct_fields_.end()) {
@@ -325,6 +328,78 @@ std::vector<int> IRGenerator::collect_saved_regs() const {
     return regs;
 }
 
+void IRGenerator::collect_address_taken(const DemiStmt& stmt, std::unordered_set<std::string>& out) const {
+    switch (stmt.kind) {
+        case StmtKind::Let:
+            if (stmt.var_init) collect_address_taken(*stmt.var_init, out);
+            break;
+        case StmtKind::Assign:
+            if (stmt.assign_target) collect_address_taken(*stmt.assign_target, out);
+            if (stmt.assign_value) collect_address_taken(*stmt.assign_value, out);
+            break;
+        case StmtKind::If:
+        case StmtKind::While:
+        case StmtKind::Block:
+            for (const auto& s : stmt.body) collect_address_taken(*s, out);
+            if (stmt.return_expr) collect_address_taken(*stmt.return_expr, out);
+            break;
+        case StmtKind::For:
+            for (const auto& s : stmt.body) collect_address_taken(*s, out);
+            if (stmt.for_init) collect_address_taken(*stmt.for_init, out);
+            if (stmt.for_cond) collect_address_taken(*stmt.for_cond, out);
+            if (stmt.for_step) collect_address_taken(*stmt.for_step, out);
+            break;
+        case StmtKind::Return:
+        case StmtKind::Expr:
+            if (stmt.return_expr) collect_address_taken(*stmt.return_expr, out);
+            break;
+        default:
+            break;
+    }
+}
+
+void IRGenerator::collect_address_taken(const DemiExpr& expr, std::unordered_set<std::string>& out) const {
+    if (expr.kind == DemiExpr::Kind::Unary && expr.unary_op == UnaryOp::Ref &&
+        expr.operand && expr.operand->kind == DemiExpr::Kind::Identifier) {
+        out.insert(expr.operand->literal);
+        return; // &(&x) still just marks x
+    }
+    if (expr.left) collect_address_taken(*expr.left, out);
+    if (expr.right) collect_address_taken(*expr.right, out);
+    if (expr.operand) collect_address_taken(*expr.operand, out);
+    for (const auto& arg : expr.args) collect_address_taken(*arg, out);
+    for (const auto& [name, init] : expr.fields) {
+        (void)name;
+        collect_address_taken(*init, out);
+    }
+}
+
+bool IRGenerator::type_holds_address(const DemiType* t) {
+    // Structs/slices/arrays live at a VM-space address in their home
+    // register, so &x passes the object address through. A POINTER-typed
+    // variable must NOT take this path: its value is the address of
+    // something else, and &x needs a fresh cell holding the pointer itself
+    // (int** semantics).
+    if (!t) return false;
+    return t->kind == TypeKind::Struct || t->kind == TypeKind::Slice ||
+           t->kind == TypeKind::Array;
+}
+
+void IRGenerator::emit_box_variable(const std::string& name) {
+    int src = get_var_reg(name);
+    if (src < 0 || var_boxes_.count(name)) return;
+    // cell = SYS_ALLOC(8); [cell] = value; home = cell
+    int size_reg = alloc_temp();
+    emit_load_imm(size_reg, 8);
+    emit_load_imm(0, 200);
+    emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(size_reg));
+    emit_opcode(0xCD); emit_byte(0x80);                      // R0 = cell
+    emit_opcode(OP_WIDE);
+    emit_opcode(0x43); emit_byte(0); emit_byte(static_cast<uint8_t>(src)); // STORER [cell], value
+    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(src)); emit_byte(0);
+    var_boxes_.insert(name);
+}
+
 void IRGenerator::generate_function(const DemiFunction& func) {
     current_func_ = func.name;
     func_start_offset_ = static_cast<uint32_t>(code_.size());
@@ -347,7 +422,26 @@ void IRGenerator::generate_function(const DemiFunction& func) {
         emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(local_reg));
         emit_byte(static_cast<uint8_t>(param_slot_reg(i)));
     }
-    
+
+    // Box parameters and locals that are address-taken anywhere in the body
+    // before any code generates: their home registers hold cell addresses
+    // from the first read onward, so no mid-body rewrite can be resurrected
+    // by a later call's save/restore snapshot. Parameters box here; declared
+    // locals box at their Let (address_taken_ flags them).
+    std::unordered_set<std::string> taken;
+    for (const auto& s : func.body) collect_address_taken(*s, taken);
+    address_taken_ = taken;
+    for (const auto& name : taken) {
+        if (!var_regs_.count(name)) continue;
+        // Skip types that already live at a VM address: &x passes the
+        // object address through, no cell needed.
+        bool holds_addr = false;
+        for (const auto& [pname, ptype] : func.params) {
+            if (pname == name) { holds_addr = type_holds_address(ptype.get()); break; }
+        }
+        if (!holds_addr) emit_box_variable(name);
+    }
+
     // Generate body
     generate_block(func.body);
 
@@ -470,6 +564,16 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
             } else {
                 emit_load_imm(reg, 0);
             }
+            // Address-taken locals box immediately: the home register
+            // becomes a cell address before any later call can snapshot it.
+            // Struct/slice/array/pointer-typed values already live at a VM
+            // address — &x passes the address through, no box.
+            if (address_taken_.count(stmt.var_name) &&
+                !type_holds_address(stmt.var_type.get()) &&
+                !(stmt.var_init && stmt.var_init->expr_type &&
+                  type_holds_address(stmt.var_init->expr_type.get()))) {
+                emit_box_variable(stmt.var_name);
+            }
             break;
         }
         case StmtKind::Return: {
@@ -542,11 +646,19 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
                 // This path was previously MISSING: Member assignment
                 // targets fell through to get_var_reg("p.f") = -1 and the
                 // write was silently dropped (field reads returned stale
-                // values on both VM and native).
+                // values on both VM and native). A deref base
+                // (`(*p).f = v`) means the struct AT p: use the pointer as
+                // the store address instead of loading its pointee value.
                 if (stmt.assign_target->kind == DemiExpr::Kind::Member &&
                     stmt.assign_target->left) {
                     int base_reg = alloc_temp();
-                    generate_expr(*stmt.assign_target->left, base_reg);
+                    const auto& mleft = stmt.assign_target->left;
+                    if (mleft->kind == DemiExpr::Kind::Unary &&
+                        mleft->unary_op == UnaryOp::Deref && mleft->operand) {
+                        generate_expr(*mleft->operand, base_reg);
+                    } else {
+                        generate_expr(*mleft, base_reg);
+                    }
                     int val_reg = alloc_temp();
                     generate_expr(*stmt.assign_value, val_reg);
                     int offset = struct_field_offset(*stmt.assign_target);
@@ -896,40 +1008,36 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                 break;
             }
             if (expr.unary_op == UnaryOp::Ref) {
-                // &x → the address of x. Item 8: scalars are BOXED on first
-                // address-take — SYS_ALLOC(8) allocates a cell, the value
-                // moves into it, and the variable's home is rewritten to
-                // the cell (var_boxes_[name] = true). Every later read or
-                // write of the variable goes through the cell, so `*p = v`
-                // and plain `x = v` observe each other. Objects that
-                // already live at VM addresses (arrays, alloc results,
-                // structs) are passed through unboxed.
+                // &x → the address of x. Scalars are BOXED: the variable's
+                // home register holds a VM-space cell address, and every
+                // read/write goes through the cell so *p and x observe each
+                // other. Boxing happens at function/let entry (pre-scan of
+                // address-taken variables) — doing it lazily mid-body is
+                // unsafe because the next call's save/restore snapshot
+                // resurrects the pre-boxing register content while
+                // var_boxes_ still claims a cell address.
                 if (expr.operand && expr.operand->kind == DemiExpr::Kind::Identifier) {
                     const std::string& name = expr.operand->literal;
                     int src = get_var_reg(name);
                     if (src >= 0) {
-                        if (var_boxes_.count(name)) {
-                            // Already boxed — the variable's register holds
-                            // the cell address; that IS the pointer.
-                            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(static_cast<uint8_t>(src));
-                        } else {
-                            // Box it: cell = SYS_ALLOC(8); [cell] = value
-                            int size_reg = alloc_temp();
-                            emit_load_imm(size_reg, 8);
-                            emit_load_imm(0, 200);                       // SYS_ALLOC
-                            emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(size_reg));
-                            emit_opcode(0xCD); emit_byte(0x80);          // R0 = cell
-                            // Store the current value into the cell:
-                            // WIDE + STORER [cell], value (dword store)
-                            int val_reg = alloc_temp();
-                            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(val_reg)); emit_byte(static_cast<uint8_t>(src));
-                            emit_opcode(OP_WIDE);
-                            emit_opcode(0x43); emit_byte(0); emit_byte(static_cast<uint8_t>(val_reg)); // STORER R0(cell), val
-                            // Rewrite the variable's home to the cell
-                            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(src)); emit_byte(0);
-                            var_boxes_.insert(name);
-                            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(static_cast<uint8_t>(src));
+                        if (!var_boxes_.count(name)) {
+                            // Pre-scan miss (e.g. a Ref synthesized outside a
+                            // scanned subtree): box now rather than hand out
+                            // a value as an address. This fires before the
+                            // enclosing call's arg registers are assigned,
+                            // and the caller saves locals after arg
+                            // evaluation for extern calls, so the rewrite
+                            // holds there; plain VM calls snapshot first,
+                            // which is why the pre-scan is authoritative.
+                            // Types whose register already holds a VM address
+                            // (structs, arrays, slices, pointers) pass
+                            // through unboxed.
+                            if (!(expr.operand->expr_type &&
+                                  type_holds_address(expr.operand->expr_type.get()))) {
+                                emit_box_variable(name);
+                            }
                         }
+                        emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(static_cast<uint8_t>(src));
                     } else {
                         emit_load_imm(dest_reg, 0);
                     }
@@ -1415,9 +1523,16 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
             // Field offsets come from the struct's field list when known
             // (expr_type carries the struct name; the semantic pass binds
             // field order) — the x/y/z/w fallback matches the legacy demo
-            // layout.
+            // layout. A deref base (`(*p).x`) means the struct AT p: p
+            // already holds the address, so use it directly instead of
+            // loading the value it points at.
             int base_reg = alloc_temp();
-            generate_expr(*expr.left, base_reg);
+            if (expr.left && expr.left->kind == DemiExpr::Kind::Unary &&
+                expr.left->unary_op == UnaryOp::Deref && expr.left->operand) {
+                generate_expr(*expr.left->operand, base_reg);
+            } else {
+                generate_expr(*expr.left, base_reg);
+            }
 
             int offset = struct_field_offset(expr);
             if (offset > 0) {
