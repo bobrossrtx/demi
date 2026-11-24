@@ -283,6 +283,7 @@ void Lexer::init_tables() {
     mnemonics["IRET"] = TokenType::MNEMONIC;
     mnemonics["CLI"] = TokenType::MNEMONIC;
     mnemonics["STI"] = TokenType::MNEMONIC;
+    mnemonics["HLT"] = TokenType::MNEMONIC;
     
     mnemonics["HALT"] = TokenType::MNEMONIC;
     

@@ -841,9 +841,12 @@ void run_builtin_tests() {
                 // SUB [EBP-4],1 = 83 6D FC 01
                 if (text[10] != 0x83 || text[11] != 0x6D || text[12] != 0xFC || text[13] != 0x01)
                     fail_test("Expected SUB [EBP-4],1 (83 6D FC 01)");
-                // MOV [EBP-4],0 = C6 45 FC 00
-                if (text[14] != 0xC6 || text[15] != 0x45 || text[16] != 0xFC || text[17] != 0x00)
-                    fail_test("Expected MOV [EBP-4],0 (C6 45 FC 00)");
+                // MOV dword [EBP-4],0 = C7 45 FC 00 00 00 00 — the DWORD
+                // qualifier forces the C7 imm32 form even when the value
+                // fits int8 (C6 would only write one byte).
+                if (text[14] != 0xC7 || text[15] != 0x45 || text[16] != 0xFC ||
+                    text[17] != 0x00 || text[18] != 0x00 || text[19] != 0x00 || text[20] != 0x00)
+                    fail_test("Expected MOV dword [EBP-4],0 (C7 45 FC 00 00 00 00)");
 
                 // Verify relocations for LEA
                 const auto rel_text = read_section_bytes(artifact.bytes, ".rel.text");

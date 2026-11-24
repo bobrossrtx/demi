@@ -84,9 +84,12 @@ std::vector<uint8_t> make_elf32_executable(
     // Virtual address layout
     const uint32_t PAGE = 0x1000;
     const uint32_t BASE = 0x08048000;
+    // .data must sit on the page AFTER .text: a fixed BASE+0x1000
+    // aliased data over code once .text crossed one page.
+    const uint32_t text_pages = (static_cast<uint32_t>(text_sz) + PAGE - 1) / PAGE;
     uint32_t text_vaddr = BASE;
-    uint32_t rodata_vaddr = rodata_sec.empty() ? text_vaddr : BASE + text_sz;  // simplified
-    uint32_t data_vaddr = BASE + 0x1000;  // simplified: next page
+    uint32_t data_vaddr = BASE + text_pages * PAGE;
+    uint32_t rodata_vaddr = rodata_sec.empty() ? text_vaddr : data_vaddr;
     uint32_t entry = text_vaddr + static_cast<uint32_t>(entry_off);
 
     // Build symbol vaddr map from program symbols
@@ -98,6 +101,7 @@ std::vector<uint8_t> make_elf32_executable(
             case IRSectionKind::Text: base = text_vaddr; break;
             case IRSectionKind::Data: base = data_vaddr; break;
             case IRSectionKind::Rodata: base = rodata_vaddr; break;
+            case IRSectionKind::Bss: base = data_vaddr + data_sz; break;
             default: continue;
         }
         sym_vaddrs[sym.name] = base + static_cast<uint32_t>(sym.offset);
@@ -148,11 +152,17 @@ std::vector<uint8_t> make_elf32_executable(
                 auto it = sym_vaddrs.find(sname);
                 uint32_t S = (it != sym_vaddrs.end()) ? it->second : s_value;
 
+                // REL (not RELA) i386 relocations carry the addend in-place
+                // at the relocation site (e.g. the disp32 of `MOV EBX,
+                // [arr+8]` encodes 8 in the object). Overwriting with plain
+                // S would drop that addend; the patch is S + in-place.
+                uint32_t addend = r32(section, r_offset);
+
                 if (rel_type == 1) { // R_386_32
-                    w32(section, r_offset, S);
+                    w32(section, r_offset, S + addend);
                 } else if (rel_type == 2) { // R_386_PC32
                     uint32_t P = sec_vaddr + r_offset;
-                    w32(section, r_offset, static_cast<uint32_t>(S - P));
+                    w32(section, r_offset, static_cast<uint32_t>(S + addend - P));
                 }
             }
         }
@@ -301,8 +311,14 @@ std::vector<uint8_t> make_elf32_executable(
     w32(elf, 28, EHDR);
     w32(elf, 32, 0); // shoff placeholder
     w32(elf, 36, 0);
-    w32(elf, 40, EHDR); w32(elf, 42, PHDR); w32(elf, 44, phnum);
-    w32(elf, 46, 40); w32(elf, 48, 10); w32(elf, 50, 9); // shstrndx=9
+    w32(elf, 40, EHDR);
+    // e_phentsize (16-bit at 42), e_phnum (16-bit at 44) — a 32-bit store
+    // here would run into byte 46, the low half of e_shentsize.
+    elf[42]=static_cast<uint8_t>(PHDR & 0xFF); elf[43]=static_cast<uint8_t>((PHDR >> 8) & 0xFF);
+    elf[44]=phnum & 0xFF; elf[45]=static_cast<uint8_t>(phnum >> 8);
+    w32(elf, 46, 40); // e_shentsize
+    elf[48]=10; elf[49]=0;  // e_shnum: NULL + text + rodata + data + bss + comment + note + symtab + strtab + shstrtab
+    elf[50]=9;  elf[51]=0;  // e_shstrndx
 
     // Program headers: two LOAD segments
     // LOAD 0: .text + .rodata (R|X)
@@ -336,8 +352,8 @@ std::vector<uint8_t> make_elf32_executable(
     w32(elf, EHDR+48, load1_fsize); w32(elf, EHDR+52, load1_msize);
     w32(elf, EHDR+56, 6); w32(elf, EHDR+60, PAGE);
 
-    // Update phnum
-    w32(elf, 44, 2);
+    // Update phnum (16-bit field at offset 44)
+    elf[44]=2; elf[45]=0;
     phnum = 2;
 
     // Append section data at correct file offsets

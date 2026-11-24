@@ -68,6 +68,29 @@ struct EncodedMemoryOperand {
     bool is_pc_relative = false;
 };
 
+// Convert the shared memory-encoder result into the caller's instruction
+// result: copy the encoded bytes and, when the operand referenced a bare
+// symbol ([sym] / [sym+disp]), record the displacement-site relocation.
+// Every memory-form instruction must route its operand through this helper —
+// encoding a [sym] operand without a relocation silently emits displacement
+// 0, which the executable writer then leaves pointing at absolute zero.
+void adopt_memory_operand(
+    EncodedInstructionResult& result,
+    const EncodedMemoryOperand& encoded_mem,
+    uint64_t instruction_offset,
+    bool is64) {
+    result.bytes = encoded_mem.bytes;
+    if (!encoded_mem.has_symbol_relocation) return;
+    IRRelocation relocation;
+    relocation.section = IRSectionKind::Text;
+    relocation.offset = instruction_offset + encoded_mem.displacement_offset;
+    relocation.symbol = encoded_mem.relocation_symbol;
+    relocation.kind = (is64 || encoded_mem.is_pc_relative) ? IRRelocationKind::PcRelative32
+        : (is64 ? IRRelocationKind::Absolute32S : IRRelocationKind::Absolute32);
+    relocation.addend = encoded_mem.relocation_addend - (is64 && !encoded_mem.is_pc_relative ? 4 : 0);
+    result.relocations.push_back(std::move(relocation));
+}
+
 std::optional<uint8_t> parse_reg_id(const std::string& upper) {
     if (upper == "EAX" || upper == "RAX" || upper == "AX" || upper == "AL") return 0;
     if (upper == "ECX" || upper == "RCX" || upper == "CX" || upper == "CL") return 1;
@@ -352,6 +375,43 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
     // causing LEAVE to be emitted for RETs in non-function code.
     std::unordered_map<uint64_t, std::string> instruction_function;
     {
+        // A function whose body already establishes its own frame
+        // (PUSH EBP followed by MOV EBP,ESP as the first two
+        // instructions) must not also receive the injected prologue and
+        // LEAVE: the doubled PUSH/POP leaves the return address one slot
+        // off, so RET jumps into the saved EBP value. Hand-written
+        // CALL targets use explicit frames; compiler-generated code
+        // relies on the injection instead.
+        auto has_explicit_frame = [&](uint64_t entry_idx) {
+            const auto& first = program.instructions[entry_idx];
+            const auto& second_ok = entry_idx + 1 < program.instructions.size()
+                ? std::optional<const IRInstruction*>(std::addressof(program.instructions[entry_idx + 1]))
+                : std::nullopt;
+            if (first.section != IRSectionKind::Text || first.mnemonic != "PUSH") return false;
+            if (!first.operands.empty() && first.operands[0].kind == IROperandKind::Register) {
+                const auto& r = std::get<IRRegisterOperand>(first.operands[0].value).name;
+                if (r != "EBP" && r != "RBP") return false;
+            } else {
+                return false;
+            }
+            if (!second_ok) return false;
+            const auto& mov = **second_ok;
+            if (mov.section != IRSectionKind::Text || mov.mnemonic != "MOV" ||
+                mov.operands.size() != 2 ||
+                mov.operands[0].kind != IROperandKind::Register ||
+                mov.operands[1].kind != IROperandKind::Register) return false;
+            const auto& d = std::get<IRRegisterOperand>(mov.operands[0].value).name;
+            const auto& s = std::get<IRRegisterOperand>(mov.operands[1].value).name;
+            return (d == "EBP" || d == "RBP") && (s == "ESP" || s == "RSP");
+        };
+        std::unordered_map<uint64_t, std::string> explicit_frame_entries;
+        for (const auto& [entry_idx, fname] : function_entries) {
+            if (has_explicit_frame(entry_idx)) explicit_frame_entries[entry_idx] = fname;
+        }
+        for (const auto& [entry_idx, fname] : explicit_frame_entries) {
+            function_entries.erase(entry_idx);
+        }
+
         // A function's extent ends at its own FIRST RET. Multi-ret
         // functions leave later rets without the LEAVE — the VM's extern
         // shim re-establishes the frame per call, so the imbalance is
@@ -413,14 +473,16 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
     }
     auto adjusted_program = adjust_program_for_encoded_text(program, text_offset_map);
 
-    // Fix function symbol offsets using original IR indices
+    // Function symbol offsets from the sizing map: values already include
+    // the injected prologue (map value = prologue start for framed entries),
+    // so no second subtraction — that pointed 3 bytes before the prologue.
     for (auto& symbol : adjusted_program.symbols) {
         if (symbol.abi_function && symbol.defined && symbol.section == IRSectionKind::Text) {
             auto orig = orig_symbol_offsets.find(symbol.name);
             if (orig != orig_symbol_offsets.end()) {
                 auto it = text_offset_map.find(orig->second);  // use original IR index
                 if (it != text_offset_map.end())
-                    symbol.offset = it->second - prologue_size;  // point to prologue start
+                    symbol.offset = it->second;
             }
         }
     }
@@ -433,6 +495,28 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
         }
     }
 
+    // Logical text instruction index -> symbol names defined there. During
+    // emission each name records the byte offset where its instruction
+    // actually lands, so intra-text control flow resolves against the real
+    // layout rather than the sizing estimate.
+    std::unordered_map<uint64_t, std::vector<std::string>> labels_at_instruction;
+    for (const auto& symbol : program.symbols) {
+        if (!symbol.defined || symbol.section != IRSectionKind::Text) continue;
+        labels_at_instruction[symbol.offset].push_back(symbol.name);
+    }
+
+    // Encoded displacement sites that reference a text symbol
+    // (CALL/JMP/Jcc to a label defined in this program). Each entry patches
+    // 4 bytes at (instruction_start + displacement_offset) with
+    // symbol_offset - (instruction_start + size), both measured in EMITTED
+    // bytes — the emission layout is the single source of truth.
+    struct TextBranchFixup {
+        std::string symbol;
+        size_t disp_site = 0;     // byte offset of the rel32 within text_bytes
+        size_t next_site = 0;     // byte offset just past the rel32
+    };
+    std::vector<TextBranchFixup> text_branch_fixups;
+
     std::vector<IRRelocation> text_relocations;
 
     for (size_t instruction_index = 0; instruction_index < program.instructions.size(); ++instruction_index) {
@@ -440,6 +524,16 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
         if (instruction.section != IRSectionKind::Text) {
             artifact.errors.push_back("x86 backend only supports .text instructions right now");
             return artifact;
+        }
+
+        // Record every text label defined at this instruction: the byte
+        // offset here IS its final address in the emitted image.
+        auto label_it = labels_at_instruction.find(static_cast<uint64_t>(instruction_index));
+        if (label_it != labels_at_instruction.end()) {
+            for (const auto& name : label_it->second) {
+                text_symbol_offsets[name] = text_bytes.size();
+                artifact.symbol_offsets[name] = text_bytes.size();
+            }
         }
 
         // Emit prologue at function entry
@@ -456,10 +550,6 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
                 text_bytes.push_back(0x89);
                 text_bytes.push_back(0xE5);
             }
-        }
-
-        // Record actual symbol offset (function entry = prologue start)
-        if (function_entries.count(instruction_index)) {
             auto& name = function_entries[static_cast<uint64_t>(instruction_index)];
             artifact.symbol_offsets[name] = text_bytes.size() - prologue_size;
         }
@@ -470,18 +560,55 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
             text_bytes.push_back(0xC9); // LEAVE
         }
 
-        const auto instruction_offset = text_offset_map[static_cast<uint64_t>(instruction_index)];
+        // The instruction encodes at its true byte position; intra-text
+        // branch displacements resolved during encoding may still be stale
+        // (a forward label), so record the emitted site for post-patching.
+        const auto instruction_offset = text_bytes.size();
 
         auto encoded = encode_instruction(instruction, instruction_offset, text_symbol_offsets, adjusted_program.equ_constants, artifact.errors, artifact.warnings);
-        if (getenv("DASM_SIZE_DEBUG") && encoded.bytes.size() > 0) {
-            static size_t expect_pos = 0;
-            // recompute reserved end for this instruction
-        }
         if (!artifact.ok()) {
             return artifact;
         }
+
+        // Intra-text branch: whether encoding resolved it now or left a
+        // placeholder relocation, patch it after emission with real offsets.
+        const std::string mnemonic_upper = upper_copy(instruction.mnemonic);
+        const bool is_branch = mnemonic_upper == "CALL" || mnemonic_upper == "JMP" || jcc_opcode(mnemonic_upper).has_value();
+        if (is_branch && instruction.operands.size() == 1 &&
+            instruction.operands[0].kind == IROperandKind::Symbol &&
+            text_symbol_offsets.count(std::get<IRSymbolOperand>(instruction.operands[0].value).name)) {
+            const size_t prefix = mnemonic_upper == "CALL" || mnemonic_upper == "JMP" ? 1 : 2;
+            if (encoded.bytes.size() == prefix + 4) {
+                text_branch_fixups.push_back({std::get<IRSymbolOperand>(instruction.operands[0].value).name,
+                                              instruction_offset + prefix,
+                                              instruction_offset + prefix + 4});
+            }
+        }
+
         text_relocations.insert(text_relocations.end(), encoded.relocations.begin(), encoded.relocations.end());
         text_bytes.insert(text_bytes.end(), encoded.bytes.begin(), encoded.bytes.end());
+    }
+
+    // Patch intra-text branch displacements against the final layout. No
+    // .rel.text entry is needed: the target is local to this object.
+    for (const auto& fixup : text_branch_fixups) {
+        auto target = text_symbol_offsets.find(fixup.symbol);
+        if (target == text_symbol_offsets.end()) continue;
+        const int64_t rel = static_cast<int64_t>(target->second) - static_cast<int64_t>(fixup.next_site);
+        const uint32_t raw = static_cast<uint32_t>(rel);
+        for (size_t b = 0; b < 4; ++b)
+            text_bytes[fixup.disp_site + b] = static_cast<uint8_t>((raw >> (b * 8)) & 0xFF);
+    }
+
+    // Data records filed under .text (DB/.dd/... between instructions) are
+    // not emitted by this backend — say so instead of dropping them silently.
+    for (const auto& record : program.data_records) {
+        if (record.section == IRSectionKind::Text) {
+            artifact.warnings.push_back("warning: data record '" + record.directive +
+                                        "' at line " + std::to_string(record.line) +
+                                        " ignored in .text — the x86 backend emits instructions only; "
+                                        "move it to .data/.rodata");
+        }
     }
 
     if (mode_ == X86BackendMode::X86_32) {
@@ -514,20 +641,22 @@ BackendArtifact X86Backend::emit_executable(const IRProgram& program) {
     std::vector<std::string> errs;
     std::vector<uint8_t> exe;
 
-    // Create corrected program with actual byte offsets from emit()
+    // Create corrected program with actual byte offsets from emit(). Every
+    // defined text symbol must carry its EMITTED byte offset — the entry
+    // point (not an abi_function) is read by the executable writers, and a
+    // stale logical offset makes execution start mid-instruction.
     IRProgram corrected = program;
     for (auto& sym : corrected.symbols) {
-        if (sym.abi_function && sym.defined && sym.section == IRSectionKind::Text) {
-            auto it = reloc.symbol_offsets.find(sym.name);
-            if (it != reloc.symbol_offsets.end())
-                sym.offset = it->second;
-        }
+        if (!sym.defined || sym.section != IRSectionKind::Text) continue;
+        auto it = reloc.symbol_offsets.find(sym.name);
+        if (it != reloc.symbol_offsets.end())
+            sym.offset = it->second;
     }
 
     if (is_64bit_mode()) {
         exe = make_elf64_executable(reloc.bytes, corrected, errs, &line_entries, "", Config::shared_library);
     } else {
-        exe = make_elf32_executable(reloc.bytes, program, errs);
+        exe = make_elf32_executable(reloc.bytes, corrected, errs);
     }
     if (!errs.empty()) {
         reloc.errors.insert(reloc.errors.end(), errs.begin(), errs.end());
@@ -646,8 +775,18 @@ size_t X86Backend::estimate_instruction_size(const IRInstruction& instruction, s
 
         if (dst.kind == IROperandKind::Memory && src.kind == IROperandKind::Immediate) {
             const auto& mem = std::get<IRMemoryOperand>(dst.value);
-            if (mem.index || mem.symbol) {
-                errors.push_back("x86 backend does not yet support MOV [mem], imm with index or symbol");
+            // Symbol-only operands encode as opcode + mod=00,rm=101 + disp32.
+            if (mem.symbol && !mem.base && !mem.index) {
+                size_t size = 2; // opcode + modrm
+                const uint8_t width = mem.width_bits ? static_cast<uint8_t>(*mem.width_bits) : 0;
+                if (width == 16) return size + 1 /* 0x66 */ + 2;
+                if (width == 8) return size + 1;
+                if (width == 32) return size + 4;
+                const int64_t imm = std::get<IRImmediateOperand>(src.value).value;
+                return size + (fits_i8(imm) ? 1 : 4);
+            }
+            if (mem.index) {
+                errors.push_back("x86 backend does not yet support MOV [mem], imm with index");
                 return 0;
             }
             if (!mem.base) {
@@ -660,7 +799,15 @@ size_t X86Backend::estimate_instruction_size(const IRInstruction& instruction, s
             if (*base == 4) size += 1;
             if (mem.displacement == 0 && *base != 5) { /* no extra */ }
             else size += fits_i8(mem.displacement) ? 1 : 4;
-            return size + 1; // +1 for imm8 (always use imm8 for simplicity)
+            // Immediate width mirrors the encoder: an explicit WORD adds a
+            // 0x66 prefix and a 16-bit immediate; DWORD/forced-C7 forms use
+            // imm32; BYTE and unsized-small use imm8.
+            const uint8_t width = mem.width_bits ? static_cast<uint8_t>(*mem.width_bits) : 0;
+            if (width == 16) return size + 1 /* 0x66 */ + 2;
+            if (width == 8) return size + 1;
+            if (width == 32) return size + 4;
+            const int64_t imm = std::get<IRImmediateOperand>(src.value).value;
+            return size + (fits_i8(imm) ? 1 : 4);
         }
     }
 
@@ -1128,7 +1275,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             const auto encoded_mem = encode_memory_operand32(
                 std::get<IRMemoryOperand>(inst.operands[0].value), subcode, 0xFF, false, errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
 
@@ -1256,17 +1403,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             if (!errors.empty()) {
                 return result;
             }
-            result.bytes = encoded_mem.bytes;
-            if (encoded_mem.has_symbol_relocation) {
-                IRRelocation relocation;
-                relocation.section = IRSectionKind::Text;
-                relocation.offset = instruction_offset + encoded_mem.displacement_offset;
-                relocation.symbol = encoded_mem.relocation_symbol;
-                relocation.kind = (is_64bit_mode() || encoded_mem.is_pc_relative) ? IRRelocationKind::PcRelative32
-                    : (is_64bit_mode() ? IRRelocationKind::Absolute32S : IRRelocationKind::Absolute32);
-                relocation.addend = encoded_mem.relocation_addend - (is_64bit_mode() && !encoded_mem.is_pc_relative ? 4 : 0);
-                result.relocations.push_back(std::move(relocation));
-            }
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
 
@@ -1287,17 +1424,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             if (!errors.empty()) {
                 return result;
             }
-            result.bytes = encoded_mem.bytes;
-            if (encoded_mem.has_symbol_relocation) {
-                IRRelocation relocation;
-                relocation.section = IRSectionKind::Text;
-                relocation.offset = instruction_offset + encoded_mem.displacement_offset;
-                relocation.symbol = encoded_mem.relocation_symbol;
-                relocation.kind = (is_64bit_mode() || encoded_mem.is_pc_relative) ? IRRelocationKind::PcRelative32
-                    : (is_64bit_mode() ? IRRelocationKind::Absolute32S : IRRelocationKind::Absolute32);
-                relocation.addend = encoded_mem.relocation_addend - (is_64bit_mode() && !encoded_mem.is_pc_relative ? 4 : 0);
-                result.relocations.push_back(std::move(relocation));
-            }
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
 
@@ -1305,11 +1432,32 @@ EncodedInstructionResult X86Backend::encode_instruction(
             const int64_t imm = std::get<IRImmediateOperand>(src.value).value;
             const auto& mem = std::get<IRMemoryOperand>(dst.value);
             warn_unsized_memory(mem, "MOV [mem], imm");
-            const auto encoded_mem = encode_memory_operand32(mem, 0, static_cast<uint8_t>(fits_i8(imm) ? 0xC6 : 0xC7), is_64bit_mode(), errors);
+            const uint8_t width = mem.width_bits ? static_cast<uint8_t>(*mem.width_bits) : 0;
+            // C6/C7 select the immediate width: C6 stores imm8, C7 stores a
+            // full-size immediate. A DWORD/WORD qualifier forces C7 (a
+            // small value zero-extends), BYTE forces C6, and an unsized
+            // operand keeps the legacy fits-i8 heuristic.
+            if (width == 64 && !is_64bit_mode()) {
+                errors.push_back("MOV QWORD [mem], imm requires 64-bit mode");
+                return result;
+            }
+            bool imm8_form;
+            if (width == 8) {
+                imm8_form = true;
+            } else if (width == 16 || width == 32 || (width == 64 && is_64bit_mode())) {
+                imm8_form = false;
+            } else {
+                imm8_form = fits_i8(imm);
+            }
+            if (width == 16) result.bytes.push_back(0x66); // operand size override
+            const auto encoded_mem = encode_memory_operand32(mem, 0, static_cast<uint8_t>(imm8_form ? 0xC6 : 0xC7), is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
-            if (fits_i8(imm)) {
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
+            if (imm8_form) {
                 result.bytes.push_back(static_cast<uint8_t>(static_cast<int8_t>(imm)));
+            } else if (width == 16) {
+                result.bytes.push_back(static_cast<uint8_t>(imm & 0xFF));
+                result.bytes.push_back(static_cast<uint8_t>((imm >> 8) & 0xFF));
             } else {
                 append_u32(result.bytes, static_cast<uint32_t>(imm));
             }
@@ -1348,7 +1496,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             const auto& mem = std::get<IRMemoryOperand>(inst.operands[0].value);
             const auto encoded_mem = encode_memory_operand32(mem, 6, 0xFF, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
 
@@ -1375,7 +1523,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             const auto& mem = std::get<IRMemoryOperand>(inst.operands[0].value);
             const auto encoded_mem = encode_memory_operand32(mem, 0, 0x8F, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
 
@@ -1407,7 +1555,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             warn_unsized_memory(mem, "INC [mem]");
             const auto encoded_mem = encode_memory_operand32(mem, 0, 0xFF, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
     }
@@ -1436,7 +1584,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             warn_unsized_memory(mem, "DEC [mem]");
             const auto encoded_mem = encode_memory_operand32(mem, 1, 0xFF, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
     }
@@ -1491,7 +1639,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             warn_unsized_memory(std::get<IRMemoryOperand>(dst.value), "ADD [mem], reg");
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), *src_reg, 0x01, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
 
@@ -1500,12 +1648,12 @@ EncodedInstructionResult X86Backend::encode_instruction(
             if (fits_i8(imm)) {
                 const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), 0, 0x83, is_64bit_mode(), errors);
                 if (!errors.empty()) return result;
-                result.bytes = encoded_mem.bytes;
+                adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
                 result.bytes.push_back(static_cast<uint8_t>(static_cast<int8_t>(imm)));
             } else {
                 const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), 0, 0x81, is_64bit_mode(), errors);
                 if (!errors.empty()) return result;
-                result.bytes = encoded_mem.bytes;
+                adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
                 append_u32(result.bytes, static_cast<uint32_t>(imm));
             }
             return result;
@@ -1520,7 +1668,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             warn_unsized_memory(std::get<IRMemoryOperand>(src.value), "ADD reg, [mem]");
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(src.value), *dst_reg, 0x03, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
     }
@@ -1560,20 +1708,13 @@ EncodedInstructionResult X86Backend::encode_instruction(
             return false;
         };
 
-        if (dst.kind == IROperandKind::Register) {
-            const auto dst_reg = encode_register_id(std::get<IRRegisterOperand>(dst.value).name);
-            if (!dst_reg) { errors.push_back("bad dst register in SUB"); return result; }
-            if (!encode_sub_reg(*dst_reg)) return result;
-            return result;
-        }
-
         if (dst.kind == IROperandKind::Memory && src.kind == IROperandKind::Register) {
             const auto src_reg = encode_register_id(std::get<IRRegisterOperand>(src.value).name);
             if (!src_reg) { errors.push_back("bad src register in SUB [mem], reg"); return result; }
             warn_unsized_memory(std::get<IRMemoryOperand>(dst.value), "SUB [mem], reg");
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), *src_reg, 0x29, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
 
@@ -1582,12 +1723,12 @@ EncodedInstructionResult X86Backend::encode_instruction(
             if (fits_i8(imm)) {
                 const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), 5, 0x83, is_64bit_mode(), errors);
                 if (!errors.empty()) return result;
-                result.bytes = encoded_mem.bytes;
+                adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
                 result.bytes.push_back(static_cast<uint8_t>(static_cast<int8_t>(imm)));
             } else {
                 const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), 5, 0x81, is_64bit_mode(), errors);
                 if (!errors.empty()) return result;
-                result.bytes = encoded_mem.bytes;
+                adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
                 append_u32(result.bytes, static_cast<uint32_t>(imm));
             }
             return result;
@@ -1602,7 +1743,16 @@ EncodedInstructionResult X86Backend::encode_instruction(
             warn_unsized_memory(std::get<IRMemoryOperand>(src.value), "SUB reg, [mem]");
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(src.value), *dst_reg, 0x2B, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
+            return result;
+        }
+
+        // reg-dst catch-all last: reg,reg / reg,imm forms. Kept after the
+        // [mem]-source paths so SUB reg,[mem] is reachable.
+        if (dst.kind == IROperandKind::Register) {
+            const auto dst_reg = encode_register_id(std::get<IRRegisterOperand>(dst.value).name);
+            if (!dst_reg) { errors.push_back("bad dst register in SUB"); return result; }
+            if (!encode_sub_reg(*dst_reg)) return result;
             return result;
         }
     }
@@ -1619,10 +1769,16 @@ EncodedInstructionResult X86Backend::encode_instruction(
             if (src.kind == IROperandKind::Register) {
                 const auto src_reg = encode_register_id(std::get<IRRegisterOperand>(src.value).name);
                 if (!src_reg) { errors.push_back("bad src register in CMP"); return false; }
+                // 8-bit forms compare one byte: 0x38 /r (CMP r/m8, r8).
+                // With stale upper halves the 32-bit compare misjudges ZF.
+                const bool is_8bit = operand_size_from_reg(
+                    std::get<IRRegisterOperand>(dst.value).name) == 8 &&
+                    operand_size_from_reg(std::get<IRRegisterOperand>(src.value).name) == 8;
                 // Extended registers (R8-R15) need REX.R (src) and REX.B
                 // (dst) — a hardcoded 0x48 silently drops both.
-                result.bytes.push_back(compute_rex(is_64bit_mode(), src_reg, dst_reg));
-                result.bytes.push_back(0x39);
+                if (is_64bit_mode() || src_reg >= 8 || dst_reg >= 8)
+                    result.bytes.push_back(compute_rex(is_64bit_mode() && !is_8bit, src_reg, dst_reg));
+                result.bytes.push_back(is_8bit ? 0x38 : 0x39);
                 result.bytes.push_back(static_cast<uint8_t>(0xC0 | ((*src_reg & 0x7) << 3) | (dst_reg & 0x7)));
                 return true;
             }
@@ -1632,18 +1788,23 @@ EncodedInstructionResult X86Backend::encode_instruction(
                 // REX.W — the 0x83 form reads 8 bytes and would test stale
                 // upper bits.
                 const bool is_8bit = operand_size_from_reg(
-                    std::get<IRRegisterOperand>(dst.value).name) == 1;
+                    std::get<IRRegisterOperand>(dst.value).name) == 8;
                 if (is_8bit) {
                     // CMP r/m8, imm8: opcode 0x80 /7, no REX.W (REX.B for
-                    // extended byte registers).
-                    result.bytes.push_back(compute_rex(false, std::nullopt, dst_reg));
+                    // extended byte registers). Bare 0x40 would be INC EAX
+                    // on i386, so only prefix when a REX bit is required.
+                    if (is_64bit_mode() || dst_reg >= 8)
+                        result.bytes.push_back(compute_rex(false, std::nullopt, dst_reg));
                     result.bytes.push_back(0x80);
                     result.bytes.push_back(static_cast<uint8_t>(0xF8 | (dst_reg & 0x7)));
                     result.bytes.push_back(static_cast<uint8_t>(static_cast<int8_t>(imm)));
                     return true;
                 }
-                // /7 form: dst_reg is the rm — extended regs need REX.B
-                result.bytes.push_back(compute_rex(is_64bit_mode(), std::nullopt, dst_reg));
+                // /7 form: dst_reg is the rm — extended regs need REX.B.
+                // In 32-bit mode with a legacy register compute_rex would
+                // return bare 0x40 = INC EAX, so only prefix when needed.
+                if (is_64bit_mode() || dst_reg >= 8)
+                    result.bytes.push_back(compute_rex(is_64bit_mode(), std::nullopt, dst_reg));
                 if (fits_i8(imm)) {
                     result.bytes.push_back(0x83);
                     result.bytes.push_back(static_cast<uint8_t>(0xF8 | (dst_reg & 0x7)));
@@ -1658,7 +1819,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             if (src.kind == IROperandKind::Memory) {
                 const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(src.value), dst_reg, 0x3B, is_64bit_mode(), errors);
                 if (!errors.empty()) return false;
-                result.bytes = encoded_mem.bytes;
+                adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
                 return true;
             }
             return false;
@@ -1676,7 +1837,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             if (!src_reg) { errors.push_back("bad src register in CMP [mem], reg"); return result; }
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), *src_reg, 0x39, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
 
@@ -1695,13 +1856,13 @@ EncodedInstructionResult X86Backend::encode_instruction(
                 const auto encoded_mem = encode_memory_operand32(mem, 7,
                     static_cast<uint8_t>(fits8 ? 0x80 : 0x81), false, errors);
                 if (!errors.empty()) return result;
-                result.bytes = encoded_mem.bytes;
+                adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
                 result.bytes.push_back(static_cast<uint8_t>(static_cast<int8_t>(imm)));
                 return result;
             }
             const auto encoded_mem = encode_memory_operand32(mem, 7, opcode, use_64, errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             if (word_cmp) result.bytes.insert(result.bytes.begin() + 1, 0x66);
             if (fits8) {
                 result.bytes.push_back(static_cast<uint8_t>(static_cast<int8_t>(imm)));
@@ -1760,7 +1921,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             if (!src_reg) { errors.push_back("bad src register in " + inst.mnemonic + " [mem], reg"); return result; }
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), *src_reg, reg_opcode, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
 
@@ -1777,7 +1938,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             warn_unsized_memory(std::get<IRMemoryOperand>(src.value), inst.mnemonic + " reg, [mem]");
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(src.value), *dst_reg, rm_opcode, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
     }
@@ -1818,24 +1979,14 @@ EncodedInstructionResult X86Backend::encode_instruction(
         if (!mem.base && mem.symbol) {
             const auto encoded_mem = encode_memory_operand32(mem, *dst_reg, 0x8D, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
-            if (encoded_mem.has_symbol_relocation) {
-                IRRelocation relocation;
-                relocation.section = IRSectionKind::Text;
-                relocation.offset = instruction_offset + encoded_mem.displacement_offset;
-                relocation.symbol = encoded_mem.relocation_symbol;
-                relocation.kind = (is_64bit_mode() || encoded_mem.is_pc_relative) ? IRRelocationKind::PcRelative32
-                    : (is_64bit_mode() ? IRRelocationKind::Absolute32S : IRRelocationKind::Absolute32);
-                relocation.addend = encoded_mem.relocation_addend - (is_64bit_mode() && !encoded_mem.is_pc_relative ? 4 : 0);
-                result.relocations.push_back(std::move(relocation));
-            }
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
 
         // Base-only, indexed, or base+index: use shared memory encoder
         const auto encoded_mem = encode_memory_operand32(mem, *dst_reg, 0x8D, is_64bit_mode(), errors);
         if (!errors.empty()) return result;
-        result.bytes = encoded_mem.bytes;
+        adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
         return result;
     }
 
@@ -1856,7 +2007,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             const auto& mem = std::get<IRMemoryOperand>(inst.operands[0].value);
             const auto encoded_mem = encode_memory_operand32(mem, 3, 0xF7, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
         errors.push_back("x86 backend expects NEG reg or [mem]");
@@ -1876,6 +2027,16 @@ EncodedInstructionResult X86Backend::encode_instruction(
             const auto dst_reg = encode_register_id(std::get<IRRegisterOperand>(dst.value).name);
             const auto src_reg = encode_register_id(std::get<IRRegisterOperand>(src.value).name);
             if (!dst_reg || !src_reg) { errors.push_back("bad register in TEST"); return result; }
+            // 8-bit forms (AL/BL/…) must test one byte: with EAX holding a
+            // nonzero upper half (e.g. a previous OR with an attribute),
+            // 85 /r would never set ZF where TEST AL,AL would.
+            const bool is_8bit = operand_size_from_reg(std::get<IRRegisterOperand>(dst.value).name) == 8
+                && operand_size_from_reg(std::get<IRRegisterOperand>(src.value).name) == 8;
+            if (is_8bit) {
+                result.bytes.push_back(0x84);
+                result.bytes.push_back(static_cast<uint8_t>(0xC0 | ((*src_reg & 0x7) << 3) | (*dst_reg & 0x7)));
+                return result;
+            }
             if (is_64bit_mode()) result.bytes.push_back(compute_rex(true, src_reg, dst_reg));
             result.bytes.push_back(0x85);
             result.bytes.push_back(static_cast<uint8_t>(0xC0 | ((*src_reg & 0x7) << 3) | (*dst_reg & 0x7)));
@@ -1904,17 +2065,20 @@ EncodedInstructionResult X86Backend::encode_instruction(
             if (!src_reg) { errors.push_back("bad register in TEST"); return result; }
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), *src_reg, 0x85, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
         // TEST [mem], imm
         if (dst.kind == IROperandKind::Memory && src.kind == IROperandKind::Immediate) {
             int64_t imm = std::get<IRImmediateOperand>(src.value).value;
             const auto& mem = std::get<IRMemoryOperand>(dst.value);
-            const auto encoded_mem = encode_memory_operand32(mem, 0, fits_i8(imm) ? 0xF6 : 0xF7, is_64bit_mode(), errors);
+            // Honor the size hint: an unhinted or DWORD operand must use the
+            // F7 form (F6 is the byte-only TEST).
+            const bool byte_test = mem.width_bits.value_or(0) == 8;
+            const auto encoded_mem = encode_memory_operand32(mem, 0, byte_test ? 0xF6 : 0xF7, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
-            if (fits_i8(imm)) result.bytes.push_back(static_cast<uint8_t>(imm));
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
+            if (byte_test || fits_i8(imm)) result.bytes.push_back(static_cast<uint8_t>(imm));
             else append_u32(result.bytes, static_cast<uint32_t>(imm));
             return result;
         }
@@ -2255,7 +2419,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             if (!reg) { errors.push_back("bad register in XCHG"); return result; }
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(op2.value), *reg, 0x87, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
         if (op1.kind == IROperandKind::Memory && op2.kind == IROperandKind::Register) {
@@ -2263,7 +2427,7 @@ EncodedInstructionResult X86Backend::encode_instruction(
             if (!reg) { errors.push_back("bad register in XCHG"); return result; }
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(op1.value), *reg, 0x87, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            result.bytes = encoded_mem.bytes;
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
             return result;
         }
         errors.push_back("x86 backend expects XCHG reg,reg or reg,[mem]");
@@ -2353,6 +2517,94 @@ EncodedInstructionResult X86Backend::encode_instruction(
     if (mnemonic == "LODSB") { result.bytes = {0xAC}; return result; }
     if (mnemonic == "LODSW") { result.bytes = {0x66, 0xAD}; return result; }
     if (mnemonic == "LODSD") { result.bytes = {0xAD}; return result; }
+
+    // System/privilege-level instructions (OS-dev bootstrap essentials)
+    if (mnemonic == "CLI") { result.bytes = {0xFA}; return result; }
+    if (mnemonic == "STI") { result.bytes = {0xFB}; return result; }
+    if (mnemonic == "HLT") { result.bytes = {0xF4}; return result; }
+
+    if (mnemonic == "IN" || mnemonic == "OUT") {
+        // IN AL,DX = EC | IN EAX,DX = ED | IN AL,imm8 = E4 ib | IN EAX,imm8 = E5 ib
+        // OUT DX,AL = EE | OUT DX,EAX = EF | OUT imm8,AL = E6 ib | OUT imm8,EAX = E7 ib
+        // DASM order: IN acc, port — OUT port, acc. Locate the port operand
+        // (DX or imm8) and the accumulator (AL/AX/EAX) whichever side each is on.
+        if (inst.operands.size() != 2) {
+            errors.push_back("x86 backend expects " + inst.mnemonic + " with two operands (port, accumulator)");
+            return result;
+        }
+        auto reg_name = [](const IROperand& op) -> std::string {
+            if (op.kind != IROperandKind::Register) return "";
+            return upper_copy(std::get<IRRegisterOperand>(op.value).name);
+        };
+        const bool is_out = mnemonic == "OUT";
+        const IROperand* port_operand = nullptr;
+        const IROperand* acc_operand = nullptr;
+        for (const auto& op : inst.operands) {
+            const std::string name = reg_name(op);
+            const bool is_port_reg = name == "DX";
+            const bool is_acc_reg = name == "AL" || name == "AX" || name == "EAX";
+            if (op.kind == IROperandKind::Immediate) {
+                port_operand = &op;
+            } else if (is_port_reg) {
+                port_operand = &op;
+            } else if (is_acc_reg) {
+                acc_operand = &op;
+            }
+        }
+        if (!port_operand || !acc_operand) {
+            errors.push_back("x86 backend expects " + inst.mnemonic +
+                             " with AL/AX/EAX and DX or imm8 — e.g. IN AL, DX / OUT 0x20, AL");
+            return result;
+        }
+        const std::string acc_name = reg_name(*acc_operand);
+        const bool wide = acc_name != "AL";  // AX and EAX use the 32-bit form
+        const bool port_is_dx = reg_name(*port_operand) == "DX";
+        if (port_is_dx) {
+            result.bytes = {static_cast<uint8_t>(wide ? (is_out ? 0xEF : 0xED)
+                                                      : (is_out ? 0xEE : 0xEC))};
+            return result;
+        }
+        if (port_operand->kind == IROperandKind::Immediate) {
+            const int64_t p = std::get<IRImmediateOperand>(port_operand->value).value;
+            if (p < 0 || p > 255) {
+                errors.push_back("x86 backend only supports fixed ports 0-255 (use DX for wider ports)");
+                return result;
+            }
+            result.bytes = {static_cast<uint8_t>(wide ? (is_out ? 0xE7 : 0xE5)
+                                                      : (is_out ? 0xE6 : 0xE4)),
+                            static_cast<uint8_t>(p)};
+            return result;
+        }
+        errors.push_back("x86 backend expects DX or imm8 as the port operand for " + inst.mnemonic);
+        return result;
+    }
+
+    if (mnemonic == "LGDT" || mnemonic == "LIDT") {
+        // 0F 01 /2 (LGDT m) / /3 (LIDT m) — 16-bit operand-size prefix for m16&32
+        if (inst.operands.size() != 1 || inst.operands[0].kind != IROperandKind::Memory) {
+            errors.push_back("x86 backend expects " + inst.mnemonic + " [mem]");
+            return result;
+        }
+        const uint8_t subcode = mnemonic == "LGDT" ? 2 : 3;
+        const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(inst.operands[0].value),
+                                                         subcode, 0x01, is_64bit_mode(), errors);
+        if (!errors.empty()) return result;
+        result.bytes.push_back(0x0F);
+        result.bytes.insert(result.bytes.end(), encoded_mem.bytes.begin(), encoded_mem.bytes.end());
+        return result;
+    }
+
+    if (mnemonic == "MOVCR" || (mnemonic == "MOV" && inst.operands.size() == 2 &&
+        ((inst.operands[0].kind == IROperandKind::Register &&
+          upper_copy(std::get<IRRegisterOperand>(inst.operands[0].value).name).rfind("CR", 0) == 0) ||
+         (inst.operands[1].kind == IROperandKind::Register &&
+          upper_copy(std::get<IRRegisterOperand>(inst.operands[1].value).name).rfind("CR", 0) == 0)))) {
+        // MOV CRn, reg = 0F 22 /r ; MOV reg, CRn = 0F 20 /r
+        // movcr_syntax note: parse_reg_id does not know CRn, so the generic
+        // MOV path rejects it earlier; this branch never sees mixed forms.
+        errors.push_back("x86 backend does not yet support control-register moves (MOV CRn, reg)");
+        return result;
+    }
 
     errors.push_back("x86 backend does not yet support instruction: " + inst.mnemonic);
     return result;

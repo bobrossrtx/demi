@@ -2122,6 +2122,11 @@ public:
             return;
         }
 
+        // Buffered diagnostics (backend warnings, e.g. dropped .text data
+        // records) only render when flushed — the .dem path above flushes
+        // on its success route too.
+        flush_diagnostics();
+
         const auto& symbols = assembler.get_symbols();
         uint32_t entry_addr = assembler.get_entry_address();
         const bool is_demi_target = Config::assembly_target == AssemblyTarget::DemiBytecode;

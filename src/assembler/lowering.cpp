@@ -256,6 +256,36 @@ void LoweringContext::lower_directive(const Directive& directive, IRProgram& ir_
         return;
     }
 
+    if (directive.name == ".align") {
+        // .align N — advance the current section's offset to the next
+        // multiple of N. Emitted as a .zero record so every section
+        // payload writer produces the same padding the offsets account
+        // for; dropping the directive silently desynced symbols from the
+        // emitted bytes.
+        if (!directive.arguments.empty()) {
+            if (auto imm = dynamic_cast<const ImmediateExpression*>(directive.arguments[0].get())) {
+                const int64_t alignment = imm->value;
+                if (alignment > 1) {
+                    uint64_t& offset = current_offset();
+                    const uint64_t mask = static_cast<uint64_t>(alignment) - 1;
+                    const uint64_t padded = (offset + mask) & ~mask;
+                    if (padded > offset) {
+                        IRDataRecord record;
+                        record.section = current_section_;
+                        record.directive = ".zero";
+                        record.line = directive.line;
+                        record.column = directive.column;
+                        record.values.push_back({IROperandKind::Immediate,
+                                                 IRImmediateOperand{static_cast<int64_t>(padded - offset)}});
+                        ir_program.data_records.push_back(std::move(record));
+                    }
+                    offset = padded;
+                }
+            }
+        }
+        return;
+    }
+
     if (is_data_directive(directive.name)) {
         // Normalize GNU-style aliases
         std::string canonical = directive.name;
