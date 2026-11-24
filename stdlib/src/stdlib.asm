@@ -8,3 +8,6 @@
 .include "math.asm"
 .include "mem.asm"
 .include "str.asm"
+.include "net.asm"
+.include "crypto.asm"
+

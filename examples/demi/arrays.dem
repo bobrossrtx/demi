@@ -9,7 +9,7 @@
 //   99 2 3
 
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 pub fn main() -> i32 {
     // empty array literal — grows on indexed writes

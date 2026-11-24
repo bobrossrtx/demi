@@ -1,5 +1,5 @@
 // test_classes.dem — classes: fields, methods, self, constructors
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 class Accumulator {
     private total: i32;

@@ -1,0 +1,11 @@
+// stdlib.crypto — checksums and light hashing
+// Including <stdlib.crypto> exposes every crypto sub-namespace.
+
+namespace crypto.hash {
+    // CRC-32 (IEEE 802.3, reflected) over n bytes at buf_vm.
+    fn crc32(buf_vm: i32, n: i32) -> i32;
+    // XOR a byte key over n bytes at buf_vm, in place (key 0-255).
+    fn xor_inplace(buf_vm: i32, n: i32, key: i32) -> void;
+    // FNV-1a 32-bit hash over n bytes at buf_vm.
+    fn fnv1a(buf_vm: i32, n: i32) -> i32;
+}

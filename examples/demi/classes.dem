@@ -6,7 +6,7 @@
 //   Counter: 5 10
 //   geometry: 3+4=7
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 namespace demo {
     class Counter {

@@ -2,7 +2,7 @@
 // category: Demi Lang
 // expect: lang_calls_deep ok
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 fn h(a: i32) -> i32 {
     return a + 3;

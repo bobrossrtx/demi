@@ -2,7 +2,7 @@
 // category: Demi Lang
 // expect: lang_while ok
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 pub fn main() -> i32 {
     let mut outer = 0;

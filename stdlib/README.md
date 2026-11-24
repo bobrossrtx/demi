@@ -59,7 +59,10 @@ native="libdemi_stdlib.so"
 - **Module resolution** searches `$DEMI_LIBRARY_PATH`, the development tree
   (`./<library>`), then `~/.local/lib/demi/libraries/<library>`; a
   directory qualifies when its `library.conf` declares a matching
-  `library_name`. `<stdlib.io.console>` reads `<root>/io/console.demh`.
+  `library_name`. Module paths are namespace-driven:
+  `<stdlib.io.console>` reads `<root>/io/console.demh` (the leaf), while
+  `<stdlib.io>` reads `<root>/io.demh` (the umbrella, which declares every
+  sub-namespace — including it exposes all the lower namespaces at once).
 - **File-form** includes resolve relative to the source file (then the
   working directory). If a `library.conf` is found walking up from the
   header, its native library backs the declarations; otherwise they are
@@ -128,7 +131,9 @@ The type is spelled `string`; `str` is an accepted alias for the same type
 
 | Module | Functions |
 |--------|-----------|
-| `io.console` | `print`, `println`, `print_int`, `print_i32`, `print_hex` |
-| `numeric.math` | `abs`, `min`, `max`, `clamp` |
-| `memory.mem` | `copy`, `zero` |
-| `text.str` | `len` |
+| `io.console` | `print`, `println`, `print_int`, `print_i32`, `print_hex`, `print_bool` |
+| `math.basic` | `abs`, `min`, `max`, `clamp`, `pow`, `is_even`, `is_odd`, `digit_count` |
+| `memory.block` | `copy`, `zero`, `set`, `compare` |
+| `text.str` | `len`, `cmp`, `eq`, `copy`, `concat`, `char_at`, `to_int` |
+| `net.socket` | `socket`, `bind`, `listen`, `accept`, `connect`, `send`, `recv`, `close` |
+| `crypto.hash` | `crc32`, `xor_inplace`, `fnv1a` |

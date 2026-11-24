@@ -2,7 +2,7 @@
 // category: Demi Math
 // expect: done
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 pub fn main() -> i32 {
     let mut sum = 0;

@@ -3,7 +3,7 @@
 // expect: lang_arrays ok
 
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 pub fn main() -> i32 {
     // Build a 256-element array via indexed writes (grow-on-write)

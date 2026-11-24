@@ -109,7 +109,6 @@ void LoweringContext::lower_instruction(const Instruction& instruction, IRProgra
 }
 
 void LoweringContext::lower_directive(const Directive& directive, IRProgram& ir_program) {
-    if (getenv("DASM_SIZE_DEBUG")) fprintf(stderr, "[lower-dir] '%s' args=%zu\n", directive.name.c_str(), directive.arguments.size());
     if (directive.name == ".text" || directive.name == ".data" || directive.name == ".bss" ||
         directive.name == "section" || directive.name == ".section") {
         if (directive.name == ".text" || directive.name == ".data" || directive.name == ".bss") {

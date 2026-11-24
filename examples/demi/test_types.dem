@@ -7,7 +7,7 @@
 //   1 -3 101 42
 //   7 65 30
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 type Vec2 {
     x: <int>;

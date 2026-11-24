@@ -1,7 +1,7 @@
 // io/console.demh — module stdlib.io.console
 // Implemented in stdlib/src/console.asm, exported by libdemi_stdlib.so.
 
-namespace console {
+namespace io.console {
     // Print a NUL-terminated string.
     fn print(s: string) -> void;
     // Print a NUL-terminated string followed by a newline.

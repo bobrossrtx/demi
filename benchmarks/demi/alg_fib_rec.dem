@@ -2,7 +2,7 @@
 // category: Demi Math
 // expect: done
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 fn fib(n: i32) -> i32 {
     if n <= 1 {

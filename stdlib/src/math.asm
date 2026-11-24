@@ -3,9 +3,9 @@
 
 
 ; math.abs(n)
-.global math_abs
-.function math_abs
-math_abs:
+.global math_basic_abs
+.function math_basic_abs
+math_basic_abs:
     MOV RAX, RDI
     TEST RAX, RAX
     JNS math_abs_done
@@ -14,9 +14,9 @@ math_abs_done:
     RET
 
 ; math.min(a, b)
-.global math_min
-.function math_min
-math_min:
+.global math_basic_min
+.function math_basic_min
+math_basic_min:
     MOV RAX, RDI
     CMP RAX, RSI
     JLE math_min_done
@@ -25,9 +25,9 @@ math_min_done:
     RET
 
 ; math.max(a, b)
-.global math_max
-.function math_max
-math_max:
+.global math_basic_max
+.function math_basic_max
+math_basic_max:
     MOV RAX, RDI
     CMP RAX, RSI
     JGE math_max_done
@@ -36,9 +36,9 @@ math_max_done:
     RET
 
 ; math.clamp(x, lo, hi)
-.global math_clamp
-.function math_clamp
-math_clamp:
+.global math_basic_clamp
+.function math_basic_clamp
+math_basic_clamp:
     MOV RAX, RDI
     CMP RAX, RSI
     JGE math_clamp_hi
@@ -55,9 +55,9 @@ math_clamp_done:
     RET
 
 ; math.pow(base, exp) -> base raised to exp (exp >= 0; 0^0 = 1)
-.global math_pow
-.function math_pow
-math_pow:
+.global math_basic_pow
+.function math_basic_pow
+math_basic_pow:
     MOV RAX, 1
     TEST RSI, RSI
     JZ math_pow_done
@@ -76,26 +76,26 @@ math_pow_done:
     RET
 
 ; math.is_even(n) -> 1 when n is even, else 0
-.global math_is_even
-.function math_is_even
-math_is_even:
+.global math_basic_is_even
+.function math_basic_is_even
+math_basic_is_even:
     MOV EAX, EDI
     AND EAX, 1
     XOR EAX, 1               ; even → bit0=0 → xor1 = 1
     RET
 
 ; math.is_odd(n) -> 1 when n is odd, else 0
-.global math_is_odd
-.function math_is_odd
-math_is_odd:
+.global math_basic_is_odd
+.function math_basic_is_odd
+math_basic_is_odd:
     MOV EAX, EDI
     AND EAX, 1
     RET
 
 ; math.digit_count(n) -> number of decimal digits (0 → 1; sign ignored)
-.global math_digit_count
-.function math_digit_count
-math_digit_count:
+.global math_basic_digit_count
+.function math_basic_digit_count
+math_basic_digit_count:
     MOV R9, 1                ; result: at least one digit
     MOV RCX, RDI
     TEST RCX, RCX

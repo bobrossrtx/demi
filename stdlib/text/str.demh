@@ -1,7 +1,7 @@
 // text/str.demh — module stdlib.text.str
 // Implemented in stdlib/src/str.asm, exported by libdemi_stdlib.so.
 
-namespace str {
+namespace text.str {
     // Length of a NUL-terminated string, in bytes.
     fn len(s: string) -> i32;
     // Byte-wise comparison: 0 equal, <0 when a<b, >0 when a>b.

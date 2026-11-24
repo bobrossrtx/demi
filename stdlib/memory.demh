@@ -1,0 +1,13 @@
+// stdlib.memory — block memory operations
+// Including <stdlib.memory> exposes every memory sub-namespace.
+
+namespace memory.block {
+    // Copy n bytes from src to dst; returns dst.
+    fn copy(dst: i32, src: i32, n: i32) -> i32;
+    // Fill n bytes at addr with 0.
+    fn zero(addr: i32, n: i32) -> void;
+    // Fill n bytes at addr with the low byte of val.
+    fn set(addr: i32, val: i32, n: i32) -> void;
+    // Compare n bytes: 0 equal, <0 when a<b, >0 when a>b (unsigned bytes).
+    fn compare(a: i32, b: i32, n: i32) -> i32;
+}

@@ -2,7 +2,7 @@
 // category: Demi Lang
 // expect: lang_struct_field ok
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 struct Counter {
     a: i32;

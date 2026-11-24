@@ -1,7 +1,7 @@
 // fib.dem — Fibonacci numbers (recursive)
 // Prints fib(0..10): 0 1 1 2 3 5 8 13 21 34 55
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 fn fib(n: i32) -> i32 {
     if n <= 1 {

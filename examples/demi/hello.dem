@@ -2,7 +2,7 @@
 // Uses print_i32 to output ASCII characters
 
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 pub fn main() -> i32 {
     // print "Hello\n" using ASCII codes

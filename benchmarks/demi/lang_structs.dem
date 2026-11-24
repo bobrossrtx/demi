@@ -2,7 +2,7 @@
 // category: Demi Lang
 // expect: lang_structs ok
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 struct Point {
     x: i32;

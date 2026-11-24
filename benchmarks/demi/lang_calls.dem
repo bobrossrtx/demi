@@ -2,7 +2,7 @@
 // category: Demi Lang
 // expect: lang_calls ok
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 fn add_one(v: i32) -> i32 {
     return v + 1;

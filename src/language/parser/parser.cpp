@@ -266,9 +266,18 @@ void Parser::parse_hash_include(DemiModule& mod, int depth) {
     // internal to the library; the program only ever sees alias.method.
     // The native export symbol keeps the library's own naming.
     for (auto& fn : header) {
+        // The declared name is "ns.method" (ns may itself be dotted, e.g.
+        // "crypto.hash.crc32"). The program sees alias.<rest of ns>.method:
+        // the alias replaces only the FIRST namespace segment, so a
+        // sub-namespace like crypto.hash stays visible under the alias.
+        // Declared name = "ns.method" where ns may be multi-segment
+        // (io.console.print). The alias replaces the ENTIRE namespace:
+        // <stdlib.io> alias Console -> Console.print.
         std::string method = fn->name;
-        size_t dot = method.rfind('.');
-        if (dot != std::string::npos) method = method.substr(dot + 1);
+        size_t last_dot = method.rfind('.');
+        if (last_dot != std::string::npos) {
+            method = method.substr(last_dot + 1);   // the bare fn name
+        }
         fn->name = inc.alias + "." + method;
         fn->library = inc.library;  // empty = declarations-only (no native)
         mod.extern_functions.push_back(std::move(fn));
@@ -284,6 +293,12 @@ std::vector<std::unique_ptr<DemiExternFunction>> Parser::parse_header() {
         try {
             if (match(TokenType::KW_NAMESPACE)) {
                 Token name = consume(TokenType::IDENTIFIER, "Expected namespace name");
+                // Dotted namespace names: namespace memory.block { ... } —
+                // the prefix composes, so fns become memory.block.copy etc.
+                while (match(TokenType::OP_DOT)) {
+                    name.lexeme += ".";
+                    name.lexeme += consume_ident_like("Expected namespace segment after '.'").lexeme;
+                }
                 consume(TokenType::DELIM_LBRACE, "Expected '{' after namespace name");
                 while (!check(TokenType::DELIM_RBRACE) && !is_at_end()) {
                     if (match(TokenType::KW_FN)) {
@@ -329,7 +344,12 @@ std::unique_ptr<DemiExternFunction> Parser::parse_extern_fn(const std::string& n
 
     auto fn = std::make_unique<DemiExternFunction>();
     fn->name = ns_prefix.empty() ? name.lexeme : ns_prefix + "." + name.lexeme;
+    // Native export symbol: the dotted namespace flattens to underscores
+    // (io.console + print -> io_console_print).
     fn->symbol = ns_prefix.empty() ? name.lexeme : ns_prefix + "_" + name.lexeme;
+    for (auto& c : fn->symbol) {
+        if (c == '.') c = '_';
+    }
     fn->line = name.line;
     fn->column = name.column;
 

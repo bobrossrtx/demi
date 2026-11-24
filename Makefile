@@ -294,14 +294,19 @@ stdlib:
 # from anywhere: ~/.local/lib/demi/libraries/stdlib/
 install-stdlib: stdlib
 	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/io
-	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/numeric
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/math
 	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/memory
 	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/text
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/net
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/crypto
 	@cp stdlib/library.conf $(HOME)/.local/lib/demi/libraries/stdlib/
+	@cp stdlib/*.demh $(HOME)/.local/lib/demi/libraries/stdlib/
 	@cp stdlib/io/console.demh $(HOME)/.local/lib/demi/libraries/stdlib/io/
-	@cp stdlib/numeric/math.demh $(HOME)/.local/lib/demi/libraries/stdlib/numeric/
-	@cp stdlib/memory/mem.demh $(HOME)/.local/lib/demi/libraries/stdlib/memory/
+	@cp stdlib/math/basic.demh $(HOME)/.local/lib/demi/libraries/stdlib/math/
+	@cp stdlib/memory/block.demh $(HOME)/.local/lib/demi/libraries/stdlib/memory/
 	@cp stdlib/text/str.demh $(HOME)/.local/lib/demi/libraries/stdlib/text/
+	@cp stdlib/net/socket.demh $(HOME)/.local/lib/demi/libraries/stdlib/net/
+	@cp stdlib/crypto/hash.demh $(HOME)/.local/lib/demi/libraries/stdlib/crypto/
 	@cp stdlib/build/libdemi_stdlib.so $(HOME)/.local/lib/demi/libraries/stdlib/
 	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/src
 	@cp stdlib/src/*.asm $(HOME)/.local/lib/demi/libraries/stdlib/src/

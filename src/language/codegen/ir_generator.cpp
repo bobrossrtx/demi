@@ -244,10 +244,6 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
     }
     
     CodegenResult result;
-    if (getenv("DEMI_INC_DEBUG")) {
-        for (const auto& [name, off] : symbols_)
-            fprintf(stderr, "[sym] %s = %u\n", name.c_str(), off);
-    }
     result.bytecode = std::move(code_);
     result.entry_label = "main";
     result.symbol_offsets = std::move(symbols_);

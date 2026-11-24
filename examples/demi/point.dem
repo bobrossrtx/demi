@@ -1,7 +1,7 @@
 // point.dem — Struct creation and field access
 // Prints p.x + p.y = 30
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 struct Point {
     x: i32;

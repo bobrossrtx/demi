@@ -2,7 +2,7 @@
 // category: Demi Lang
 // expect: lang_array_forin ok
 
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 pub fn main() -> i32 {
     Console.print("lang_array_forin ok");

@@ -1,0 +1,17 @@
+// stdlib.io — console I/O
+// Including <stdlib.io> exposes every io sub-namespace.
+
+namespace io.console {
+    // Print a NUL-terminated string.
+    fn print(s: string) -> void;
+    // Print a NUL-terminated string followed by a newline.
+    fn println(s: string) -> void;
+    // Print a 32-bit integer in decimal (signed).
+    fn print_int(n: i32) -> void;
+    // Print the low byte of n as one raw character.
+    fn print_i32(n: i32) -> void;
+    // Print n as 8 uppercase hex digits.
+    fn print_hex(n: i32) -> void;
+    // Print "true" or "false" for a nonzero/zero value.
+    fn print_bool(v: i32) -> void;
+}

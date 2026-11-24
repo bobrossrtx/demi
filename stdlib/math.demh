@@ -1,0 +1,21 @@
+// stdlib.math — arithmetic helpers
+// Including <stdlib.math> exposes every math sub-namespace.
+
+namespace math.basic {
+    // Absolute value.
+    fn abs(n: i32) -> i32;
+    // The smaller of a and b.
+    fn min(a: i32, b: i32) -> i32;
+    // The larger of a and b.
+    fn max(a: i32, b: i32) -> i32;
+    // x clamped into [lo, hi].
+    fn clamp(x: i32, lo: i32, hi: i32) -> i32;
+    // base raised to exp (exp >= 0; 0^0 = 1).
+    fn pow(base: i32, exp: i32) -> i64;
+    // 1 when n is even, else 0.
+    fn is_even(n: i32) -> i32;
+    // 1 when n is odd, else 0.
+    fn is_odd(n: i32) -> i32;
+    // Number of decimal digits of n (0 -> 1; sign ignored).
+    fn digit_count(n: i32) -> i32;
+}

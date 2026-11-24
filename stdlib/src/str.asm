@@ -3,9 +3,9 @@
 
 
 ; str.len(s_vm) -> length in bytes
-.global str_len
-.function str_len
-str_len:
+.global text_str_len
+.function text_str_len
+text_str_len:
     ADD RDI, R15            ; host pointer
     XOR RCX, RCX
 str_len_loop:
@@ -18,9 +18,9 @@ str_len_done:
     RET
 
 ; str.cmp(a_vm, b_vm) -> 0 if equal, <0 if a<b, >0 if a>b
-.global str_cmp
-.function str_cmp
-str_cmp:
+.global text_str_cmp
+.function text_str_cmp
+text_str_cmp:
     ADD RDI, R15
     ADD RSI, R15
     XOR RCX, RCX
@@ -42,10 +42,10 @@ str_cmp_equal:
     RET
 
 ; str.eq(a_vm, b_vm) -> 1 if equal, 0 otherwise
-.global str_eq
-.function str_eq
-str_eq:
-    CALL str_cmp            ; RDI/RSI already the VM args
+.global text_str_eq
+.function text_str_eq
+text_str_eq:
+    CALL text_str_cmp            ; RDI/RSI already the VM args
     TEST EAX, EAX
     JNE str_eq_no
     MOV EAX, 1
@@ -55,9 +55,9 @@ str_eq_no:
     RET
 
 ; str.copy(dst_vm, src_vm) -> dst_vm (copies src including the NUL)
-.global str_copy
-.function str_copy
-str_copy:
+.global text_str_copy
+.function text_str_copy
+text_str_copy:
     MOV R8, RDI             ; remember dst (VM address)
     ADD RDI, R15
     ADD RSI, R15
@@ -73,9 +73,9 @@ str_copy_loop:
 
 ; str.concat(dst_vm, a_vm, b_vm) -> dst_vm
 ; dst must have room for len(a)+len(b)+1 bytes.
-.global str_concat
-.function str_concat
-str_concat:
+.global text_str_concat
+.function text_str_concat
+text_str_concat:
     MOV R8, RDI             ; dst (VM)
     ADD RDI, R15            ; dst host
     MOV R9, RSI
@@ -105,9 +105,9 @@ str_concat_done:
     RET
 
 ; str.char_at(s_vm, i) -> the i-th byte (0 when out of range)
-.global str_char_at
-.function str_char_at
-str_char_at:
+.global text_str_char_at
+.function text_str_char_at
+text_str_char_at:
     MOV R8, RDI
     ADD R8, R15
     XOR RAX, RAX
@@ -124,9 +124,9 @@ str_char_at_done:
 
 ; str.to_int(s_vm) -> signed 64-bit parsed value (0 when the first
 ; character after an optional sign is not a digit). Handles '-' / '+'.
-.global str_to_int
-.function str_to_int
-str_to_int:
+.global text_str_to_int
+.function text_str_to_int
+text_str_to_int:
     ADD RDI, R15
     XOR RAX, RAX            ; accumulator
     XOR R8, R8              ; negative flag
@@ -160,3 +160,5 @@ str_to_int_done:
     NEG RAX
 str_to_int_ret:
     RET
+
+; === net.socket exports live in net.asm ===

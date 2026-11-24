@@ -108,7 +108,7 @@ SemanticAnalyzer::SemanticAnalyzer() {
         BuiltinMethod m;
         m.return_type = prim("i32");
         m.library = "stdlib";
-        m.symbol = "str_len";
+        m.symbol = "text_str_len";
         builtin_methods_["string.len"] = std::move(m);
     }
     // string.eq(other) -> i32
@@ -117,7 +117,7 @@ SemanticAnalyzer::SemanticAnalyzer() {
         m.params.emplace_back("other", str_t());
         m.return_type = prim("i32");
         m.library = "stdlib";
-        m.symbol = "str_eq";
+        m.symbol = "text_str_eq";
         builtin_methods_["string.eq"] = std::move(m);
     }
     // string.cmp(other) -> i32
@@ -126,7 +126,7 @@ SemanticAnalyzer::SemanticAnalyzer() {
         m.params.emplace_back("other", str_t());
         m.return_type = prim("i32");
         m.library = "stdlib";
-        m.symbol = "str_cmp";
+        m.symbol = "text_str_cmp";
         builtin_methods_["string.cmp"] = std::move(m);
     }
     // string.copy() -> str (a fresh copy needs a destination — copy into
@@ -136,7 +136,7 @@ SemanticAnalyzer::SemanticAnalyzer() {
         m.params.emplace_back("dst", str_t());
         m.return_type = str_t();
         m.library = "stdlib";
-        m.symbol = "str_copy";
+        m.symbol = "text_str_copy";
         builtin_methods_["string.copy_into"] = std::move(m);
     }
     // string.concat_into(dst, other) -> str
@@ -146,7 +146,7 @@ SemanticAnalyzer::SemanticAnalyzer() {
         m.params.emplace_back("other", str_t());
         m.return_type = str_t();
         m.library = "stdlib";
-        m.symbol = "str_concat";
+        m.symbol = "text_str_concat";
         builtin_methods_["string.concat_into"] = std::move(m);
     }
     // string.char_at(i) -> i32
@@ -155,7 +155,7 @@ SemanticAnalyzer::SemanticAnalyzer() {
         m.params.emplace_back("i", prim("i32"));
         m.return_type = prim("i32");
         m.library = "stdlib";
-        m.symbol = "str_char_at";
+        m.symbol = "text_str_char_at";
         builtin_methods_["string.char_at"] = std::move(m);
     }
     // string.to_int() -> i32
@@ -163,7 +163,7 @@ SemanticAnalyzer::SemanticAnalyzer() {
         BuiltinMethod m;
         m.return_type = prim("i32");
         m.library = "stdlib";
-        m.symbol = "str_to_int";
+        m.symbol = "text_str_to_int";
         builtin_methods_["string.to_int"] = std::move(m);
     }
 }
@@ -229,10 +229,32 @@ void SemanticAnalyzer::resolve_dynamic_overrides(DemiModule& mod) {
                 for (auto& c : fn_symbol) {
                     if (c == '.') c = '_';
                 }
+                // The override may be written in the function's LAST
+                // namespace (namespace console { [override] print } for the
+                // library's io.console.print) — match the extern's tail.
+                auto lower = [](std::string v) {
+                    for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    return v;
+                };
+                std::string fn_tail = lower(fn->name);
+                {
+                    size_t seg = fn->name.rfind('.');
+                    size_t prev = (seg == std::string::npos)
+                        ? std::string::npos : fn->name.rfind('.', seg - 1);
+                    if (prev != std::string::npos) fn_tail = lower(fn->name.substr(prev + 1));
+                }
                 bool replaced_ext = false;
                 for (size_t e = 0; e < mod.extern_functions.size(); ++e) {
                     const auto& ext = mod.extern_functions[e];
-                    if (ext->name == fn->name || ext->symbol == fn_symbol) {
+                    std::string ext_tail = lower(ext->name);
+                    {
+                        size_t seg = ext->name.rfind('.');
+                        size_t prev = (seg == std::string::npos)
+                            ? std::string::npos : ext->name.rfind('.', seg - 1);
+                        if (prev != std::string::npos) ext_tail = lower(ext->name.substr(prev + 1));
+                    }
+                    if (ext->name == fn->name || ext->symbol == fn_symbol ||
+                        ext_tail == fn_tail) {
                         fn->extern_library = ext->library;
                         // Existing call sites (using the extern's aliased
                         // name) route to this implementation through the

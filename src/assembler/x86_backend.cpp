@@ -325,10 +325,6 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
     // Collect function entry instruction indices
     std::unordered_map<uint64_t, std::string> function_entries; // instruction_index -> name
     for (const auto& symbol : program.symbols) {
-        if (getenv("DASM_SIZE_DEBUG") && symbol.name.find("abs") != std::string::npos)
-            fprintf(stderr, "[entries] sym %s abi=%d defined=%d sect=%d off=%u\n",
-                    symbol.name.c_str(), (int)symbol.abi_function, (int)symbol.defined,
-                    (int)symbol.section, symbol.offset);
         if (symbol.abi_function && symbol.defined && symbol.section == IRSectionKind::Text) {
             // The entry point (e.g. _start) is invoked by the kernel, not via CALL,
             // so it must not receive a frame-pointer prologue or LEAVE epilogue —
@@ -437,12 +433,6 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
     }
 
     std::vector<IRRelocation> text_relocations;
-
-    if (getenv("DASM_SIZE_DEBUG")) {
-        fprintf(stderr, "[emit] function_entries=%zu\n", function_entries.size());
-        for (const auto& [idx, nm] : function_entries)
-            fprintf(stderr, "[emit] entry idx=%zu name=%s\n", idx, nm.c_str());
-    }
 
     for (size_t instruction_index = 0; instruction_index < program.instructions.size(); ++instruction_index) {
         const auto& instruction = program.instructions[instruction_index];
@@ -1637,12 +1627,6 @@ EncodedInstructionResult X86Backend::encode_instruction(
             }
             if (src.kind == IROperandKind::Immediate) {
                 const int64_t imm = std::get<IRImmediateOperand>(src.value).value;
-                if (getenv("DASM_SIZE_DEBUG")) {
-                    std::string nm = std::get<IRRegisterOperand>(dst.value).name;
-                    fprintf(stderr, "[cmp] reg-imm dst=%s imm=%lld is8=%d\n", nm.c_str(),
-                            (long long)imm,
-                            (int)(operand_size_from_reg(nm) == 1));
-                }
                 // 8-bit registers (AL, R8B, …) use the 0x80 /7 form with no
                 // REX.W — the 0x83 form reads 8 bytes and would test stale
                 // upper bits.

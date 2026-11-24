@@ -1,0 +1,20 @@
+// stdlib.text — string helpers
+// Including <stdlib.text> exposes every text sub-namespace.
+
+namespace text.str {
+    // Length of a NUL-terminated string, in bytes.
+    fn len(s: string) -> i32;
+    // Byte-wise comparison: 0 equal, <0 when a<b, >0 when a>b.
+    fn cmp(a: string, b: string) -> i32;
+    // Equality test: 1 when the strings are identical, else 0.
+    fn eq(a: string, b: string) -> i32;
+    // Copy src (including the NUL) into dst; returns dst.
+    fn copy(dst: string, src: string) -> string;
+    // Append b after a into dst (room for len(a)+len(b)+1 required);
+    // returns dst.
+    fn concat(dst: string, a: string, b: string) -> string;
+    // The i-th byte of s (0 when i is past the NUL terminator).
+    fn char_at(s: string, i: i32) -> i32;
+    // Parse a signed decimal integer; 0 when no digits are present.
+    fn to_int(s: string) -> i64;
+}

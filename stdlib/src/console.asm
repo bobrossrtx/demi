@@ -4,9 +4,9 @@
 .extern stdlib_emit
 
 ; console.print(s_vm) — print a NUL-terminated string
-.global console_print
-.function console_print
-console_print:
+.global io_console_print
+.function io_console_print
+io_console_print:
     MOV R8, RDI
     ADD R8, R15             ; host pointer for the length scan
     XOR RCX, RCX
@@ -23,9 +23,9 @@ console_print_emit:
     RET
 
 ; console.println(s_vm) — print a string, then a newline
-.global console_println
-.function console_println
-console_println:
+.global io_console_println
+.function io_console_println
+io_console_println:
     MOV R8, RDI
     ADD R8, R15
     XOR RCX, RCX
@@ -48,9 +48,9 @@ console_println_emit:
 ; console.print_int(n) — signed decimal. n arrives as a 32-bit i32
 ; zero-extended in RDI: bit 31 is the sign. Rotate the sign bit into RAX's
 ; high bit so TEST/NEG operate on the true 64-bit two's-complement value.
-.global console_print_int
-.function console_print_int
-console_print_int:
+.global io_console_print_int
+.function io_console_print_int
+io_console_print_int:
     MOV RAX, RDI
     SHL RAX, 32
     SAR RAX, 32
@@ -87,9 +87,9 @@ console_print_int_emit:
     RET
 
 ; console.print_i32(n) — low byte of n as one raw character
-.global console_print_i32
-.function console_print_i32
-console_print_i32:
+.global io_console_print_i32
+.function io_console_print_i32
+io_console_print_i32:
     SUB RSP, 16
     MOV [RSP], EDI          ; low byte is the character (write 4, emit 1)
     MOV RDI, 1              ; length
@@ -100,9 +100,9 @@ console_print_i32:
     RET
 
 ; console.print_hex(n) — 8 uppercase hex digits
-.global console_print_hex
-.function console_print_hex
-console_print_hex:
+.global io_console_print_hex
+.function io_console_print_hex
+io_console_print_hex:
     MOV RAX, RDI
     LEA R9, [stdlib_numbuf]
     ADD R9, 8               ; write exactly 8 digits, left to right
@@ -131,9 +131,9 @@ console_print_hex_store:
 
 ; console.print_bool(v) — prints "true" or "false" from the library's
 ; own data section (host addresses, no r15 translation needed).
-.global console_print_bool
-.function console_print_bool
-console_print_bool:
+.global io_console_print_bool
+.function io_console_print_bool
+io_console_print_bool:
     TEST EDI, EDI
     JZ console_print_bool_false
     LEA RSI, [console_true]

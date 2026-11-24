@@ -1,7 +1,7 @@
 // numeric/math.demh — module stdlib.numeric.math
 // Implemented in stdlib/src/math.asm, exported by libdemi_stdlib.so.
 
-namespace math {
+namespace math.basic {
     // Absolute value.
     fn abs(n: i32) -> i32;
     // The smaller of a and b.

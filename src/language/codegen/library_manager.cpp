@@ -75,17 +75,28 @@ std::string resolve_library_module(const std::string& library,
         return "";
     }
     if (version) *version = lib->version;
-    // Module path io.console → io/console.demh under the library root.
+    // Module path resolution:
+    //   io.console → io/console.demh   (leaf module)
+    //   io         → io.demh           (umbrella: declares every
+    //                                   sub-namespace in dotted form)
     std::string rel = module_path;
     for (auto& c : rel) {
         if (c == '.') c = '/';
     }
-    fs::path header = fs::path(lib->root) / (rel + ".demh");
-    std::ifstream f(header);
-    if (!f) return "";
-    std::stringstream buf;
-    buf << f.rdbuf();
-    return buf.str();
+    fs::path root(lib->root);
+    if (fs::path leaf = root / (rel + ".demh"); std::ifstream(leaf).good()) {
+        std::ifstream f(leaf);
+        std::stringstream buf;
+        buf << f.rdbuf();
+        return buf.str();
+    }
+    if (fs::path umbrella = root / (module_path + ".demh"); std::ifstream(umbrella).good()) {
+        std::ifstream f(umbrella);
+        std::stringstream buf;
+        buf << f.rdbuf();
+        return buf.str();
+    }
+    return "";
 }
 
 std::optional<std::vector<void*>> load_library_symbols(

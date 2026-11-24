@@ -1,5 +1,5 @@
 // test_visibility.dem — private members are inaccessible outside their scope
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 class Box {
     private secret: i32;

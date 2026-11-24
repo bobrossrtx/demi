@@ -10,7 +10,7 @@
 // Overrides resolve statically: every call sees the LAST [override]'s
 // implementation. The first two calls print 9 (7+2) — the x*2 override is
 // itself overridden before any code runs.
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 namespace fmt {
     [dynamic]

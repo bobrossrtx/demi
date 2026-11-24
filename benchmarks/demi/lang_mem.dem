@@ -6,9 +6,9 @@
 
 
 
-#include Console = <stdlib.io.console>;
-#include Mem = <stdlib.memory.mem>;
-#include Str = <stdlib.text.str>;
+#include Console = <stdlib.io>;
+#include Mem = <stdlib.memory>;
+#include Str = <stdlib.text>;
 
 pub fn main() -> i32 {
     // Warm allocation so the bump pointer is past the string heap

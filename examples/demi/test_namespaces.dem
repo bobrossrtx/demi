@@ -1,5 +1,5 @@
 // test_namespaces.dem — namespace scoping, prefixed calls, privacy
-#include Console = <stdlib.io.console>;
+#include Console = <stdlib.io>;
 
 namespace outer {
     namespace inner {

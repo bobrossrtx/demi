@@ -3,9 +3,9 @@
 
 
 ; mem.copy(dst_vm, src_vm, n) -> dst_vm
-.global mem_copy
-.function mem_copy
-mem_copy:
+.global memory_block_copy
+.function memory_block_copy
+memory_block_copy:
     MOV R8, RDI
     ADD RDI, R15
     ADD RSI, R15
@@ -22,9 +22,9 @@ mem_copy_done:
     RET
 
 ; mem.zero(addr_vm, n)
-.global mem_zero
-.function mem_zero
-mem_zero:
+.global memory_block_zero
+.function memory_block_zero
+memory_block_zero:
     ADD RDI, R15
     XOR RCX, RCX
     XOR RAX, RAX
@@ -39,9 +39,9 @@ mem_zero_done:
     RET
 
 ; mem.set(addr_vm, val, n) — fill n bytes with the low byte of val
-.global mem_set
-.function mem_set
-mem_set:
+.global memory_block_set
+.function memory_block_set
+memory_block_set:
     ADD RDI, R15
     MOV R9, RSI
     AND R9, 0xFF             ; the fill byte (low byte of val)
@@ -57,9 +57,9 @@ mem_set_done:
     RET
 
 ; mem.compare(a_vm, b_vm, n) -> 0 equal, <0 a<b, >0 a>b (unsigned bytes)
-.global mem_compare
-.function mem_compare
-mem_compare:
+.global memory_block_compare
+.function memory_block_compare
+memory_block_compare:
     ADD RDI, R15
     ADD RSI, R15
     XOR RCX, RCX
