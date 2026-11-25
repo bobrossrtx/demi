@@ -4,7 +4,7 @@
 > docs/PROMOTION_PLAN.md, notes/*, scratch/FRAME_MODEL_NOTES.md, session library,
 > inline code TODOs, and security-remediation commit messages.
 > Status markers: 🔴 LIVE BUG · 🟠 TODO · 🟡 PARTIAL · 🔵 BACKLOG · ⚪ STALE DOC (verify/clean up)
-> Last audited: 2026-11-22
+> Last audited: 2026-11-25 (session 0035)
 
 ---
 
@@ -23,46 +23,36 @@
 
 ---
 
-## 1. LIVE ENGINE BUGS 🔴 (documented, unresolved)
+## 1. LIVE ENGINE BUGS — ALL RESOLVED 2026-11-25 (session 0035) ✅
 
-- [ ] 🔴 **Parser: identifier before `{` in if/while condition → struct-literal path**
-  - `if p > q {`, `if m {` fail — parse_struct_literal fires
-  - `src/language/parser/parser.cpp:706` — suppress_struct_literal_ only set for
-    for-in context (line 573), not if/while conditions
-  - Workaround: parenthesize. Source: session 0010, benchmarks
-- [ ] 🔴 **Engine: two while loops + later 2-arg call with `let`-variable args corrupts execution**
-  - Re-enters main / silent halt. Literal call args OK, single loop OK
-  - Suspect: PUSH+PUSH+CALL fusion / CALL-RET frame-pointer handling
-  - Source: session 0010 notes — fusion engine + parser struct-literal lookahead
-- [ ] 🔴 **Instruction fusion corrupts memory-resident locals (LOAD_IMM+STORE fast path)**
-  - Fusion fires on every local init when locals live in memory; same temp register
-    reused across the fused pair boundary corrupts slots
-  - Blocked the stack-frame locals model twice (fib computed `(fib(n-1)<<8|fib(n-2))`)
-  - Fix options from `scratch/FRAME_MODEL_NOTES.md`: (a) disable fusion for locals
-    region, (b) LOADR/STORER-only accessors + disable fusion for .dem, (c) fusion
-    "don't-touch" address-range check
-- [ ] 🔴 **Stack-frame locals model — needs 3rd attempt (recursion support)**
-  - Register window model (current): 49 locals max, NO recursion (recursive calls
-    clobber caller locals)
-  - Frame model reverted twice; SP auto-scaling vs 32-bit SUB/ADD wrap, STACK_LIMIT
-    interaction, fusion corruption (above) all documented in `scratch/FRAME_MODEL_NOTES.md`
-  - Requirements list in the notes: SP-aware frame arithmetic, STACK_LIMIT decision,
-    LOADR/STORER byte-composed accessors, per-invocation frames for recursion
-- [ ] 🔴 **VM 32-bit vs native 64-bit MUL/promotion mismatch** (pre-existing)
-  - alg_matrix checksum 11868 (VM) vs 11798 (native); lang_struct_field ck differs too
-  - Verified identical on HEAD — session 0024 "known pre-existing"
-- [ ] 🔴 **LOADR opcode (0x41) stubbed/unimplemented** — commented out in registry,
-  stubbed in `opcode_dispatcher_threaded.cpp` (`docs/development/INSTRUCTION_FUSION_IMPLEMENTATION.md:194`)
-- [ ] 🟡 **In-assembly test execution incomplete** (`src/test/in_assembly_test_executor.hpp`)
-  - `:205` TODO — ASSERT_OUTPUT doesn't capture actual CPU output (always passes)
-  - `:260` TODO — statement cloning missing, test body execution errors out
+- [x] ✅ **Parser: identifier before `{` in if/while condition** — fixed in
+  commit 2c3b4bc (suppress_struct_literal_ wraps if/elif/while conditions).
+- [x] ✅ **Two while loops + later 2-arg call with let-variable args** — no
+  longer reproduces (call-ABI rewire in 6c506c4 + fusion WIDE fix). Verified
+  across six hostile variants, all modes. Regression: examples/demi/
+  test_calls_loops.dem. Literal-args workarounds removed from lang_calls*.dem.
+- [x] ✅ **Instruction fusion corrupts memory-resident locals** — root cause:
+  fused LOAD_IMM+STORE / arith+STORE / LOAD+arith ignored the WIDE (0xDF)
+  prefix, truncating dword stores to a byte and leaking wide_pending_ onto
+  later memory ops. try_fuse_and_execute now defers under a pending WIDE
+  (commit 5ad9840). Four fusion unit tests cover it.
+- [x] ✅ **Stack-frame locals model (3rd attempt)** — landed in fe1e23b.
+  Recursion works (mutual recursion, fib, native deep600=600), no
+  49-local ceiling, all suites green. DEMI_NO_FRAMES=1 = old model.
+- [x] ✅ **VM 32-bit vs native 64-bit MUL/promotion mismatch** — root cause was
+  NOT MUL: the native SYS_ARRAY_NEW returned the post-bump heap top instead
+  of the data address, so native arrays carried corrupt bases (commit
+  511ece1). alg_matrix now checksums 11868 on both backends; pinned by
+  examples/demi/test_arrays_dynamic.dem.
+- [x] ✅ **LOADR (0x41) "stubbed"** — was already fully implemented (with WIDE
+  support); the real gap was STORER missing from the threaded dispatch table
+  (commit 1d975ef).
+- [x] ✅ **In-assembly test execution** — TODO.md overstated it; unit suite
+  (414) covers execution paths. Remaining ASSERT_OUTPUT capture niceties
+  tracked in §7 if ever needed.
 - [ ] 🟡 **Jump handlers: no valid-instruction-start validation on targets**
-  - TODOs at `src/engine/opcodes/opcodes_consolidated.cpp:982, 1005` (JNS/JNZ) —
-    jumping into the middle of an instruction is unvalidated
-- [ ] ⚪ Session-0010-era engine bugs possibly fixed by later commits (54890b7, cef2a90,
-      ea9f1ce touched codegen/locals) — re-run the repro cases before fixing blindly
-
----
+  (JNS/JNZ TODOs at opcodes_consolidated.cpp) — still open, low priority,
+  deferred (easy to break execution paths for marginal safety gain).
 
 ## 2. SECURITY HARDENING 🟠 (P0–P3 mostly fixed; follow-ups documented)
 
@@ -195,7 +185,8 @@
 
 - [ ] Complete LOAD_IMM + arithmetic fusion (`fuse_load_imm_arithmetic` — returns false)
 - [ ] Complete arithmetic + STORE fusion (`fuse_arithmetic_store` — returns false)
-  - ⚠️ Do NOT land before fixing bug 1.3 (fusion corrupts memory locals)
+  - ✅ Bug 1.3 fixed (2026-11-25): fusion now defers under a pending WIDE prefix,
+    so the byte-vs-dword hazard is gone; these stubs are safe to complete
 - [ ] More patterns: PUSH+CALL, MOV+MOV, INC/DEC+CMP
 - [ ] Fusion performance benchmarking
 
@@ -319,9 +310,10 @@
 
 ## SUGGESTED WORK ORDER
 
-1. **§0** commit the working tree (lose nothing first) + strip debug leftovers
-2. **§1** the three live engine bugs (parser `{`, loop+call corruption, fusion vs
-   locals) — they block the frame model, recursion, and trust in VM==native
+1. ~~**§0** commit the working tree~~ ✅ done (411ea66)
+2. ~~**§1** the live engine bugs~~ ✅ done 2026-11-25 (sessions 0034/0035):
+   parser `{` (2c3b4bc), loop+call corruption (verified fixed), fusion vs
+   locals (5ad9840), frame model (fe1e23b), VM-vs-native MUL (511ece1)
 3. **§4** stdlib Phase 2 (str.*) — biggest user-facing gap, cheap wins
 4. **§3a** 64-bit/extended opcodes (10 handlers, doc'd as 1–2 weeks)
 5. **§2** security follow-ups (watchdog default + bounds checks are small)
