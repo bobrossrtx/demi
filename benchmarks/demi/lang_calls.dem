@@ -9,7 +9,7 @@ fn add_one(v: i32) -> i32 {
 }
 
 fn clamp3(v: i32, lim: i32) -> i32 {
-    if v > (lim) {
+    if v > lim {
         return lim;
     }
     return v;
@@ -23,11 +23,14 @@ pub fn main() -> i32 {
         i = i + 1;
     }
 
-    // Two-arg leaf with a branch, driven 2000 times with literal args
+    // Two-arg leaf with a branch, driven 2000 times with variable args
+    // (let-variable call args are verified working — session-0010's
+    // "arg-passing quirk" no longer reproduces on this engine).
+    let lim = 1000;
     let mut acc2 = 0;
     let mut j = 0;
     while j < 2000 {
-        acc2 = acc2 + clamp3(j, 1000);
+        acc2 = acc2 + clamp3(j, lim);
         j = j + 1;
     }
 

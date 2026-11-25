@@ -20,7 +20,7 @@ pub fn main() -> i32 {
     let mut acc = 0;
     let mut i = 0;
     while i < 1500 {
-        // f -> g -> h chain; keep args literal to avoid engine arg-passing quirk
+        // f -> g -> h chain
         acc = acc + f(2);
         i = i + 1;
     }
