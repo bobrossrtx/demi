@@ -280,6 +280,12 @@ public:
     // the .dem runtime — the heap lives in VM memory at 0x10000).
     static constexpr int32_t  ARENA_BASE_SLOT = 0x1FF8;
     static constexpr int32_t  HEAP_TOP_SLOT   = 0x1FF0; // [RSI+slot] = heap top (arena offset)
+    // VM SP/FP hand-off cells for .dem stack frames (see translate_call):
+    // the caller stores its R4/R5 slot values before a VM-function call and
+    // the callee prologue imports them — SysV argument registers only cover
+    // R0-R3, and the frame model builds its locals relative to R5.
+    static constexpr int32_t  VM_SP_SLOT      = 0x1FE8; // [RSI+slot] = caller VM R4
+    static constexpr int32_t  VM_FP_SLOT      = 0x1FE0; // [RSI+slot] = caller VM R5
     void emit_resolve_vm_addr(X86Register dst, X86Register vm_reg);
 
     void begin_fpu_sequence();

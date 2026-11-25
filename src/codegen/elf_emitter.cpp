@@ -303,6 +303,22 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
     uint8_t store_arena[] = {0x48, 0x89, 0x86, 0xF8, 0x1F, 0x00, 0x00};
     stub.insert(stub.end(), store_arena, store_arena + sizeof(store_arena));
 
+    // Seed the VM SP/FP hand-off cells with the top of VM memory — the
+    // .dem stack-frame model builds frames below R4 (VM SP), which the VM
+    // initializes to memory.size(). The compiled entry imports them from
+    // these cells.
+    //   mov rax, vm_mem            48 C7 C0 <imm32>
+    //   mov [rsi+0x1FE8], rax      48 89 86 E8 1F 00 00
+    //   mov [rsi+0x1FE0], rax      48 89 86 E0 1F 00 00
+    {
+        stub.push_back(0x48); stub.push_back(0xC7); stub.push_back(0xC0);
+        for (int b = 0; b < 4; ++b) stub.push_back(static_cast<uint8_t>((vm_mem >> (8 * b)) & 0xFF));
+        uint8_t store_sp[] = {0x48, 0x89, 0x86, 0xE8, 0x1F, 0x00, 0x00};
+        stub.insert(stub.end(), store_sp, store_sp + sizeof(store_sp));
+        uint8_t store_fp[] = {0x48, 0x89, 0x86, 0xE0, 0x1F, 0x00, 0x00};
+        stub.insert(stub.end(), store_fp, store_fp + sizeof(store_fp));
+    }
+
     // --- graceful crash reporting (registration runs before user code) ---
     // The rt_sigaction registration syscalls are emitted here, before the
     // CALL into compiled code, so user programs are covered from instruction

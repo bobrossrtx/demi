@@ -52,6 +52,42 @@ private:
     int locals_watermark_ = 8;  // highest register handed out as a named local
     std::unordered_map<std::string, int> var_regs_;  // variable name → register index
 
+    // Stack-frame locals model: every named local (and parameter) lives at a
+    // fixed dword slot inside its invocation's stack frame instead of a
+    // register-window slot. Frames make recursion safe (each call gets its
+    // own storage) and lift the 49-register ceiling on named locals.
+    //
+    // At callee entry (after handle_call): [SP]=ret, [SP+4]=old FP.
+    //   Prologue: PUSH R5; MOV R5, R4          → R5 = &saved-R5;
+    //             LOAD_IMM Rt, size+8; SUB64 R4, Rt → SP = R5 - size - 8
+    //   Slot k (declaration order): address = R5 - offset_k, offset_k = 8+4k.
+    //   The region [R5-size-8, R5-8] holds the locals; [R5-4] is free above
+    //   them (below the saved R5), [R5]=saved R5, [R5+4]=ret.
+    //   Epilogue: LOAD_IMM Rt, size+8; ADD64 R4, Rt (SP = R5+4 = &ret); RET
+    //   — handle_ret restores both the return address and the caller's FP,
+    //   so no POP R5 is needed.
+    //
+    // size is unknown until the body generates (synthetic for-in locals are
+    // discovered mid-body), so the prologue/epilogue immediates are patched
+    // afterwards. frame_offsets_ stores the positive R5-relative distance.
+    std::unordered_map<std::string, int> frame_offsets_;  // local name → R5-relative offset
+    int frame_size_ = 0;                                  // current frame byte size
+    uint32_t frame_prologue_imm_offset_ = 0;              // code_ offset: prologue size imm
+    uint32_t frame_epilogue_imm_offset_ = 0;              // code_ offset: epilogue size imm
+    bool frame_model_ = true;                             // escape hatch: DEMI_NO_FRAMES=1
+    bool func_uses_frames_ = false;                       // the function being generated uses frame locals
+
+    // Address (R5 - offset) of a frame local's dword slot in scratch_reg.
+    void emit_frame_addr(int scratch_reg, int offset);
+
+    // Named-local predicate covering both storage models.
+    bool has_local(const std::string& name) const;
+
+    // Pre-scan a function body for `let` declarations so every AST-declared
+    // local gets its frame slot before the prologue emits. Synthetic for-in
+    // locals appear later and are appended dynamically.
+    void collect_frame_locals(const DemiStmt& stmt);
+
     // Named-local registers (sorted, unique) that an external call must
     // preserve across the callee.
     std::vector<int> collect_saved_regs() const;

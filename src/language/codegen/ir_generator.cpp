@@ -54,6 +54,8 @@ enum : uint8_t {
     OP_MUL = 0x10,
     OP_DIV = 0x11,
     OP_MOD = 0x29,
+    OP_SUB64 = 0x51,
+    OP_ADD64 = 0x50,
     OP_INC = 0x12,
     OP_DEC = 0x13,
     OP_AND = 0x14,
@@ -119,6 +121,20 @@ int IRGenerator::alloc_temp() {
 }
 
 int IRGenerator::alloc_local(const std::string& name) {
+    if (frame_model_ && getenv("DEMI_NO_FRAMES") == nullptr) {
+        // Frame slot: named locals live in the invocation's stack frame.
+        // AST-declared locals got their slot in the pre-scan (stable order);
+        // synthetic for-in locals land here mid-body — the prologue/epilogue
+        // immediates are patched after generation.
+        auto it = frame_offsets_.find(name);
+        if (it == frame_offsets_.end()) {
+            frame_size_ += 4;
+            frame_offsets_[name] = 8 + frame_size_;  // R5-relative
+        }
+        if (getenv("DASM_TRACE")) fprintf(stderr, "[frame] %s @ R5-%d (size=%d)\n",
+                                          name.c_str(), frame_offsets_[name], frame_size_);
+        return -1;  // no register home — all access goes through the frame
+    }
     // Skip the VM's special-purpose registers:
     //   R16-R21  segment registers
     //   R22-R30  control registers (safe - engine never touches them)
@@ -140,6 +156,43 @@ int IRGenerator::alloc_local(const std::string& name) {
 int IRGenerator::get_var_reg(const std::string& name) {
     auto it = var_regs_.find(name);
     return (it != var_regs_.end()) ? it->second : -1;
+}
+
+// Stack-frame locals — see ir_generator.hpp for the layout contract.
+
+bool IRGenerator::has_local(const std::string& name) const {
+    return var_regs_.count(name) > 0 || frame_offsets_.count(name) > 0;
+}
+
+void IRGenerator::emit_frame_addr(int scratch_reg, int offset) {
+    // scratch = R5 - offset (the slot's address; offsets are R5-relative
+    // distances into the callee's locals region below the ret chain).
+    // SUB64 keeps the full 64-bit stack address. The delta temp is scoped:
+    // it is dead the moment SUB64 retires, so the window cursor rolls back
+    // — otherwise nested expression evaluation burns the temp budget.
+    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(scratch_reg)); emit_byte(5);
+    int saved_next = next_local_reg_;
+    int delta_reg = alloc_temp();
+    emit_load_imm(delta_reg, static_cast<uint32_t>(offset));
+    emit_opcode(OP_SUB64);
+    emit_byte(static_cast<uint8_t>(scratch_reg));
+    emit_byte(static_cast<uint8_t>(delta_reg));
+    next_local_reg_ = saved_next;
+}
+
+void IRGenerator::collect_frame_locals(const DemiStmt& stmt) {
+    if (stmt.kind == StmtKind::Let) {
+        if (!frame_offsets_.count(stmt.var_name)) {
+            frame_size_ += 4;
+            frame_offsets_[stmt.var_name] = 8 + frame_size_;  // R5-relative
+        }
+    }
+    for (const auto& s : stmt.body) {
+        if (s) collect_frame_locals(*s);
+    }
+    if (stmt.for_init) collect_frame_locals(*stmt.for_init);
+    if (stmt.for_step) collect_frame_locals(*stmt.for_step);
+    // assign_target/assign_value/var_init/return_expr contain no Lets.
 }
 
 int IRGenerator::struct_field_offset(const DemiExpr& member) const {
@@ -170,6 +223,30 @@ int IRGenerator::struct_field_offset(const DemiExpr& member) const {
 }
 
 void IRGenerator::emit_var_load(const std::string& name, int dest_reg) {
+    auto fo = frame_offsets_.find(name);
+    if (fo != frame_offsets_.end()) {
+        // Frame local: dest = [R5 - off], one extra deref when boxed
+        // (the slot holds the box cell's address). The scratch temp is
+        // scoped to this accessor — it is dead once the last LOADR emits.
+        int saved_next = next_local_reg_;
+        int tmp = alloc_temp();
+        emit_frame_addr(tmp, fo->second);
+        if (var_boxes_.count(name)) {
+            // Two distinct temps: LOADR with dst == addr would clobber the
+            // resolved address mid-load in the native translator (the VM
+            // tolerates it, the x86 path does not).
+            int cell = alloc_temp();
+            emit_opcode(OP_WIDE);
+            emit_opcode(0x41); emit_byte(static_cast<uint8_t>(cell)); emit_byte(static_cast<uint8_t>(tmp));  // cell = [slot]
+            emit_opcode(OP_WIDE);
+            emit_opcode(0x41); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(static_cast<uint8_t>(cell)); // dest = [cell]
+        } else {
+            emit_opcode(OP_WIDE);
+            emit_opcode(0x41); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(static_cast<uint8_t>(tmp)); // dest = [slot]
+        }
+        next_local_reg_ = saved_next;
+        return;
+    }
     int src = get_var_reg(name);
     if (src < 0) return;
     if (var_boxes_.count(name)) {
@@ -182,6 +259,25 @@ void IRGenerator::emit_var_load(const std::string& name, int dest_reg) {
 }
 
 void IRGenerator::emit_var_store(const std::string& name, int src_reg) {
+    auto fo = frame_offsets_.find(name);
+    if (fo != frame_offsets_.end()) {
+        // Frame local: [R5 - off] = src, through the box cell when boxed.
+        // The scratch temp is scoped to this accessor.
+        int saved_next = next_local_reg_;
+        int tmp = alloc_temp();
+        emit_frame_addr(tmp, fo->second);
+        if (var_boxes_.count(name)) {
+            emit_opcode(OP_WIDE);
+            emit_opcode(0x41); emit_byte(static_cast<uint8_t>(tmp)); emit_byte(static_cast<uint8_t>(tmp));  // cell = [slot]
+            emit_opcode(OP_WIDE);
+            emit_opcode(0x43); emit_byte(static_cast<uint8_t>(tmp)); emit_byte(static_cast<uint8_t>(src_reg)); // [cell] = src
+        } else {
+            emit_opcode(OP_WIDE);
+            emit_opcode(0x43); emit_byte(static_cast<uint8_t>(tmp)); emit_byte(static_cast<uint8_t>(src_reg)); // [slot] = src
+        }
+        next_local_reg_ = saved_next;
+        return;
+    }
     int dst = get_var_reg(name);
     if (dst < 0) return;
     if (var_boxes_.count(name)) {
@@ -386,8 +482,30 @@ bool IRGenerator::type_holds_address(const DemiType* t) {
 }
 
 void IRGenerator::emit_box_variable(const std::string& name) {
+    if (var_boxes_.count(name)) return;
+    auto fo = frame_offsets_.find(name);
+    if (fo != frame_offsets_.end()) {
+        // Frame local: cell = SYS_ALLOC(8); [cell] = current value;
+        // [slot] = cell. The slot becomes the box cell's address holder.
+        int slot_tmp = alloc_temp();
+        emit_frame_addr(slot_tmp, fo->second);
+        int val_tmp = alloc_temp();
+        emit_opcode(OP_WIDE);
+        emit_opcode(0x41); emit_byte(static_cast<uint8_t>(val_tmp)); emit_byte(static_cast<uint8_t>(slot_tmp)); // value = [slot]
+        int size_reg = alloc_temp();
+        emit_load_imm(size_reg, 8);
+        emit_load_imm(0, 200);
+        emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(size_reg));
+        emit_opcode(0xCD); emit_byte(0x80);                      // R0 = cell
+        emit_opcode(OP_WIDE);
+        emit_opcode(0x43); emit_byte(0); emit_byte(static_cast<uint8_t>(val_tmp)); // [cell] = value
+        emit_opcode(OP_WIDE);
+        emit_opcode(0x43); emit_byte(static_cast<uint8_t>(slot_tmp)); emit_byte(0); // [slot] = cell
+        var_boxes_.insert(name);
+        return;
+    }
     int src = get_var_reg(name);
-    if (src < 0 || var_boxes_.count(name)) return;
+    if (src < 0) return;
     // cell = SYS_ALLOC(8); [cell] = value; home = cell
     int size_reg = alloc_temp();
     emit_load_imm(size_reg, 8);
@@ -408,46 +526,127 @@ void IRGenerator::generate_function(const DemiFunction& func) {
     var_boxes_.clear();
     next_local_reg_ = 8;
     locals_watermark_ = 8;
-    
-    // Map parameters to local registers (not R0-R7, which are used for returns/temps)
-    // Prologue: PUSH R5, MOV R5, R4, then save params to locals
+    frame_offsets_.clear();
+    frame_size_ = 0;
+    const bool frames = frame_model_ && getenv("DEMI_NO_FRAMES") == nullptr;
+    func_uses_frames_ = frames;
+
+    if (frames) {
+        // Reserve frame slots for every AST-declared local and parameter
+        // before the prologue. Synthetic for-in locals are appended during
+        // body generation; the size immediates are patched afterwards.
+        for (const auto& [pname, ptype] : func.params) {
+            if (!frame_offsets_.count(pname)) {
+                frame_size_ += 4;
+                frame_offsets_[pname] = 8 + frame_size_;  // R5-relative
+            }
+        }
+        for (const auto& s : func.body) {
+            if (s) collect_frame_locals(*s);
+        }
+    }
+
+    // Prologue: PUSH R5 (caller FP chain), MOV R5, R4 (FP := &saved-R5),
+    // then SUB64 R4, size+8 to open the locals region below the ret chain.
     emit_opcode(OP_PUSH); emit_byte(5);
     emit_opcode(OP_MOV); emit_byte(5); emit_byte(4);
-    
+    if (frames) {
+        // SUB64 is a reg,reg opcode — the reservation size goes through a
+        // scratch register. The LOAD_IMM's immediate is patched after the
+        // body, once every local (including synthetic for-in ones) has a
+        // slot. The scratch is scoped: dead once SUB64 retires.
+        int saved_next = next_local_reg_;
+        int sz_reg = alloc_temp();
+        frame_prologue_imm_offset_ = static_cast<uint32_t>(code_.size() + 2);
+        emit_load_imm(sz_reg, frame_size_ + 8);
+        emit_opcode(OP_SUB64); emit_byte(4);
+        emit_byte(static_cast<uint8_t>(sz_reg));
+        next_local_reg_ = saved_next;
+    }
+
     for (size_t i = 0; i < func.params.size() && i < kMaxParamSlots; i++) {
-        int local_reg = alloc_temp();
-        var_regs_[func.params[i].first] = local_reg;
-        // MOV local_reg, param_reg — save param from its call register
-        // (R0-R3, R6-R7; R4/R5 are SP/FP and hold no parameter)
-        emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(local_reg));
-        emit_byte(static_cast<uint8_t>(param_slot_reg(i)));
+        const std::string& pname = func.params[i].first;
+        if (frames) {
+            // Store the incoming parameter into its frame slot. The address
+            // scratch is scoped to this store.
+            int saved_next = next_local_reg_;
+            int tmp = alloc_temp();
+            emit_frame_addr(tmp, frame_offsets_[pname]);
+            emit_opcode(OP_WIDE);
+            emit_opcode(0x43); emit_byte(static_cast<uint8_t>(tmp));
+            emit_byte(static_cast<uint8_t>(param_slot_reg(i)));  // [slot] = param
+            next_local_reg_ = saved_next;
+        } else {
+            int local_reg = alloc_temp();
+            var_regs_[pname] = local_reg;
+            // MOV local_reg, param_reg — save param from its call register
+            // (R0-R3, R6-R7; R4/R5 are SP/FP and hold no parameter)
+            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(local_reg));
+            emit_byte(static_cast<uint8_t>(param_slot_reg(i)));
+        }
     }
 
     // Box parameters and locals that are address-taken anywhere in the body
     // before any code generates: their home registers hold cell addresses
     // from the first read onward, so no mid-body rewrite can be resurrected
     // by a later call's save/restore snapshot. Parameters box here; declared
-    // locals box at their Let (address_taken_ flags them).
+    // locals box at their Let (address_taken_ flags them). Under the frame
+    // model the box cell's address lives in the local's frame slot, so there
+    // is no register home to snapshot — boxing can also happen lazily at
+    // first use.
     std::unordered_set<std::string> taken;
     for (const auto& s : func.body) collect_address_taken(*s, taken);
     address_taken_ = taken;
-    for (const auto& name : taken) {
-        if (!var_regs_.count(name)) continue;
-        // Skip types that already live at a VM address: &x passes the
-        // object address through, no cell needed.
-        bool holds_addr = false;
-        for (const auto& [pname, ptype] : func.params) {
-            if (pname == name) { holds_addr = type_holds_address(ptype.get()); break; }
+    if (!frames) {
+        for (const auto& name : taken) {
+            if (!var_regs_.count(name)) continue;
+            // Skip types that already live at a VM address: &x passes the
+            // object address through, no cell needed.
+            bool holds_addr = false;
+            for (const auto& [pname, ptype] : func.params) {
+                if (pname == name) { holds_addr = type_holds_address(ptype.get()); break; }
+            }
+            if (!holds_addr) emit_box_variable(name);
         }
-        if (!holds_addr) emit_box_variable(name);
     }
 
     // Generate body
     generate_block(func.body);
 
-    // Function epilogue: POP R5, RET
-    emit_opcode(OP_POP); emit_byte(5);
-    emit_opcode(OP_RET);
+    // Function epilogue: SP sits size+8 bytes below R5 (the saved-R5 slot).
+    // Raise SP to the saved-R5 slot, POP R5 (restores the caller's FP — on
+    // the native target this also rebalances the x86 stack against the
+    // prologue's PUSH), leaving SP at the return address; RET then pops it
+    // (the VM's handle_ret additionally restores the caller's FP from
+    // [SP+4], which now holds the value handle_call pushed).
+    if (frames) {
+        int saved_next = next_local_reg_;
+        int sz_reg = alloc_temp();
+        frame_epilogue_imm_offset_ = static_cast<uint32_t>(code_.size() + 2);
+        emit_load_imm(sz_reg, frame_size_ + 8);
+        emit_opcode(OP_ADD64); emit_byte(4);
+        emit_byte(static_cast<uint8_t>(sz_reg));
+        emit_opcode(OP_POP); emit_byte(5);
+        emit_opcode(OP_RET);
+        next_local_reg_ = saved_next;
+        // Patch both size immediates now that every local has a slot. Both
+        // must be size+8: the prologue reserves size+8 below R5 (whose slot
+        // sits at R5-4), and the epilogue raises SP back to exactly R5 so
+        // POP R5 consumes the prologue's push and leaves SP at the return
+        // address.
+        const uint32_t total = static_cast<uint32_t>(frame_size_ + 8);
+        code_[frame_prologue_imm_offset_] = total & 0xFF;
+        code_[frame_prologue_imm_offset_ + 1] = (total >> 8) & 0xFF;
+        code_[frame_prologue_imm_offset_ + 2] = (total >> 16) & 0xFF;
+        code_[frame_prologue_imm_offset_ + 3] = (total >> 24) & 0xFF;
+        code_[frame_epilogue_imm_offset_] = total & 0xFF;
+        code_[frame_epilogue_imm_offset_ + 1] = (total >> 8) & 0xFF;
+        code_[frame_epilogue_imm_offset_ + 2] = (total >> 16) & 0xFF;
+        code_[frame_epilogue_imm_offset_ + 3] = (total >> 24) & 0xFF;
+    } else {
+        emit_opcode(OP_POP); emit_byte(5);
+        emit_opcode(OP_RET);
+    }
 }
 
 // Generate a statement list with the sibling cursor set for peephole passes.
@@ -558,16 +757,41 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
 
         case StmtKind::Let: {
             if (getenv("DASM_TRACE")) fprintf(stderr, "[let] %s\n", stmt.var_name.c_str());
-            int reg = alloc_local(stmt.var_name);
-            if (stmt.var_init) {
-                generate_expr(*stmt.var_init, reg);
+            // Under the frame model every local is a frame local — including
+            // synthetic for-in locals on their first encounter (alloc_local
+            // creates the slot and returns -1; no register home exists).
+            if (func_uses_frames_) {
+                // Register the frame slot first — synthetic for-in locals
+                // have no pre-scanned slot, and every later load/store of
+                // this name resolves through frame_offsets_. alloc_local
+                // creates the slot and returns -1 (no register home).
+                alloc_local(stmt.var_name);
+                // Frame local: evaluate the initializer into a temp, then
+                // store through the slot (no register home exists).
+                if (stmt.var_init) {
+                    int tmp = alloc_temp();
+                    generate_expr(*stmt.var_init, tmp);
+                    emit_var_store(stmt.var_name, tmp);
+                } else {
+                    int tmp = alloc_temp();
+                    emit_load_imm(tmp, 0);
+                    emit_var_store(stmt.var_name, tmp);
+                }
             } else {
-                emit_load_imm(reg, 0);
+                int reg = alloc_local(stmt.var_name);
+                if (stmt.var_init) {
+                    generate_expr(*stmt.var_init, reg);
+                } else {
+                    emit_load_imm(reg, 0);
+                }
             }
             // Address-taken locals box immediately: the home register
             // becomes a cell address before any later call can snapshot it.
             // Struct/slice/array/pointer-typed values already live at a VM
-            // address — &x passes the address through, no box.
+            // address — &x passes the address through, no box. Under the
+            // frame model the box decision also happens here (the box cell's
+            // address is stored into the frame slot); there is no register
+            // snapshot to race with.
             if (address_taken_.count(stmt.var_name) &&
                 !type_holds_address(stmt.var_type.get()) &&
                 !(stmt.var_init && stmt.var_init->expr_type &&
@@ -580,7 +804,15 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
             if (stmt.return_expr) {
                 generate_expr(*stmt.return_expr, 0); // return value in R0
             }
-            // Epilogue: POP R5, RET
+            // Epilogue: raise SP to the saved-R5 slot, POP R5 (restores the
+            // caller's FP and rebalances the native x86 stack), leaving SP
+            // at the return address; RET pops it.
+            if (func_uses_frames_) {
+                int sz_reg = alloc_temp();
+                emit_load_imm(sz_reg, frame_size_ + 8);
+                emit_opcode(OP_ADD64); emit_byte(4);
+                emit_byte(static_cast<uint8_t>(sz_reg));
+            }
             emit_opcode(OP_POP); emit_byte(5);
             emit_opcode(OP_RET);
             break;
@@ -628,15 +860,16 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
                     // (moved) array address after growth, or -1 on failure —
                     // adopt only the success/growth values.
                     if (stmt.assign_target->left->kind == DemiExpr::Kind::Identifier) {
-                        int var_reg = get_var_reg(stmt.assign_target->left->literal);
-                        if (var_reg > 0) {
-                            // if (R0 > 0) var = R0
+                        const std::string& arr_name = stmt.assign_target->left->literal;
+                        if (has_local(arr_name)) {
+                            // if (R0 > 0) arr = R0 — through the frame slot
+                            // or register home as the storage model dictates.
                             int zero_reg = alloc_temp();
                             emit_load_imm(zero_reg, 0);
                             emit_opcode(OP_CMP); emit_byte(0); emit_byte(static_cast<uint8_t>(zero_reg));
                             uint32_t jle_off = static_cast<uint32_t>(code_.size());
                             emit_opcode(OP_JLE); emit_u32(0);
-                            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(var_reg)); emit_byte(0);
+                            emit_var_store(arr_name, 0);
                             patch_jump(jle_off, static_cast<uint32_t>(code_.size()));
                         }
                     }
@@ -672,8 +905,7 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
                     emit_opcode(0x43); emit_byte(static_cast<uint8_t>(base_reg)); emit_byte(static_cast<uint8_t>(val_reg)); // STORER
                     break;
                 }
-                int reg = get_var_reg(stmt.assign_target->literal);
-                if (reg >= 0) {
+                if (has_local(stmt.assign_target->literal)) {
                     int val_reg = alloc_temp();
                     generate_expr(*stmt.assign_value, val_reg);
                     emit_var_store(stmt.assign_target->literal, val_reg);
@@ -682,13 +914,19 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
             break;
         }
         case StmtKind::If: {
-            // condition → CMP with 0, JZ to else/end
+            // condition → CMP with 0, JZ to else/end. The condition temps are
+            // scoped: the CMP retires before the branches generate, and the
+            // branch bodies must reclaim from the pre-condition cursor —
+            // otherwise every nesting level permanently raises the temp floor
+            // and deeply nested loops climb out of the register window.
             if (stmt.for_cond) {
+                int saved_cond_next = next_local_reg_;
                 int cond_reg = alloc_temp();
                 generate_expr(*stmt.for_cond, cond_reg);
                 int zero_reg = alloc_temp();
                 emit_load_imm(zero_reg, 0);
                 emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(cond_reg)); emit_byte(static_cast<uint8_t>(zero_reg));
+                next_local_reg_ = saved_cond_next;
                 // JZ to skip past then-block
                 uint32_t jz_offset = static_cast<uint32_t>(code_.size());
                 emit_opcode(OP_JZ);
@@ -735,11 +973,17 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
         case StmtKind::While: {
             uint32_t loop_start = static_cast<uint32_t>(code_.size());
             if (stmt.for_cond) {
+                // Condition temps are scoped: the CMP retires before the body
+                // generates, and the body must reclaim from the pre-condition
+                // cursor — nested loops would otherwise compound the temp
+                // floor upward every level and climb out of the window.
+                int saved_cond_next = next_local_reg_;
                 int cond_reg = alloc_temp();
                 generate_expr(*stmt.for_cond, cond_reg);
                 int zero_reg = alloc_temp();
                 emit_load_imm(zero_reg, 0);
                 emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(cond_reg)); emit_byte(static_cast<uint8_t>(zero_reg));
+                next_local_reg_ = saved_cond_next;
                 uint32_t jz_exit = static_cast<uint32_t>(code_.size());
                 emit_opcode(OP_JZ);
                 emit_u32(0);
@@ -862,11 +1106,14 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
 
             uint32_t loop_start = static_cast<uint32_t>(code_.size());
             if (stmt.for_cond) {
+                // Condition temps are scoped (same rationale as While/If).
+                int saved_cond_next = next_local_reg_;
                 int cond_reg = alloc_temp();
                 generate_expr(*stmt.for_cond, cond_reg);
                 int zero_reg = alloc_temp();
                 emit_load_imm(zero_reg, 0);
                 emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(cond_reg)); emit_byte(static_cast<uint8_t>(zero_reg));
+                next_local_reg_ = saved_cond_next;
                 uint32_t jz_offset = static_cast<uint32_t>(code_.size());
                 emit_opcode(OP_JZ);
                 emit_u32(0); // patched below
@@ -1018,6 +1265,24 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                 // var_boxes_ still claims a cell address.
                 if (expr.operand && expr.operand->kind == DemiExpr::Kind::Identifier) {
                     const std::string& name = expr.operand->literal;
+                    auto fo = frame_offsets_.find(name);
+                    if (fo != frame_offsets_.end()) {
+                        // Frame local: &x = the slot's stored pointer — the
+                        // box cell's address for value types (the slot was
+                        // boxed at declaration), or the object's address for
+                        // struct/array/pointer types (stored unboxed).
+                        if (!var_boxes_.count(name) &&
+                            !(expr.operand->expr_type &&
+                              type_holds_address(expr.operand->expr_type.get()))) {
+                            // Pre-scan miss: box now so the slot holds a cell
+                            // address rather than a raw value.
+                            emit_box_variable(name);
+                        }
+                        int tmp = alloc_temp();
+                        emit_frame_addr(tmp, fo->second);
+                        emit_opcode(OP_WIDE);
+                        emit_opcode(0x41); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(static_cast<uint8_t>(tmp)); // dest = [slot]
+                    } else {
                     int src = get_var_reg(name);
                     if (src >= 0) {
                         if (!var_boxes_.count(name)) {
@@ -1040,6 +1305,7 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                         emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(static_cast<uint8_t>(src));
                     } else {
                         emit_load_imm(dest_reg, 0);
+                    }
                     }
                 } else if (expr.operand) {
                     // Address-of a temporary (e.g. array element) — evaluate

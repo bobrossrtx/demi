@@ -703,6 +703,15 @@ void DISAToX86Compiler::emit_callee_prologue() {
         encoder.emit_mov_reg_mem(X86Register::RSI, X86Register::RBP, 24); // VM base
         // ([rbp+8]=retaddr, [rbp+16]=8-byte pad, [rbp+24]=saved base —
         // the caller pushes the base, then pads 8 before the call)
+        // VM SP/FP hand-off: the caller parked its R4/R5 in VM memory just
+        // before the call (SysV arguments only carry R0-R3, but .dem frames
+        // build relative to R5 and reserve below R4).
+        encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RSI, VM_SP_SLOT);
+        encoder.emit_mov_mem_reg(X86Register::RBP, arg_slot_offset(4), X86Register::RAX);
+        encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RSI, VM_FP_SLOT);
+        encoder.emit_mov_mem_reg(X86Register::RBP, arg_slot_offset(5), X86Register::RAX);
+        slot_contains_valid[4] = true;
+        slot_contains_valid[5] = true;
     }
     // SysV-correct save set (minor task): only rbx + r12-r15 are
     // callee-saved. Caller-clobbered registers (rax, rcx, rdx, r8-r11)
@@ -732,6 +741,15 @@ void DISAToX86Compiler::emit_function_prologue() {
         encoder.emit_push_reg(X86Register::R13);
         encoder.emit_push_reg(X86Register::R14);
         encoder.emit_push_reg(X86Register::R15);
+        // Entry R4/R5 (VM SP/FP) import: the _start stub seeded the hand-off
+        // cells with the top of VM memory; the entry function's frame model
+        // builds below them.
+        encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RSI, VM_SP_SLOT);
+        encoder.emit_mov_mem_reg(X86Register::RBP, arg_slot_offset(4), X86Register::RAX);
+        encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RSI, VM_FP_SLOT);
+        encoder.emit_mov_mem_reg(X86Register::RBP, arg_slot_offset(5), X86Register::RAX);
+        slot_contains_valid[4] = true;
+        slot_contains_valid[5] = true;
     }
 
     encoder.emit_sub_reg_imm32(X86Register::RSP, SPILL_FRAME_SIZE);
@@ -1982,6 +2000,20 @@ void DISAToX86Compiler::translate_call(uint32_t target_address) {
     static const X86Register kSysVArgRegs[4] = {
         X86Register::RDI, X86Register::RSI, X86Register::RDX, X86Register::RCX
     };
+    // VM SP/FP hand-off: SysV arguments only carry R0-R3, but .dem stack
+    // frames build relative to R5 and reserve below R4. Park the caller's
+    // values in VM-memory cells (RSI is still the VM base here — the arg
+    // loads below clobber it); the callee prologue imports them.
+    {
+        int32_t r4_off = spill_slots[4];
+        int32_t r5_off = spill_slots[5];
+        encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RBP, r4_off);
+        encoder.emit_mov_mem_reg(X86Register::RSI, VM_SP_SLOT, X86Register::RAX);
+        encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RBP, r5_off);
+        encoder.emit_mov_mem_reg(X86Register::RSI, VM_FP_SLOT, X86Register::RAX);
+        slot_contains_valid[4] = true;
+        slot_contains_valid[5] = true;
+    }
     encoder.emit_push_reg(X86Register::RSI);   // VM memory base → [rbp+16] for the callee
     for (uint8_t v = 0; v < 4; ++v) {
         int32_t off = spill_slots[v];
