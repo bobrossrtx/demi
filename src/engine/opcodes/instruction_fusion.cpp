@@ -91,7 +91,18 @@ bool FusionEngine::try_fuse_and_execute(CPU& cpu, const std::vector<uint8_t>& pr
         return false;
     }
     if (cpu.get_pc() >= program.size()) return false;
-    
+
+    // A latched WIDE prefix (0xDF) changes the next LOAD/STORE/SWAP into a
+    // 4-byte LE dword access. The fused fast paths below encode plain
+    // byte-width memory semantics, and none of them consume or clear the
+    // latch — fusing under a pending WIDE both truncates the access and
+    // leaks the flag onto later unrelated instructions. Defer to the real
+    // handlers, which implement WIDE themselves.
+    if (cpu.is_wide_pending()) {
+        FUSION_DEBUG("WIDE prefix pending at PC=0x{:04X}, fusion deferred", cpu.get_pc());
+        return false;
+    }
+
     stats.total_attempts++;
     
     // Get current opcode

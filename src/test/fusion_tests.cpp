@@ -628,3 +628,95 @@ TEST_CASE(fusion_multiple_patterns_in_program, "fusion") {
     ctx.assert_register_eq(0, 15);  // 10+2+3=15
     ctx.assert_memory_eq(0x90, 15); // stored value
 }
+
+// ============================================================================
+// WIDE PREFIX vs FUSION
+// ============================================================================
+// WIDE (0xDF) latches a pending flag that turns the next LOAD/STORE/SWAP
+// into a 4-byte LE dword access. The fused fast paths must never fire under
+// a pending WIDE: they encode byte-width memory semantics and none of them
+// consume the latch. Regression test for the TODO.md bug 1.3 class where
+// fuse_load_imm_store truncated the dword and leaked wide_pending_ onto the
+// following instructions.
+
+TEST_CASE(fusion_wide_load_imm_store_defers, "fusion") {
+    // ir_generator emits boxed locals / struct fields as:
+    //   WIDE; LOAD_IMM R0, imm32; STORE R0, addr
+    // The WIDE dword store must write all 4 bytes, not just the low one.
+    ctx.reset_fusion_stats();
+
+    ctx.load_program({
+        0xDF,                                 // WIDE prefix
+        0x01, 0x00, 0x00, 0x55, 0xAA, 0x11,   // LOAD_IMM R0, 0x11AA5500
+        0x07, 0x00, 0x50, 0x00, 0x00, 0x00,   // STORE R0, [0x50]
+        0xFF                                  // HALT
+    });
+    ctx.execute_program();
+
+    ctx.assert_memory_dword_eq(0x50, 0x11AA5500);
+    ctx.assert_register_eq(0, 0x11AA5500);
+}
+
+TEST_CASE(fusion_wide_does_not_leak_to_next_store, "fusion") {
+    // The latch must be consumed by the WIDE STORE itself; a subsequent
+    // plain STORE writes exactly one byte.
+    ctx.reset_fusion_stats();
+
+    ctx.load_program({
+        0xDF,                                 // WIDE prefix
+        0x01, 0x00, 0x00, 0x55, 0xAA, 0x11,   // LOAD_IMM R0, 0x11AA5500
+        0x07, 0x00, 0x50, 0x00, 0x00, 0x00,   // STORE R0, [0x50]  (dword)
+        0x01, 0x01, 0xAA, 0x00, 0x00, 0x00,   // LOAD_IMM R1, 0xAA
+        0x07, 0x01, 0x54, 0x00, 0x00, 0x00,   // STORE R1, [0x54]  (byte!)
+        0xFF                                  // HALT
+    });
+    ctx.execute_program();
+
+    ctx.assert_memory_dword_eq(0x50, 0x11AA5500);
+    // Byte-width store at 0x54: only the low byte, neighbors untouched.
+    ctx.assert_memory_eq(0x54, 0xAA);
+    ctx.assert_memory_eq(0x55, 0x00);
+    ctx.assert_memory_eq(0x56, 0x00);
+    ctx.assert_memory_eq(0x57, 0x00);
+}
+
+TEST_CASE(fusion_wide_arithmetic_store_defers, "fusion") {
+    // ADD+STORE fusion must also stay away from a pending WIDE:
+    //   WIDE; ADD R0, R1; STORE R0, addr  is a dword add-store.
+    ctx.reset_fusion_stats();
+
+    ctx.load_program({
+        0x01, 0x00, 0x10, 0x00, 0x00, 0x00,   // LOAD_IMM R0, 0x10
+        0x01, 0x01, 0x05, 0x00, 0x00, 0x00,   // LOAD_IMM R1, 5
+        0xDF,                                 // WIDE prefix
+        0x02, 0x00, 0x01,                     // ADD R0, R1
+        0x07, 0x00, 0x60, 0x00, 0x00, 0x00,   // STORE R0, [0x60]
+        0xFF                                  // HALT
+    });
+    ctx.execute_program();
+
+    ctx.assert_memory_dword_eq(0x60, 0x15);
+    ctx.assert_register_eq(0, 0x15);
+}
+
+TEST_CASE(fusion_wide_load_arithmetic_defers, "fusion") {
+    // LOAD+arithmetic fusion under a pending WIDE would read a single byte
+    // where the real handler loads a dword. The program first writes the
+    // dword through the WIDE STORE path, then reads it back with WIDE LOAD
+    // followed by ADD (a fusable pair — fusion must defer past the latch).
+    ctx.reset_fusion_stats();
+
+    ctx.load_program({
+        0xDF,                                 // WIDE prefix
+        0x01, 0x00, 0x00, 0x55, 0xAA, 0x11,   // LOAD_IMM R0, 0x11AA5500
+        0x07, 0x00, 0x50, 0x00, 0x00, 0x00,   // STORE R0, [0x50]  (dword)
+        0x01, 0x01, 0x03, 0x00, 0x00, 0x00,   // LOAD_IMM R1, 3
+        0xDF,                                 // WIDE prefix
+        0x06, 0x02, 0x50, 0x00, 0x00, 0x00,   // LOAD R2, [0x50]  (dword)
+        0x02, 0x02, 0x01,                     // ADD R2, R1
+        0xFF                                  // HALT
+    });
+    ctx.execute_program();
+
+    ctx.assert_register_eq(2, 0x11AA5503);
+}
