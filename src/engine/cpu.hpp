@@ -265,7 +265,13 @@ enum class Opcode : uint8_t {
 class CPU {
 public:
     // Constants
-    static constexpr size_t MAX_CALL_DEPTH = 256; // Maximum call stack depth
+    // Maximum call-stack nesting depth. The frame model consumes real stack
+    // space per level (frame size + FP/ret), so genuine exhaustion is caught
+    // by the SP-based stack validation (stack_limit_ / memory bounds) long
+    // before this counter matters — it only guards against runaway recursion
+    // that somehow avoids consuming stack. 65536 ≈ 1 MiB of minimum-size
+    // frames with the default 1 MiB memory.
+    static constexpr size_t MAX_CALL_DEPTH = 65536;
     static constexpr uint32_t DEFAULT_STACK_LIMIT = 64; // Default minimum SP (enough for 16 pushes) before overflow detection
 
     // ── Addressing model ─────────────────────────────────────────────

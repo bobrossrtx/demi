@@ -3998,6 +3998,26 @@ void handle_sub64(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
             flags &= ~FLAG_SIGN;
         }
 
+        // Frame reservation guard: subtracting from R4 (the SP alias) is how
+        // the .dem frame model opens its locals region. A result below the
+        // configured stack limit means the recursion has eaten the stack —
+        // report a clean stack overflow instead of letting frame stores hit
+        // memory-out-of-bounds further in.
+        if (reg1 == static_cast<uint8_t>(Register::RSP)) {
+            uint64_t new_sp = result;
+            if (new_sp < cpu.get_stack_limit()) {
+                std::string context = fmt::format("Frame reserve: SP 0x{:X} -> 0x{:X}, stack limit 0x{:X}",
+                                                  value1, new_sp, cpu.get_stack_limit());
+                std::string message = "Stack overflow during frame reservation";
+                ErrorHandler::instance().report_runtime(ErrorCode::CPU_STACK_OVERFLOW, message, pc, context);
+                running = false;
+                cpu.set_flags(flags);
+                throw CPUException(message);
+            }
+            // Keep the SP shadow register (register file index 4) in sync.
+            cpu.get_registers()[4] = new_sp;
+        }
+
         // Update flags and register
         cpu.set_flags(flags);
         cpu.set_register_64(static_cast<Register>(reg1), result);

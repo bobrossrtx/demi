@@ -1150,7 +1150,15 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
 done_stmt:
     // Reclaim statement temporaries — but never below the locals watermark
     // (named locals live for the whole function; temps die with the statement).
-    int floor_reg = stmt_start_reg > locals_watermark_ ? stmt_start_reg : locals_watermark_;
+    // Under the frame model the reclaim floor is exactly the locals
+    // watermark (named locals live in frame slots, so the watermark stays
+    // at 8 and every statement's temps are fully transient). Including
+    // stmt_start_reg in the floor made each statement inherit its own
+    // cursor as the new floor — a +1-per-statement ratchet that exhausted
+    // the register window after ~48 statements.
+    int floor_reg = func_uses_frames_
+        ? locals_watermark_
+        : (stmt_start_reg > locals_watermark_ ? stmt_start_reg : locals_watermark_);
     if (next_local_reg_ > floor_reg + 1) {
         next_local_reg_ = floor_reg + 1;
         // Re-apply the reserved-band skips: floor+1 can land inside a band
@@ -1319,14 +1327,24 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
             break;
         }
         case DemiExpr::Kind::Binary: {
-            // Evaluate left into temp (not dest_reg — CALL clobbers R0)
-            int left_reg = alloc_temp();
+            // Window-temp destinations evaluate the left operand directly
+            // into dest_reg: a chain of N left-associative operations then
+            // holds exactly ONE live temp (the right operand) instead of one
+            // per nesting level — the old shape exhausted the 49-register
+            // window around ~40 terms. Window regs (R8+) are protected across
+            // VM-function calls by the call save/restore, so the intermediate
+            // in dest survives the right operand's evaluation. Non-window
+            // destinations (R0-R7 arg registers — a VM CALL clobbers them and
+            // they have no spill protection here) keep the two-temp shape.
+            const bool direct_dest = dest_reg >= 8;
+            int left_reg = direct_dest ? dest_reg : alloc_temp();
             generate_expr(*expr.left, left_reg);
             // Evaluate right into temp reg
             int right_reg = alloc_temp();
             generate_expr(*expr.right, right_reg);
             
-            // Emit binary op into left_reg, then copy to dest_reg
+            // Emit the binary op into left_reg (== dest_reg when direct),
+            // then copy to dest_reg when they differ
             uint8_t op = OP_ADD;
             switch (expr.bin_op) {
                 case BinaryOp::Add: op = OP_ADD; break;
@@ -1338,6 +1356,13 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                 case BinaryOp::Le: case BinaryOp::Ge: {
                     // CMP sets flags, then conditional jump
                     emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(left_reg)); emit_byte(static_cast<uint8_t>(right_reg));
+                    // Both operands are dead after the CMP — reclaim the
+                    // right subtree's temps (see the rollback note below the
+                    // arithmetic op) so comparisons inside long chains don't
+                    // ratchet the temp cursor upward.
+                    if (right_reg > dest_reg) {
+                        next_local_reg_ = right_reg;
+                    }
                     
                     uint8_t jmp_op = OP_JZ;
                     switch (expr.bin_op) {
@@ -1380,6 +1405,16 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
             // Copy result to destination
             if (left_reg != dest_reg) {
                 emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(static_cast<uint8_t>(left_reg));
+            }
+            // The right subtree is fully consumed — reclaim its temp and
+            // everything the right evaluation allocated above it. Without
+            // this, an N-term chain holds N temps (one right_reg per level,
+            // none reclaimed until the statement ends) and exhausts the
+            // window around ~40 terms. Rolling back to right_reg keeps every
+            // register the caller still holds (dest_reg, earlier operands)
+            // untouched — they all live below right_reg.
+            if (right_reg > dest_reg) {
+                next_local_reg_ = right_reg;
             }
             break;
         }

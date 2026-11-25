@@ -43,6 +43,9 @@ TESTS=(
   "test_arrays_dynamic|a=17010003 b=31018005"
   "test_arrays_dynamic|chk=11868"
   "test_arrays_dynamic|test_arrays_dynamic ok"
+  "test_deep_recursion|even100=1 deep5000=5000"
+  "test_deep_recursion|sum100=5050"
+  "test_deep_recursion|test_deep_recursion ok"
 )
 
 mkdir -p "$BIN_DIR"
