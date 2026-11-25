@@ -114,6 +114,13 @@ void dispatch_opcode_threaded(CPU& cpu, const std::vector<uint8_t>& program, boo
         goto *dispatch_table[program[cpu.get_pc()]];
     }
 
+    op_storer: {
+        extern void handle_storer(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+        handle_storer(cpu, program, running);
+        if (!running) return;
+        goto *dispatch_table[program[cpu.get_pc()]];
+    }
+
     op_store: {
         extern void handle_store(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
         handle_store(cpu, program, running);
@@ -234,8 +241,9 @@ init_dispatch_table:
                 &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid,
                 &&op_out,       // 0x40 - OUT
                 &&op_loadr,     // 0x41 - LOADR (Load Register indirect)
-                // Fill 0x42-0xFE with invalid
-                &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid,
+                &&op_invalid,   // 0x42 - DEBUG
+                &&op_storer,    // 0x43 - STORER (Store Register indirect)
+                // Fill 0x44-0xFE with invalid
                 &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid,
                 &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid,
                 &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid, &&op_invalid,

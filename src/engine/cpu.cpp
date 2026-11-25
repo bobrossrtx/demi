@@ -974,12 +974,6 @@ static uint64_t call_extern_shim(void* fn, void* abi_block, void* mem_base,
 void CPU::handle_extcall(bool& running) {
     // R6 (RSI) = extern function id; args in R0-R3.
     uint64_t id = get_register_64(Register::RSI);
-    if (getenv("DEMI_EXT_DEBUG"))
-        fprintf(stderr, "[extcall] id=%llu r0=%llu r1=%llu r2=%llu r3=%llu\n",
-                (unsigned long long)id, (unsigned long long)get_register_64(Register::RAX),
-                (unsigned long long)get_register_64(Register::RCX),
-                (unsigned long long)get_register_64(Register::RDX),
-                (unsigned long long)get_register_64(Register::RBX));
     if (id >= extern_symbols_.size() || !extern_symbols_[id]) {
         Logging::ErrorHandler::instance().report_runtime(
             Logging::ErrorCode::CPU_GENERIC,
@@ -992,8 +986,6 @@ void CPU::handle_extcall(bool& running) {
         return;
     }
     void* fn = extern_symbols_[id];
-    if (getenv("DEMI_EXT_DEBUG"))
-        fprintf(stderr, "[extcall] fn=%p\n", fn);
     uint64_t a0 = get_register_64(Register::RAX);
     uint64_t a1 = get_register_64(Register::RCX);
     uint64_t a2 = get_register_64(Register::RDX);
