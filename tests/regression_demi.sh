@@ -38,6 +38,11 @@ TESTS=(
   "stdlib_showcase|cmp_mem=0"
   "test_types|4 8 12"
   "test_types|1100 65540"
+  "test_calls_loops|acc=1499500 acc2=124750"
+  "test_calls_loops|test_calls_loops ok"
+  "test_arrays_dynamic|a=17010003 b=31018005"
+  "test_arrays_dynamic|chk=11868"
+  "test_arrays_dynamic|test_arrays_dynamic ok"
 )
 
 mkdir -p "$BIN_DIR"

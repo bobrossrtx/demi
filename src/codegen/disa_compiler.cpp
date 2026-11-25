@@ -3036,9 +3036,14 @@ void DISAToX86Compiler::emit_int80_runtime() {
         encoder.emit_jmp_label(label_done);
         encoder.bind_label(an_ok);
     }
-    // R8 = data start (arena offset) = heap_top + 4
+    // R8 = data start (arena offset) = heap_top + 4. This is the value
+    // SYS_ARRAY_NEW must return (the VM returns addr+4 with addr = the
+    // pre-bump heap top). R15 holds it across the zero/length loops —
+    // R15 is callee-saved in the runtime and untouched below.
     encoder.emit_mov_reg_reg(X86Register::R8, X86Register::RCX);
     encoder.emit_add_reg_imm32(X86Register::R8, 4);
+    encoder.emit_mov_reg_reg(X86Register::R15, X86Register::R8);
+    encoder.emit_add_reg_imm32(X86Register::R15, static_cast<int32_t>(HEAP_ARENA_BASE));
     // Zero the data region [heap+4, heap+bytes): real addresses.
     // RCX = arena_base + heap_top + 4 (cursor), R12 = RCX + size*4 (end)
     {
@@ -3074,10 +3079,9 @@ void DISAToX86Compiler::emit_int80_runtime() {
     encoder.emit_mov_reg_mem(X86Register::RCX, X86Register::RSI, HEAP_TOP_SLOT);
     encoder.emit_add_reg_reg(X86Register::RCX, X86Register::RAX);
     encoder.emit_mov_mem_reg(X86Register::RSI, HEAP_TOP_SLOT, X86Register::RCX);
-    // Return data start in VM space: 0x10000 + (heap_top + 4)
-    encoder.emit_mov_reg_mem(X86Register::RCX, X86Register::RSI, HEAP_TOP_SLOT);
-    encoder.emit_mov_reg_reg(X86Register::RAX, X86Register::RCX);
-    encoder.emit_add_reg_imm32(X86Register::RAX, 4 + static_cast<int32_t>(HEAP_ARENA_BASE));
+    // Return data start in VM space: 0x10000 + (pre-bump heap_top + 4) —
+    // saved in R15 before the top pointer advanced.
+    encoder.emit_mov_reg_reg(X86Register::RAX, X86Register::R15);
     encoder.emit_mov_mem_reg(X86Register::R10, arg_slot_offset(0), X86Register::RAX);
     encoder.emit_jmp_label(label_done);
 
