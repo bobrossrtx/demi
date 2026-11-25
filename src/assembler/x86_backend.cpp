@@ -2557,11 +2557,18 @@ EncodedInstructionResult X86Backend::encode_instruction(
             return result;
         }
         const std::string acc_name = reg_name(*acc_operand);
-        const bool wide = acc_name != "AL";  // AX and EAX use the 32-bit form
+        // AX is a genuine 16-bit I/O: operand-size prefix + the 16-bit form.
+        // EAX uses the 32-bit forms; AL the 8-bit forms.
+        const bool is_ax = acc_name == "AX";
+        const bool wide = acc_name == "EAX";
         const bool port_is_dx = reg_name(*port_operand) == "DX";
         if (port_is_dx) {
-            result.bytes = {static_cast<uint8_t>(wide ? (is_out ? 0xEF : 0xED)
-                                                      : (is_out ? 0xEE : 0xEC))};
+            if (is_ax) {
+                result.bytes = {0x66, static_cast<uint8_t>(is_out ? 0xEF : 0xED)};
+            } else {
+                result.bytes = {static_cast<uint8_t>(wide ? (is_out ? 0xEF : 0xED)
+                                                          : (is_out ? 0xEE : 0xEC))};
+            }
             return result;
         }
         if (port_operand->kind == IROperandKind::Immediate) {
@@ -2570,9 +2577,14 @@ EncodedInstructionResult X86Backend::encode_instruction(
                 errors.push_back("x86 backend only supports fixed ports 0-255 (use DX for wider ports)");
                 return result;
             }
-            result.bytes = {static_cast<uint8_t>(wide ? (is_out ? 0xE7 : 0xE5)
-                                                      : (is_out ? 0xE6 : 0xE4)),
-                            static_cast<uint8_t>(p)};
+            if (is_ax) {
+                result.bytes = {0x66, static_cast<uint8_t>(is_out ? 0xE7 : 0xE5),
+                                static_cast<uint8_t>(p)};
+            } else {
+                result.bytes = {static_cast<uint8_t>(wide ? (is_out ? 0xE7 : 0xE5)
+                                                          : (is_out ? 0xE6 : 0xE4)),
+                                static_cast<uint8_t>(p)};
+            }
             return result;
         }
         errors.push_back("x86 backend expects DX or imm8 as the port operand for " + inst.mnemonic);
