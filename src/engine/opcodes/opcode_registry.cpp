@@ -29,6 +29,7 @@ extern void handle_jge(CPU& cpu, const std::vector<uint8_t>& program, bool& runn
 extern void handle_jle(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_load(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_loadr(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_exception_family(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_storer(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_lea(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_lea_rodata(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
@@ -501,6 +502,7 @@ void OpcodeRegistry::initialize_handlers() {
     
     REGISTER_OPCODE(static_cast<uint8_t>(Opcode::OUT), handle_out);        // OUT
     REGISTER_OPCODE(0x41, handle_loadr);      // LOADR - Load indirect (address in register)
+    REGISTER_OPCODE(0x42, handle_exception_family); // EXCEPTION family (THROW/TRY_PUSH/TRY_POP)
     REGISTER_OPCODE(0x43, handle_storer);     // STORER - Store indirect (address in register)
     
     // Interrupt operations (matching x86 conventions)

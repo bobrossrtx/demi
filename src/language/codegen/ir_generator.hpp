@@ -45,6 +45,11 @@ private:
     std::unordered_map<std::string, int> extern_ids_;
     std::vector<uint8_t> code_;
     std::unordered_map<std::string, uint32_t> symbols_;
+
+    // #defineException types: ordered names (tag = index + 1) and the
+    // compiled tag map for the constructor lowering.
+    std::vector<std::string> exception_type_names_;
+    std::unordered_map<std::string, int32_t> exception_type_tags_;
     std::vector<std::string> errors_;
     
     // Register allocator state

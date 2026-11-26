@@ -42,6 +42,10 @@ void Lexer::init_keywords() {
     keywords_["private"]  = TokenType::KW_PRIVATE;
     keywords_["self"]     = TokenType::KW_SELF;
 
+    keywords_["try"]      = TokenType::KW_TRY;
+    keywords_["catch"]    = TokenType::KW_CATCH;
+    keywords_["throw"]    = TokenType::KW_THROW;
+
     keywords_["i8"]       = TokenType::TYPE_I8;
     keywords_["i16"]      = TokenType::TYPE_I16;
     keywords_["i32"]      = TokenType::TYPE_I32;

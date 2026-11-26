@@ -49,6 +49,16 @@ size_t get_instruction_length(uint8_t opcode_byte, const uint8_t* program, size_
          case Opcode::LOADR:
          case Opcode::STORER:
             return 3;
+        case Opcode::DEBUG:  // exception family: length depends on the sub-op
+            if (pos + 1 < size) {
+                switch (program[pos + 1]) {
+                    case 0x00: return 3;  // THROW reg
+                    case 0x01: return 6;  // TRY_PUSH id32
+                    case 0x03: return 3;  // GETOBJ reg
+                    default:   return 2;  // TRY_POP
+                }
+            }
+            return 2;
         case Opcode::SWAP:   // opcode + register + imm32 address (6 bytes, like LOAD/STORE)
             return 6;
         case Opcode::MUL64:
@@ -449,6 +459,12 @@ void DISAToX86Compiler::translate_instruction(Opcode opcode, const uint8_t* oper
         case Opcode::CALL: translate_call(operands ? read_imm32(operands) : 0); break;
         case Opcode::RET:  translate_ret(); break;
 
+        // Exception family (0x42 sub-ops). VM-mode implements full unwind;
+        // native v1 implements THROW as a graceful trap (write + exit) and
+        // TRY_PUSH/TRY_POP/GETOBJ as no-ops/passthroughs — code compiled
+        // with try/catch runs on the VM target today (documented limit).
+        case Opcode::DEBUG: translate_exception_family(); break;
+
         // Stack operations
         case Opcode::PUSH: translate_push(operands[0]); break;
         case Opcode::POP:  translate_pop(operands[0]); break;
@@ -509,8 +525,6 @@ void DISAToX86Compiler::translate_instruction(Opcode opcode, const uint8_t* oper
 
         // DB — data definition, no code emitted (skipped by instruction length)
         case Opcode::DB:
-        // DEBUG — assembler-level directive, no runtime code
-        case Opcode::DEBUG:
             break;
         case Opcode::INT:
             translate_int80();
@@ -2425,6 +2439,59 @@ void DISAToX86Compiler::translate_int80() {
     // cached-constant identity is stale on return.
     constant_regs_.clear();
     constant_values_.clear();
+}
+
+// Exception family (0x42 sub-ops), native target. V1: the language-level
+// throw compiles to a graceful trap — write a one-line notice to stderr and
+// exit(1). TRY_PUSH/TRY_POP/GETOBJ compile to no-ops (the pad stack only
+// matters when a throw can unwind, which native v1 does not do). Programs
+// using try/catch/throw should target the VM for full semantics; this keeps
+// native builds of exception-using code well-defined instead of faulting.
+void DISAToX86Compiler::translate_exception_family() {
+    if (!current_program || current_bytecode_pos + 1 >= current_program->size()) {
+        translate_halt();
+        return;
+    }
+    const uint8_t sub_op = (*current_program)[current_bytecode_pos + 1];
+    if (sub_op == 0x00) {
+        // THROW: build the notice on the stack, write(2, msg, len), exit(1).
+        // The message bytes go in as immediate stores (no rodata plumbing).
+        static const char msg[] = "native: uncaught exception, halting\n";
+        encoder.emit_sub_reg_imm32(X86Register::RSP, 64);
+        for (size_t i = 0; i < sizeof(msg) - 1; i += 8) {
+            uint64_t chunk = 0;
+            for (size_t b = 0; b < 8 && i + b < sizeof(msg) - 1; ++b) {
+                chunk |= static_cast<uint64_t>(
+                    static_cast<uint8_t>(msg[i + b])) << (8 * b);
+            }
+            encoder.emit_mov_reg_imm64(X86Register::RAX, chunk);
+            encoder.emit_mov_mem_reg(X86Register::RSP, static_cast<int32_t>(i),
+                                     X86Register::RAX);
+        }
+        encoder.emit_mov_reg_imm32(X86Register::RAX, 1);   // SYS_write
+        encoder.emit_mov_reg_imm32(X86Register::RDI, 2);   // fd = stderr
+        encoder.emit_mov_reg_reg(X86Register::RSI, X86Register::RSP);
+        encoder.emit_mov_reg_imm32(X86Register::RDX, sizeof(msg) - 1);
+        encoder.emit_syscall();
+        encoder.emit_add_reg_imm32(X86Register::RSP, 64);
+        encoder.emit_mov_reg_imm32(X86Register::RDI, 1);   // exit code 1
+        encoder.emit_mov_reg_imm32(X86Register::RAX, 60);  // SYS_exit
+        encoder.emit_syscall();
+        return;
+    }
+    // TRY_PUSH / TRY_POP / GETOBJ: no-ops on native v1. GETOBJ would leave
+    // the destination register stale — zero it defensively when present.
+    if (sub_op == 0x03 && current_bytecode_pos + 2 < current_program->size()) {
+        // Zero the destination register (encoding: 42 03 reg).
+        const uint8_t reg_id = (*current_program)[current_bytecode_pos + 2];
+        // Map the Demi register id through the standard temp mapping used
+        // elsewhere: R0-R7 are the pinned frame slots — reload 0 into it.
+        if (reg_id < 8) {
+            X86Register phys = get_writable_physical(reg_id);
+            encoder.emit_xor_reg_reg(phys, phys);
+            spill_virtual_value(reg_id, phys);
+        }
+    }
 }
 
 // Lower one extern (stdlib) call site. Mirrors the VM-function call

@@ -187,7 +187,17 @@ void IRGenerator::collect_frame_locals(const DemiStmt& stmt) {
             frame_offsets_[stmt.var_name] = 8 + frame_size_;  // R5-relative
         }
     }
+    // The catch variable is a frame slot the Try lowering allocates —
+    // reserve it during the scan so the prologue's size is final.
+    if (stmt.kind == StmtKind::Try && !stmt.catch_var.empty() &&
+        !frame_offsets_.count(stmt.catch_var)) {
+        frame_size_ += 4;
+        frame_offsets_[stmt.catch_var] = 8 + frame_size_;
+    }
     for (const auto& s : stmt.body) {
+        if (s) collect_frame_locals(*s);
+    }
+    for (const auto& s : stmt.catch_body) {
         if (s) collect_frame_locals(*s);
     }
     if (stmt.for_init) collect_frame_locals(*stmt.for_init);
@@ -301,6 +311,8 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
     rodata_pool_.clear();
     string_pool_offsets_.clear();
     pending_strings_.clear();
+    exception_type_tags_.clear();
+    exception_type_names_.clear();
     string_pool_index_.clear();
     struct_fields_.clear();
     next_local_reg_ = 8;
@@ -336,24 +348,122 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
         extern_libraries_result_.push_back(intrinsic ? std::string() : module.extern_functions[i]->library);
     }
 
-    // Emit entry trampoline: CALL main, then HALT
-    emit_opcode(OP_CALL);
-    emit_u32(0); // placeholder — patched later
-    emit_opcode(OP_HALT);
-    
+    // Emit entry trampoline. With #defineException types present the
+    // trampoline wraps main in a top-level catch: an exception escaping
+    // main lands in the handler, which calls each registered failsafe
+    // whose type tag matches the active exception (the user's DB-shutdown
+    // guarantee), then re-panics via THROW with no pads left.
+    bool has_exception_types = !module.exception_types.empty();
+    if (has_exception_types) {
+        // Type tags: declaration order, first = 1. Tags are compile-time
+        // constants shared with the generated Exception(...) constructions
+        // via exception_type_tags_ (filled below).
+        for (size_t i = 0; i < module.exception_types.size(); ++i) {
+            // The failsafe fn name is "__exception_failsafe_<Type>"; the
+            // constructor and the tag map key on the clean type name.
+            const std::string prefix = "__exception_failsafe_";
+            std::string type_name = module.exception_types[i]->name;
+            if (type_name.rfind(prefix, 0) == 0) {
+                type_name = type_name.substr(prefix.size());
+            }
+            exception_type_tags_[type_name] = static_cast<int32_t>(i + 1);
+            exception_type_names_.push_back(type_name);
+        }
+    }
+    if (has_exception_types) {
+        //   TRY_PUSH <handler>
+        //   CALL main
+        //   TRY_POP
+        //   HALT
+        // handler: for each type (tag = i+1), load [R0] (the exception
+        // object), compare the tag, and call the matching failsafe; after
+        // the chain, re-THROW with no pads left (unhandled panic).
+        // The trampoline needs a real frame: the unwinder verifies a pad's
+        // FP by walking the R5 chain, so the trampoline's pad must sit on it.
+        emit_opcode(OP_PUSH); emit_byte(5);
+        emit_opcode(OP_MOV); emit_byte(5); emit_byte(4);
+        emit_opcode(0x42); emit_byte(0x01);
+        uint32_t tramp_pad_off = static_cast<uint32_t>(code_.size());
+        emit_u32(0);   // handler PC placeholder
+        emit_opcode(OP_CALL);
+        uint32_t tramp_call_off = static_cast<uint32_t>(code_.size());
+        emit_u32(0);   // main addr placeholder
+        emit_opcode(0x42); emit_byte(0x02);   // TRY_POP (normal path)
+        emit_opcode(OP_MOV); emit_byte(4); emit_byte(5);
+        emit_opcode(OP_POP); emit_byte(5);
+        emit_opcode(OP_HALT);
+
+        // Handler: read the tag from [R0+0] and dispatch.
+        uint32_t handler_pc = static_cast<uint32_t>(code_.size());
+        code_[tramp_pad_off] = handler_pc & 0xFF;
+        code_[tramp_pad_off + 1] = (handler_pc >> 8) & 0xFF;
+        code_[tramp_pad_off + 2] = (handler_pc >> 16) & 0xFF;
+        code_[tramp_pad_off + 3] = (handler_pc >> 24) & 0xFF;
+        // R0 already holds the exception object (the unwinder set it).
+        // R13 is not part of the safe temp window but R8+ are — use temps.
+        int obj_reg = alloc_temp();
+        emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(obj_reg)); emit_byte(0);
+        int tag_reg = alloc_temp();
+        emit_opcode(OP_WIDE);
+        emit_opcode(0x41); emit_byte(static_cast<uint8_t>(tag_reg));
+        emit_byte(static_cast<uint8_t>(obj_reg));   // tag = [obj+0]
+        for (size_t i = 0; i < module.exception_types.size(); ++i) {
+            int cmp_reg = alloc_temp();
+            emit_load_imm(cmp_reg, static_cast<uint32_t>(i + 1));
+            emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(tag_reg));
+            emit_byte(static_cast<uint8_t>(cmp_reg));
+            uint32_t jne_off = static_cast<uint32_t>(code_.size());
+            emit_opcode(OP_JNZ); emit_u32(0);      // skip when tag != i+1
+            int zero_reg = alloc_temp();
+            emit_load_imm(zero_reg, 0);
+            // The failsafe clobbers caller-saved regs (R8-R11 included) —
+            // preserve the exception object across the call.
+            emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(obj_reg));
+            uint32_t call_off = static_cast<uint32_t>(code_.size());
+            emit_opcode(OP_CALL); emit_u32(0);      // failsafe addr patched below
+            pending_calls_.emplace_back(call_off,
+                module.exception_types[i]->name);  // already the prefixed fn name
+            emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(obj_reg));
+            uint32_t after_call = static_cast<uint32_t>(code_.size());
+            code_[jne_off + 1] = after_call & 0xFF;
+            code_[jne_off + 2] = (after_call >> 8) & 0xFF;
+            code_[jne_off + 3] = (after_call >> 16) & 0xFF;
+            code_[jne_off + 4] = (after_call >> 24) & 0xFF;
+        }
+        // Re-throw: unhandled panic (pads were consumed by the unwind).
+        emit_opcode(0x42); emit_byte(0x00);
+        emit_byte(static_cast<uint8_t>(obj_reg));
+        emit_opcode(OP_HALT);  // unreachable — the throw panics
+    } else {
+        emit_opcode(OP_CALL);
+        emit_u32(0); // placeholder — patched later
+        emit_opcode(OP_HALT);
+    }
+
     // Pre-register all function names so calls resolve regardless of
     // definition order (main is usually first but calls later functions).
     for (auto& func : module.functions) {
         symbols_[func->name] = 0; // offset filled in by emit_label
+    }
+    // Failsafe functions register under their hidden names.
+    for (auto& ex : module.exception_types) {
+        symbols_[ex->name] = 0;
     }
 
     // Generate all functions
     for (auto& func : module.functions) {
         generate_function(*func);
     }
+    for (auto& ex : module.exception_types) {
+        generate_function(*ex);
+    }
 
     // Patch entry CALL to main
     uint32_t entry_call_offset = 0;  // CALL is at offset 0
+    if (has_exception_types) {
+        // Trampoline: PUSH R5 (2) + MOV R5,R4 (3) + TRY_PUSH (6) → CALL at 11.
+        entry_call_offset = 11;
+    }
     auto main_it = symbols_.find("main");
     if (main_it != symbols_.end()) {
         patch_jump(entry_call_offset, main_it->second);
@@ -564,9 +674,37 @@ void IRGenerator::generate_function(const DemiFunction& func) {
         next_local_reg_ = saved_next;
     }
 
+    const bool is_failsafe =
+        func.name.rfind("__exception_failsafe_", 0) == 0;
     for (size_t i = 0; i < func.params.size() && i < kMaxParamSlots; i++) {
         const std::string& pname = func.params[i].first;
         if (frames) {
+            // Exception failsafes: the trampoline calls them with R0 = the
+            // exception object address. Each declared parameter maps
+            // positionally to a custom field stored at [obj+20+i*4] by the
+            // type's constructor. The parameter slot is loaded from the
+            // object record instead of the incoming register.
+            if (is_failsafe) {
+                int saved_next = next_local_reg_;
+                int tmp = alloc_temp();
+                emit_frame_addr(tmp, frame_offsets_[pname]);
+                int obj_tmp = alloc_temp();
+                emit_opcode(0x42); emit_byte(0x03);
+                emit_byte(static_cast<uint8_t>(obj_tmp));  // obj_tmp = active obj
+                int val_tmp = alloc_temp();
+                int off_tmp = alloc_temp();
+                emit_load_imm(off_tmp, static_cast<uint32_t>(20 + 4 * i));
+                emit_opcode(OP_ADD); emit_byte(static_cast<uint8_t>(obj_tmp));
+                emit_byte(static_cast<uint8_t>(off_tmp));
+                emit_opcode(OP_WIDE);
+                emit_opcode(0x41); emit_byte(static_cast<uint8_t>(val_tmp));
+                emit_byte(static_cast<uint8_t>(obj_tmp));  // val = [obj+20+i*4]
+                emit_opcode(OP_WIDE);
+                emit_opcode(0x43); emit_byte(static_cast<uint8_t>(tmp));
+                emit_byte(static_cast<uint8_t>(val_tmp));  // [slot] = field
+                next_local_reg_ = saved_next;
+                continue;
+            }
             // Store the incoming parameter into its frame slot. The address
             // scratch is scoped to this store.
             int saved_next = next_local_reg_;
@@ -823,6 +961,66 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
                 int tmp = next_local_reg_;
                 generate_expr(*stmt.return_expr, tmp);
             }
+            break;
+        }
+        case StmtKind::Throw: {
+            // throw <expr>; — evaluate the exception object address, then
+            // raise it: 0x42 0x00 <reg> (engine unwinds to the innermost
+            // live landing pad, or panics when none exists).
+            if (stmt.throw_expr) {
+                int tmp = alloc_temp();
+                generate_expr(*stmt.throw_expr, tmp);
+                emit_opcode(0x42); emit_byte(0x00);
+                emit_byte(static_cast<uint8_t>(tmp));
+            }
+            break;
+        }
+        case StmtKind::Try: {
+            // try { body } catch (e) { handler }
+            //
+            //   TRY_PUSH <handler_pc>   (placeholder, patched below)
+            //   <try body>
+            //   TRY_POP                 (normal path drops the pad)
+            //   JMP <after>
+            // handler:                      <- unwinder lands here, R0 = obj
+            //   bind e := R0 (frame slot via emit_var_store)
+            //   <handler body>
+            // after:
+            //
+            // The unwinder restores the TRY frame's FP/SP before jumping, so
+            // frame-relative slot addressing inside the handler is correct.
+            // The catch variable's frame slot was reserved during the
+            // pre-scan (collect_frame_locals) — the prologue size is final.
+            int saved_next = next_local_reg_;
+            int pad_id_reg = alloc_temp();
+            next_local_reg_ = saved_next;
+            emit_opcode(0x42); emit_byte(0x01);
+            uint32_t patch_off = static_cast<uint32_t>(code_.size());
+            emit_u32(0);  // handler PC placeholder
+
+            generate_block(stmt.body);
+            emit_opcode(0x42); emit_byte(0x02);   // TRY_POP (normal path)
+
+            // Jump over the catch block
+            uint32_t jmp_over = static_cast<uint32_t>(code_.size());
+            emit_opcode(OP_JMP); emit_u32(0);
+
+            // Handler: bind the catch variable from R0 (the unwinder puts
+            // the exception object there), then run the handler body.
+            uint32_t handler_pc = static_cast<uint32_t>(code_.size());
+            code_[patch_off] = handler_pc & 0xFF;
+            code_[patch_off + 1] = (handler_pc >> 8) & 0xFF;
+            code_[patch_off + 2] = (handler_pc >> 16) & 0xFF;
+            code_[patch_off + 3] = (handler_pc >> 24) & 0xFF;
+
+            emit_var_store(stmt.catch_var, 0);   // e := R0
+            generate_block(stmt.catch_body);
+
+            uint32_t after = static_cast<uint32_t>(code_.size());
+            code_[jmp_over + 1] = after & 0xFF;
+            code_[jmp_over + 2] = (after >> 8) & 0xFF;
+            code_[jmp_over + 3] = (after >> 16) & 0xFF;
+            code_[jmp_over + 4] = (after >> 24) & 0xFF;
             break;
         }
         case StmtKind::Block: {
@@ -1420,6 +1618,95 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
         }
         
         case DemiExpr::Kind::Call: {
+            // Exception(name, id, reason, resolution) — the builtin exception
+            // constructor — and #defineException types, whose constructors
+            // take the user's custom fields. Both allocate a heap record:
+            //   [+0] type_tag   [+4] name   [+8] id
+            //   [+12] reason    [+16] resolution
+            //   [+20...] custom fields (user-defined types only)
+            // All values are VM addresses of NUL-terminated strings (0 when
+            // the argument is absent). Returns the record's address.
+            if (expr.left && expr.left->kind == DemiExpr::Kind::Identifier &&
+                (expr.left->literal == "Exception" ||
+                 exception_type_tags_.count(expr.left->literal))) {
+                const bool builtin = expr.left->literal == "Exception";
+                const int32_t tag = builtin
+                    ? 0 : exception_type_tags_.at(expr.left->literal);
+                // Custom types append their fields after the 4 standard
+                // slots: [obj+20+i*4].
+                const size_t custom_count = builtin ? 0 : expr.args.size();
+                const size_t alloc_bytes = 24 + 4 * custom_count;
+
+                int obj_reg = alloc_temp();
+                // SYS_ALLOC(alloc_bytes): R0=200, R3=size
+                emit_load_imm(3, static_cast<uint32_t>(alloc_bytes));
+                emit_load_imm(0, 200);
+                emit_opcode(0xCD); emit_byte(0x80);   // R0 = record base
+                emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(obj_reg)); emit_byte(0);
+
+                // type tag at [obj+0]
+                int scratch = alloc_temp();
+                emit_load_imm(scratch, static_cast<uint32_t>(tag));
+                emit_opcode(OP_WIDE);
+                emit_opcode(0x43); emit_byte(0); emit_byte(static_cast<uint8_t>(scratch));
+
+                // Fields: name→[obj+4], id→[obj+8], reason→[obj+12],
+                // resolution→[obj+16]. Named args map by field name;
+                // positional args fill the slots in order; missing = 0.
+                int slot_of[4] = {-1, -1, -1, -1};
+                static const char* kFieldNames[4] = {"name", "id", "reason", "resolution"};
+                int next_positional = 0;
+                for (size_t a = 0; a < expr.args.size() && a < 4; ++a) {
+                    std::string nm = (a < expr.arg_names.size())
+                        ? expr.arg_names[a] : std::string();
+                    int slot = -1;
+                    if (!nm.empty()) {
+                        for (int k = 0; k < 4; ++k) {
+                            if (nm == kFieldNames[k]) { slot = k; break; }
+                        }
+                    }
+                    if (slot < 0) slot = next_positional;
+                    if (slot >= 0 && slot < 4) slot_of[slot] = static_cast<int>(a);
+                    ++next_positional;
+                }
+                for (int f = 0; f < 4; ++f) {
+                    int val_reg = alloc_temp();
+                    if (slot_of[f] >= 0) {
+                        generate_expr(*expr.args[slot_of[f]], val_reg);
+                    } else {
+                        emit_load_imm(val_reg, 0);
+                    }
+                    // addr = obj + 4*(f+1)
+                    int addr_reg = alloc_temp();
+                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(addr_reg));
+                    emit_byte(static_cast<uint8_t>(obj_reg));
+                    int off_reg = alloc_temp();
+                    emit_load_imm(off_reg, static_cast<uint32_t>(4 * (f + 1)));
+                    emit_opcode(OP_ADD); emit_byte(static_cast<uint8_t>(addr_reg));
+                    emit_byte(static_cast<uint8_t>(off_reg));
+                    emit_opcode(OP_WIDE);
+                    emit_opcode(0x43); emit_byte(static_cast<uint8_t>(addr_reg));
+                    emit_byte(static_cast<uint8_t>(val_reg));
+                }
+                // Custom fields → [obj+20+i*4]
+                for (size_t c = 0; c < custom_count; ++c) {
+                    int val_reg = alloc_temp();
+                    generate_expr(*expr.args[c], val_reg);
+                    int addr_reg = alloc_temp();
+                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(addr_reg));
+                    emit_byte(static_cast<uint8_t>(obj_reg));
+                    int off_reg = alloc_temp();
+                    emit_load_imm(off_reg, static_cast<uint32_t>(20 + 4 * c));
+                    emit_opcode(OP_ADD); emit_byte(static_cast<uint8_t>(addr_reg));
+                    emit_byte(static_cast<uint8_t>(off_reg));
+                    emit_opcode(OP_WIDE);
+                    emit_opcode(0x43); emit_byte(static_cast<uint8_t>(addr_reg));
+                    emit_byte(static_cast<uint8_t>(val_reg));
+                }
+                emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg));
+                emit_byte(static_cast<uint8_t>(obj_reg));
+                break;
+            }
             // Handle direct function calls and method calls
             std::string func_name;
             if (expr.left) {

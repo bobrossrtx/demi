@@ -1325,6 +1325,151 @@ void handle_wide(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     cpu.set_pc(cpu.get_pc() + 1);
 }
 
+// ── Exception family (opcode 0x42, sub-op in the next byte) ─────────────
+//
+// Encoding:
+//   42 00 <reg>          THROW     — raise the exception object whose VM
+//                                    address sits in <reg>
+//   42 01 <id:imm32>     TRY_PUSH  — register a landing pad for the current
+//                                    frame; <id> is the pad's handler PC
+//   42 02                TRY_POP   — drop the current frame's pad (normal
+//                                    exit of the try block)
+//   42 03 <reg>          GETOBJ    — reg = the active exception object
+//
+// Exception object layout (VM memory, allocated by codegen via SYS_ALLOC):
+//   [+0] type_tag  (i32: 0 = builtin Exception, >0 = #defineException id)
+//   [+4] name        (VM addr of a NUL-terminated string, 0 = none)
+//   [+8] id          (VM addr, 0 = none)
+//   [+12] reason     (VM addr, 0 = none)
+//   [+16] resolution (VM addr, 0 = none)
+//
+// THROW semantics: set the active exception, then unwind — walk the
+// landing-pad stack newest-first; for each pad, verify its frame is on the
+// current R5 chain (stale pads from outer frames that already returned are
+// pruned); when a live pad is found, pop pads newer than it, restore the
+// frame (R5=[pad.fp], R4=[pad.fp]+8, PC=handler_pc), and place the
+// exception object in R0 for the catch block. Pads are popped when their
+// catch block finishes (TRY_POP) — a catch block that rethrows re-enters
+// the unwinder with the remaining (outer) pads.
+//
+// With no live landing pad anywhere, THROW reports a runtime error and
+// halts — the pre-existing panic path (this is "Panic for the VM").
+
+void handle_exception_family(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+    uint32_t pc = cpu.get_pc();
+    if (pc + 1 >= program.size()) {
+        running = false;
+        return;
+    }
+    uint8_t sub_op = program[pc + 1];
+
+    switch (sub_op) {
+        case 0x00: {  // THROW reg
+            if (pc + 2 >= program.size()) { running = false; return; }
+            uint8_t reg = program[pc + 2];
+            uint64_t obj = cpu.get_register_64(static_cast<Register>(reg));
+            if (obj == 0 || obj + 24 > cpu.get_memory().size()) {
+                std::string message = "THROW: invalid exception object address";
+                ErrorHandler::instance().report_runtime(ErrorCode::CPU_MEMORY_OUT_OF_BOUNDS, message, pc, "");
+                running = false;
+                throw CPUException(message);
+            }
+            cpu.set_active_exception(obj);
+            cpu.prune_landing_pads(cpu.get_fp());
+
+            // Find the newest landing pad whose frame is on the current chain.
+            const auto& pads = cpu.landing_pads();
+            const CPU::LandingPad* target = nullptr;
+            for (auto it = pads.rbegin(); it != pads.rend(); ++it) {
+                // Verify pad.frame_fp is reachable from the current FP.
+                uint64_t fp = cpu.get_fp();
+                size_t guard = 0;
+                bool live = false;
+                // Insert-before-read: the trampoline frame sits AT the memory
+                // top, where [fp+8] is already out of bounds — its FP must be
+                // checked against the pad BEFORE the bounds break.
+                while (guard++ < 65536) {
+                    if (fp == it->frame_fp) { live = true; break; }
+                    if (fp == 0 || fp + 8 > cpu.get_memory().size()) break;
+                    // Chain link = [fp+8] (see CPU::prune_landing_pads).
+                    fp = cpu.read_mem32(fp + 8);
+                }
+                if (live) { target = &*it; break; }
+            }
+
+            if (!target) {
+                // Unhandled: the Panic path. Report the reason if readable.
+                std::string reason;
+                uint64_t reason_addr = cpu.read_mem32(obj + 12);
+                if (reason_addr != 0 && reason_addr < cpu.get_memory().size()) {
+                    for (uint64_t i = 0; i < 256 && reason_addr + i < cpu.get_memory().size(); ++i) {
+                        char c = static_cast<char>(cpu.get_memory()[reason_addr + i]);
+                        if (c == 0) break;
+                        reason += c;
+                    }
+                }
+                std::string context = fmt::format("exception object @ {:#x}, reason: {}",
+                                                  obj, reason.empty() ? "(none)" : reason);
+                std::string message = "Unhandled exception: " + reason;
+                cpu.clear_active_exception();
+                cpu.clear_landing_pads();
+                ErrorHandler::instance().report_runtime(ErrorCode::CPU_GENERIC, message, pc, context);
+                running = false;
+                throw CPUException(message);
+            }
+
+            // Unwind to the target frame: pop every pad newer than it, then
+            // restore the frame. Pads OLDER than the target (outer try
+            // scopes) stay — a rethrow inside the catch finds them.
+            while (!cpu.landing_pads().empty() &&
+                   &cpu.landing_pads().back() != target) {
+                cpu.try_pop();
+            }
+            cpu.try_pop();  // consume the target pad (its catch block owns it now)
+
+            // The catch block runs INSIDE the frame that declared the try.
+            // SP stays where the throwing frame left it (deeper than the
+            // catch frame — its locals live at [R5-...] and the epilogue
+            // restores SP from R5, so a deeper SP is safe). Restore R5 to
+            // the try frame's own FP and jump to the handler with the
+            // exception object in R0.
+            cpu.set_register_64(Register::RBP, target->frame_fp);
+            cpu.get_registers()[5] = target->frame_fp;
+            cpu.set_register_64(Register::RAX, cpu.active_exception());
+            cpu.set_pc(target->handler_pc);
+            return;
+        }
+        case 0x01: {  // TRY_PUSH id:imm32 (handler PC)
+            if (pc + 5 >= program.size()) { running = false; return; }
+            uint32_t handler = static_cast<uint32_t>(program[pc + 2]) |
+                               (static_cast<uint32_t>(program[pc + 3]) << 8) |
+                               (static_cast<uint32_t>(program[pc + 4]) << 16) |
+                               (static_cast<uint32_t>(program[pc + 5]) << 24);
+            cpu.try_push(cpu.get_fp(), handler);
+            cpu.set_pc(pc + 6);
+            return;
+        }
+        case 0x02:  // TRY_POP
+            cpu.try_pop();
+            cpu.set_pc(pc + 2);
+            return;
+        case 0x03: {  // EXC_GETOBJ reg — reg = the active exception object
+            if (pc + 2 >= program.size()) { running = false; return; }
+            cpu.set_register_64(static_cast<Register>(program[pc + 2]),
+                                cpu.active_exception());
+            cpu.set_pc(pc + 3);
+            return;
+        }
+        default: {
+            std::string message = fmt::format("Unknown exception sub-op {:#x}", sub_op);
+            ErrorHandler::instance().report_runtime(ErrorCode::CPU_INVALID_OPCODE, message, pc, "");
+            running = false;
+            throw CPUException(message);
+        }
+    }
+}
+
+
 void handle_lea_rodata(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     // LEA_RODATA reg, imm32 — native-image string/rodata address.
     // On the VM there is no rodata section: the register reads 0 and the
@@ -3731,6 +3876,12 @@ void dispatch_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& runnin
             break;
         case Opcode::WIDE:
             handle_wide(cpu, program, running);
+            break;
+        case Opcode::DEBUG:
+            // 0x42 — exception family (DEBUG was enum-only, never dispatched).
+            // Sub-ops (next byte): 00 = THROW reg, 01 = TRY_PUSH id32,
+            // 02 = TRY_POP. See handle_exception_family below.
+            handle_exception_family(cpu, program, running);
             break;
 
         // System opcodes missing from the consolidated switch: SYSCALL and

@@ -93,6 +93,10 @@ struct DemiExpr {
 
     // Call/Index/Member
     std::vector<std::unique_ptr<DemiExpr>> args;
+    // Named-argument names, parallel to `args` (empty string = positional).
+    // Only Exception(...) accepts them today (name/id/reason/resolution);
+    // the constructor maps each name to its canonical field slot.
+    std::vector<std::string> arg_names;
 
     // StructLiteral
     std::string struct_name;
@@ -145,7 +149,9 @@ struct DemiExpr {
 // === Statements ===
 
 enum class StmtKind {
-    Let, Assign, If, While, For, ForIn, Return, Expr, Block, AsmBlock, RegisterWrite
+    Let, Assign, If, While, For, ForIn, Return, Expr, Block, AsmBlock, RegisterWrite,
+    Throw,   // throw Exception(...); — raise the exception object in expr
+    Try      // try { body } catch (e) { handler }
 };
 
 struct DemiStmt {
@@ -177,6 +183,15 @@ struct DemiStmt {
     // ForIn: iterator name, iterable expr
     std::string forin_var;
 
+    // Throw: the exception object expression (Exception(...) call or
+    // a variable holding one).
+    std::unique_ptr<DemiExpr> throw_expr;
+
+    // Try: catch variable name. body = try block; the catch block lives
+    // in body[0] when present (body holds only the try statements).
+    std::string catch_var;
+    std::vector<std::unique_ptr<DemiStmt>> catch_body;
+
     // Asm: raw tokens or string
     std::string asm_code;
 
@@ -197,6 +212,22 @@ struct DemiStmt {
     static std::unique_ptr<DemiStmt> make_block(std::vector<std::unique_ptr<DemiStmt>> stmts) {
         auto s = std::make_unique<DemiStmt>();
         s->kind = StmtKind::Block; s->body = std::move(stmts);
+        return s;
+    }
+    static std::unique_ptr<DemiStmt> make_throw(std::unique_ptr<DemiExpr> expr) {
+        auto s = std::make_unique<DemiStmt>();
+        s->kind = StmtKind::Throw; s->throw_expr = std::move(expr);
+        return s;
+    }
+    // try { body } catch (var) { catch_body }
+    static std::unique_ptr<DemiStmt> make_try(std::vector<std::unique_ptr<DemiStmt>> try_body,
+                                              std::string var,
+                                              std::vector<std::unique_ptr<DemiStmt>> handler_body) {
+        auto s = std::make_unique<DemiStmt>();
+        s->kind = StmtKind::Try;
+        s->body = std::move(try_body);
+        s->catch_var = std::move(var);
+        s->catch_body = std::move(handler_body);
         return s;
     }
     static std::unique_ptr<DemiStmt> make_expr(std::unique_ptr<DemiExpr> e) {
@@ -288,6 +319,9 @@ struct DemiModule {
     std::vector<std::unique_ptr<DemiFunction>> functions;
     std::vector<std::unique_ptr<DemiStruct>> structs;
     std::vector<std::unique_ptr<DemiEnum>> enums;
+    // #defineException declarations: custom exception types with failsafe
+    // bodies. Order defines the type_tag (first declaration = 1).
+    std::vector<std::unique_ptr<DemiFunction>> exception_types;
     // Functions declared through #include'd library headers. Order defines
     // the EXTCALL id. `name` carries the alias-dotted path the program
     // writes (Console.println); `symbol` is the library's native export

@@ -86,7 +86,12 @@ std::unique_ptr<DemiModule> Parser::parse() {
             if (match(TokenType::KW_IMPORT)) {
                 parse_import(*mod);
             } else if (match(TokenType::DELIM_HASH)) {
-                parse_hash_include(*mod, 0);
+                if (check(TokenType::IDENTIFIER) && peek().lexeme == "defineException") {
+                    advance(); // consume 'defineException'
+                    parse_exception_def(*mod);
+                } else {
+                    parse_hash_include(*mod, 0);
+                }
             } else if (match(TokenType::KW_NAMESPACE)) {
                 parse_program_namespace(*mod);
             } else if (match(TokenType::KW_PUB)) {
@@ -140,6 +145,33 @@ void Parser::parse_import(DemiModule& mod) {
     Token str = consume(TokenType::LIT_STRING, "Expected string after import");
     mod.imports.push_back(str.string_value);
     consume(TokenType::OP_SEMI, "Expected ';' after import");
+}
+
+// #defineException Name(param: type, ...) { failsafe body }
+// Declares a custom exception type. The body is the user's failsafe: it
+// runs when an exception of this type escapes uncaught (data-shutdown
+// handlers etc.). The body compiles into a hidden VM function named
+// "__exception_failsafe_<Name>" whose parameters are the declared ones.
+// The declaration order assigns the type tag (first = 1).
+void Parser::parse_exception_def(DemiModule& mod) {
+    Token name = consume(TokenType::IDENTIFIER, "Expected exception type name after defineException");
+    auto fn = std::make_unique<DemiFunction>();
+    fn->name = "__exception_failsafe_" + name.lexeme;
+    fn->is_public = false;
+    fn->has_body = true;
+    consume(TokenType::DELIM_LPAREN, "Expected '(' after exception type name");
+    if (!check(TokenType::DELIM_RPAREN)) {
+        do {
+            Token pname = consume(TokenType::IDENTIFIER, "Expected parameter name");
+            consume(TokenType::OP_COLON, "Expected ':' after parameter name");
+            auto ptype = parse_type();
+            fn->params.emplace_back(pname.lexeme, std::move(ptype));
+        } while (match(TokenType::OP_COMMA));
+    }
+    consume(TokenType::DELIM_RPAREN, "Expected ')' after parameters");
+    auto body_block = parse_block();   // consumes '{' itself
+    if (body_block) fn->body = std::move(body_block->body);
+    mod.exception_types.push_back(std::move(fn));
 }
 
 // include "name.demh"; — parse a header file and collect its declarations.
@@ -930,6 +962,8 @@ std::unique_ptr<DemiStmt> Parser::parse_statement() {
     else if (match(TokenType::KW_RETURN)) stmt = parse_return();
     else if (match(TokenType::KW_ASM)) stmt = parse_asm_block();
     else if (match(TokenType::KW_REGISTER)) stmt = parse_register_write();
+    else if (match(TokenType::KW_THROW)) stmt = parse_throw();
+    else if (match(TokenType::KW_TRY)) stmt = parse_try();
     else stmt = parse_expr_stmt();
     if (stmt && stmt->line == 0) {
         stmt->line = start.line;
@@ -1083,6 +1117,27 @@ std::unique_ptr<DemiStmt> Parser::parse_return() {
     if (!check(TokenType::OP_SEMI)) expr = parse_expression();
     consume(TokenType::OP_SEMI, "Expected ';' after return");
     return DemiStmt::make_return(std::move(expr));
+}
+
+std::unique_ptr<DemiStmt> Parser::parse_throw() {
+    // throw Exception(...)  |  throw <expr>;
+    auto expr = parse_expression();
+    consume(TokenType::OP_SEMI, "Expected ';' after throw");
+    return DemiStmt::make_throw(std::move(expr));
+}
+
+std::unique_ptr<DemiStmt> Parser::parse_try() {
+    // try { body } catch (e) { handler }
+    auto try_block = parse_block();
+    consume(TokenType::KW_CATCH, "Expected 'catch' after try block");
+    consume(TokenType::DELIM_LPAREN, "Expected '(' after 'catch'");
+    Token var = consume(TokenType::IDENTIFIER, "Expected catch variable name");
+    consume(TokenType::DELIM_RPAREN, "Expected ')' after catch variable");
+    auto catch_block = parse_block();
+    std::vector<std::unique_ptr<DemiStmt>> try_stmts, catch_stmts;
+    if (try_block) try_stmts = std::move(try_block->body);
+    if (catch_block) catch_stmts = std::move(catch_block->body);
+    return DemiStmt::make_try(std::move(try_stmts), var.lexeme, std::move(catch_stmts));
 }
 
 std::unique_ptr<DemiStmt> Parser::parse_asm_block() {
@@ -1397,12 +1452,29 @@ Parser::ParseRule Parser::get_rule(TokenType type) {
         case TokenType::DELIM_LPAREN:
             rule.infix = [this](std::unique_ptr<DemiExpr> callee) {
                 std::vector<std::unique_ptr<DemiExpr>> args;
+                std::vector<std::string> arg_names;
                 if (!check(TokenType::DELIM_RPAREN)) {
-                    do { args.push_back(parse_expression()); }
+                    do {
+                        // Exception(...) accepts named fields (name="...",
+                        // id=, reason=, resolution=) in any order; the
+                        // constructor maps each name to its field slot.
+                        std::string arg_name;
+                        if (callee && callee->kind == DemiExpr::Kind::Identifier &&
+                            callee->literal == "Exception" &&
+                            check(TokenType::IDENTIFIER) &&
+                            peek_next().type == TokenType::OP_ASSIGN) {
+                            arg_name = advance().lexeme;  // field name
+                            advance();                    // '='
+                        }
+                        args.push_back(parse_expression());
+                        arg_names.push_back(arg_name);
+                    }
                     while (match(TokenType::OP_COMMA));
                 }
                 consume(TokenType::DELIM_RPAREN, "Expected ')'");
-                return DemiExpr::make_call(std::move(callee), std::move(args));
+                auto call = DemiExpr::make_call(std::move(callee), std::move(args));
+                call->arg_names = std::move(arg_names);
+                return call;
             };
             rule.precedence = PREC_POSTFIX;
             break;

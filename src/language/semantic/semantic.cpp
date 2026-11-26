@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "semantic.hpp"
 #include <sstream>
 
@@ -177,6 +178,16 @@ bool SemanticAnalyzer::analyze(DemiModule& module) {
 
 
     
+    // Exception failsafe bodies (#defineException) analyze like any other
+    // function — their params are the user's custom fields. The type names
+    // become callable constructors.
+    exception_type_names_.clear();
+    for (auto& ex : module.exception_types) {
+        exception_type_names_.push_back(ex->name.substr(
+            ex->name.rfind("_") + 1));  // strip the __exception_failsafe_ prefix
+        analyze_function(*ex);
+    }
+
     for (auto& func : module.functions) {
         // VM calling convention: parameters arrive in R0-R3 and R6-R7
         // (R4/R5 are SP/FP and are reserved). 6 slots total; instance
@@ -544,6 +555,27 @@ void SemanticAnalyzer::analyze_stmt(DemiStmt& stmt) {
             if (stmt.return_expr) analyze_expr(*stmt.return_expr);
             break;
         case StmtKind::RegisterWrite: analyze_register_write(stmt); break;
+        case StmtKind::Throw:
+            // The thrown expression must exist; Exception(...) calls and
+            // variable references both type-check through analyze_expr.
+            if (stmt.throw_expr) analyze_expr(*stmt.throw_expr);
+            break;
+        case StmtKind::Try:
+            analyze_block(stmt.body);
+            // The catch variable is an i32 holding the exception object's
+            // VM address; bind it in a scope covering the handler.
+            symbols_.push_scope();
+            if (!stmt.catch_var.empty()) {
+                Symbol s;
+                s.kind = SymbolKind::Variable;
+                s.name = stmt.catch_var;
+                s.type = std::make_unique<DemiType>(TypeKind::Primitive, "i32");
+                s.is_mutable = false;
+                symbols_.declare(stmt.catch_var, std::move(s));
+            }
+            for (auto& st : stmt.catch_body) analyze_stmt(*st);
+            symbols_.pop_scope();
+            break;
         case StmtKind::Assign:
             if (stmt.assign_target) analyze_expr(*stmt.assign_target);
             if (stmt.assign_value) {
@@ -1038,6 +1070,29 @@ DemiType SemanticAnalyzer::analyze_call(DemiExpr& expr) {
     }
     
     std::string func_name = expr.left->literal;
+    bool is_custom_exc = std::find(exception_type_names_.begin(),
+                                   exception_type_names_.end(),
+                                   func_name) != exception_type_names_.end();
+    // Exception(...) — the builtin exception constructor — and
+    // #defineException constructors. All builtin fields are strings (name,
+    // id, reason, resolution); the result is the exception object's
+    // address, typed i32 (a VM address). Custom types take the user's
+    // declared fields (i32 values for now).
+    if (func_name == "Exception" || is_custom_exc) {
+        for (auto& arg : expr.args) {
+            DemiType t = analyze_expr(*arg);
+            if (func_name == "Exception" && t.kind != TypeKind::Slice) {
+                error(expr.line, expr.column,
+                      "Exception fields must be strings (got '" + t.name + "')");
+            }
+        }
+        if (func_name == "Exception" && expr.args.size() > 4) {
+            error(expr.line, expr.column, "Exception takes at most 4 fields "
+                  "(name, id, reason, resolution)");
+        }
+        expr.expr_type = std::make_unique<DemiType>(TypeKind::Primitive, "i32");
+        return *expr.expr_type;
+    }
     Symbol* sym = symbols_.lookup(func_name);
     if ((!sym || sym->kind != SymbolKind::Function) && current_function_) {
         // Inside `namespace N`, a bare call resolves to N.func — the parser

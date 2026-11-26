@@ -1,5 +1,6 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <algorithm>
 #include <iomanip>
 #include <chrono>
 #include <thread>
@@ -154,6 +155,34 @@ void CPU::sync_from_legacy_registers() {
         // Only update the lower 32 bits, preserve upper 32 bits
         registers[i] = (registers[i] & 0xFFFFFFFF00000000ULL) | legacy_registers[i];
     }
+}
+
+void CPU::prune_landing_pads(uint64_t chain_top) {
+    // A pad is stale once its frame is no longer on the R5 chain rooted at
+    // chain_top (the current frame pointer). Walk the chain, collect the
+    // live FPs, keep only pads whose frame is present. The chain is at most
+    // the call depth (bounded), and pads are few — linear scans are fine.
+    if (landing_pads_.empty()) return;
+    std::unordered_set<uint64_t> live_fps;
+    uint64_t fp = chain_top;
+    size_t guard = 0;
+    // Chain links are 4-byte values: CALL's oldFP push and the prologue's
+    // PUSH R5 both write mem32. Reading 64 bits mixes the link with the
+    // adjacent return address.
+    while (fp != 0 && guard++ < 65536) {
+        live_fps.insert(fp);
+        if (fp + 8 > memory.size()) break;
+        // Frame layout (handle_call pushes ret then oldFP, sets R5 = the
+        // ret slot; the prologue's PUSH R5 pushes that address again):
+        //   [R5]   = the caller's ret-slot address (prologue's saved value)
+        //   [R5+4] = the return address
+        //   [R5+8] = oldFP = the caller's R5 — the chain link.
+        fp = read_mem32(fp + 8);
+    }
+    landing_pads_.erase(
+        std::remove_if(landing_pads_.begin(), landing_pads_.end(),
+                       [&](const LandingPad& pad) { return !live_fps.count(pad.frame_fp); }),
+        landing_pads_.end());
 }
 
 CPU CPU::create_test_cpu() {

@@ -95,6 +95,8 @@ private:
         std::string symbol;
     };
     std::unordered_map<std::string, BuiltinMethod> builtin_methods_;
+    // #defineException type names (custom exception constructors)
+    std::vector<std::string> exception_type_names_;
     
     void error(size_t line, size_t col, const std::string& msg);
     

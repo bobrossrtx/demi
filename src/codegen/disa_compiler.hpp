@@ -113,6 +113,7 @@ public:
     void translate_jle(uint32_t target_address);
     void translate_call(uint32_t target_address);
     void translate_ret();
+    void translate_exception_family();
 
     // Memory operations
     void translate_load(uint8_t dst_reg, uint8_t addr_reg, int32_t offset);

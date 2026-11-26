@@ -609,6 +609,44 @@ public:
     // after one memory instruction.
     bool is_wide_pending() const { return wide_pending_; }
     void set_wide_pending(bool v) { wide_pending_ = v; }
+
+    // ── Exception support (opcode 0x42 sub-ops) ──────────────────────────
+    //
+    // A landing pad is one frame's registered catch point: the FP of the
+    // frame that ran TRY_PUSH and the PC of its catch handler. Pads live on
+    // an engine-side stack; THROW walks it newest-first, unwinding the frame
+    // chain (R5'=[R5]; PC=[R5+4]; R4=R5+8) until a pad whose FP is still on
+    // the current chain matches, then jumps to the handler with the active
+    // exception object address in R0. Unhandled throws propagate to the
+    // host as CPUException (the pre-existing panic path).
+    struct LandingPad {
+        uint64_t frame_fp;   // R5 of the frame owning the try
+        uint64_t handler_pc; // catch-block entry PC
+    };
+    void try_push(uint64_t fp, uint64_t handler_pc) { landing_pads_.push_back({fp, handler_pc}); }
+    void try_pop() { if (!landing_pads_.empty()) landing_pads_.pop_back(); }
+    void clear_landing_pads() { landing_pads_.clear(); }
+    // Drop every pad whose frame_fp is not on the R5 chain rooted at fp_from
+    // (stale pads from frames unwound past their try).
+    void prune_landing_pads(uint64_t chain_top);
+    const std::vector<LandingPad>& landing_pads() const { return landing_pads_; }
+
+    // The in-flight exception: the VM address of the exception object
+    // (24-byte record: [0]=type_tag [1]=name [2]=id [3]=reason [4]=resolution,
+    // allocated via SYS_ALLOC), and whether one is active.
+    uint64_t active_exception_ = 0;
+    bool exception_active_ = false;
+    void set_active_exception(uint64_t obj) { active_exception_ = obj; exception_active_ = true; }
+    void clear_active_exception() { active_exception_ = 0; exception_active_ = false; }
+    bool exception_active() const { return exception_active_; }
+    uint64_t active_exception() const { return active_exception_; }
+
+    // Raised-fault metadata: set by fault sites (div-by-zero, stack
+    // overflow, ...) before unwinding so the catch handler can inspect
+    // what happened when the exception object is synthetic.
+    void set_fault_code(uint32_t code) { fault_code_ = code; }
+    uint32_t fault_code() const { return fault_code_; }
+
     
     /**
      * @brief Trigger an interrupt
@@ -758,6 +796,10 @@ private:
 
     // WIDE prefix latch (cleared by the next memory instruction)
     bool wide_pending_ = false;
+
+    // Exception support state (see the public section for the contract)
+    std::vector<LandingPad> landing_pads_;
+    uint32_t fault_code_ = 0;
 
     // Speculative Execution Engine (temporarily disabled)
     // SpeculativeExecution::SpeculativeExecutor speculative_executor;

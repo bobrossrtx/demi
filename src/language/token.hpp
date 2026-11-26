@@ -39,6 +39,11 @@ enum class TokenType {
     KW_PRIVATE,    // private field/method visibility
     KW_SELF,       // self — the class instance inside methods
 
+    // Exception handling
+    KW_TRY,        // try { } catch (e) { }
+    KW_CATCH,
+    KW_THROW,      // throw Exception(...);
+
     // Type keywords
     TYPE_I8,
     TYPE_I16,
