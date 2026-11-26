@@ -106,3 +106,64 @@ math_dc_loop:
 math_dc_done:
     MOV RAX, R9
     RET
+
+; math.random_range(lo, hi) -> a pseudo-random integer in [lo, hi]
+; (inclusive; lo > hi yields lo). Entropy comes from getrandom(2)
+; (SYS_getrandom = 318, GRND_NONBLOCK = 1 - never blocks for small
+; sizes); when the syscall is unavailable the result falls back to lo.
+; A uniform 64-bit draw is reduced with modulo-bias correction: draws
+; below (2^64-1 mod span) are rejected and re-drawn.
+; Stack layout at [RSP..RSP+16): [RSP] = the 8-byte draw,
+; [RSP+8] = saved lo. Range lives in R12 and the bias cut in R13 —
+; both callee-saved AND pushed here, because the SYSCALL clobbers
+; RCX and R11 (kernel semantics), which rules out R11 for the range.
+.global math_random_range
+math_random_range:
+    MOV RAX, RDI            ; lo - also the fallback result
+    MOV R10, RSI            ; hi
+    CMP R10, RAX
+    JGE math_rr_go
+    XCHG RAX, R10           ; lo > hi: normalize via swap
+math_rr_go:
+    SUB R10, RAX            ; range = hi - lo (>= 0)
+    JNZ math_rr_draw
+    RET                     ; lo == hi: constant
+math_rr_draw:
+    PUSH R8
+    PUSH R12
+    PUSH R13
+    SUB RSP, 16
+    MOV [RSP+8], RAX        ; save lo
+    MOV R12, R10            ; range (survives the syscall)
+    LEA R13, [R12+1]        ; inclusive span
+    MOV RAX, 0xFFFFFFFFFFFFFFFF
+    XOR RDX, RDX
+    DIV R13                 ; RDX = (2^64-1) mod span - the biased tail
+    MOV R13, RDX
+math_rr_retry:
+    MOV RAX, 318            ; SYS_getrandom
+    MOV RDI, RSP            ; 8-byte host scratch
+    MOV RSI, 8
+    MOV RDX, 1              ; GRND_NONBLOCK
+    SYSCALL
+    CMP RAX, 8
+    JL math_rr_fail
+    MOV RAX, [RSP]
+    CMP RAX, R13
+    JL math_rr_retry        ; reject the biased tail, redraw
+    XOR RDX, RDX
+    DIV R12
+    MOV RAX, RDX
+    ADD RAX, [RSP+8]        ; lo + (draw % range)
+    ADD RSP, 16
+    POP R13
+    POP R12
+    POP R8
+    RET
+math_rr_fail:
+    MOV RAX, [RSP+8]        ; getrandom unavailable: return lo
+    ADD RSP, 16
+    POP R13
+    POP R12
+    POP R8
+    RET

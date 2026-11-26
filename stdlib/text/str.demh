@@ -32,4 +32,8 @@ namespace text.str {
     // Copy up to n bytes starting at start (bounded by src length);
     // returns dst.
     fn substring(dst: string, src: string, start: i32, n: i32) -> string;
+    // Write the signed decimal representation of n (with '-' when
+    // negative) followed by a NUL into dst; returns dst. Room for
+    // 12 bytes required.
+    fn from_int(n: i32, dst: string) -> string;
 }

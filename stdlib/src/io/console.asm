@@ -209,6 +209,149 @@ io_print_i64_emit:
     XOR EAX, EAX
     RET
 
+; console.read_line(buf_vm, max_len) -> byte count written (excluding the
+; NUL terminator; -1 on EOF with nothing read). Reads raw stdin bytes one
+; at a time via read(2) until '\n' (consumed, not stored), EOF, or
+; max_len bytes; always NUL-terminates the buffer. max_len <= 0 stores
+; just the NUL and returns 0. A raw syscall is used (not the engine's
+; SYS_READ path) so the function behaves identically in VM and native
+; builds; embedded hosts driving stdin through the engine's stdin hook
+; should keep feeding the process's real stdin.
+.global io_console_read_line
+io_console_read_line:
+    MOV R8, RDI             ; buf's VM value for the return
+    ADD RDI, R15            ; host pointer
+    MOV R9, RSI             ; max_len (arg 1)
+    CMP R9, 0
+    JG console_rl_open
+    MOV byte [RDI], 0
+    XOR EAX, EAX
+    RET
+; SUB RSP, 16: [RSP] = the 1-byte read scratch (proper frame, not a
+; below-RSP red-zone poke — a signal during the read would clobber it).
+; Register plan (every SYS_read consumes RDI/RSI/RDX): the host
+; buffer pointer parks in callee-saved R12 (pushed below), the byte
+; count in R10, max_len stays in R9. [RSP] = the 1-byte read scratch
+; (a real frame, not a below-RSP red-zone poke - a signal during the
+; read would clobber it).
+console_rl_open:
+    PUSH R8                 ; preserve (caller-saved, unused here)
+    PUSH R12                ; host buffer pointer home
+    SUB RSP, 16
+    MOV R12, RDI            ; host buffer pointer
+    XOR R10, R10            ; bytes written
+console_rl_loop:
+    CMP R10, R9
+    JGE console_rl_done     ; buffer full (no room for more)
+    MOV RAX, 0              ; SYS_read
+    MOV RDI, 0              ; fd = stdin
+    MOV RSI, RSP            ; 1-byte scratch
+    MOV RDX, 1
+    SYSCALL
+    CMP RAX, 1
+    JL console_rl_eof
+    MOV CL, [RSP]
+    CMP CL, 10              ; newline: consumed, not stored
+    JE console_rl_done
+    MOV [R12+R10], CL
+    INC R10
+    JMP console_rl_loop
+console_rl_done:
+    MOV byte [R12+R10], 0   ; NUL-terminate
+    MOV RAX, R10
+    ADD RSP, 16
+    POP R12
+    POP R8
+    RET
+console_rl_eof:
+    TEST R10, R10
+    JZ console_rl_eof_empty
+    MOV byte [R12+R10], 0
+    MOV RAX, R10
+    ADD RSP, 16
+    POP R12
+    POP R8
+    RET
+console_rl_eof_empty:
+    MOV RAX, 0xFFFFFFFFFFFFFFFF
+    ADD RSP, 16
+    POP R12
+    POP R8
+    RET
+
+; console.read_i32() -> the first integer parsed from one line of
+; stdin. Reads up to 32 bytes into a stack scratch buffer via the same
+; loop shape as read_line (line pointer in callee-saved R13, byte count
+; in R10 - the syscall clobbers RCX and R11, so neither may hold state),
+; NUL-terminates, then parses sign + decimal digits inline (the same
+; grammar as str.to_int; str.to_int itself translates its argument with
+; r15 and cannot be handed a host pointer). Returns 0 when the line has
+; no digits or on EOF. The value accumulates in RAX (64-bit, like
+; str.to_int); an i32 caller reads the low 32 bits.
+.global io_console_read_i32
+io_console_read_i32:
+    PUSH R13                ; line cursor (callee-saved)
+    PUSH R12                ; preserve
+    SUB RSP, 40
+    LEA R13, [RSP]          ; R13 = the line buffer (host)
+    XOR R10, R10            ; bytes stored
+io_ri32_loop:
+    CMP R10, 31
+    JGE io_ri32_term
+    MOV RAX, 0              ; SYS_read
+    MOV RDI, 0              ; fd = stdin
+    LEA RSI, [RSP+48]       ; 1-byte scratch: [rsp+48] = above the 40-byte
+                            ; frame (the two pushes live at rsp+40..56)
+    MOV RDX, 1
+    SYSCALL
+    CMP RAX, 1
+    JL io_ri32_term
+    MOV CL, [RSP+48]
+    CMP CL, 10              ; newline: consumed, ends the line
+    JE io_ri32_term
+    MOV [R13+R10], CL
+    INC R10
+    JMP io_ri32_loop
+io_ri32_term:
+    MOV byte [R13+R10], 0   ; NUL-terminate
+    XOR RAX, RAX            ; accumulator
+    XOR R8, R8              ; negative flag
+    XOR RCX, RCX            ; parse index
+    ; sign check via the SIB load form: a bare "MOV AL, [R13]" is
+    ; mis-encoded by the DASM backend as an RIP-relative load.
+    MOVZX RDX, byte [R13+RCX]
+    CMP DL, 45              ; '-'
+    JNE io_ri32_plus
+    MOV R8, 1
+    INC RCX
+    JMP io_ri32_digits
+io_ri32_plus:
+    CMP DL, 43              ; '+'
+    JNE io_ri32_digits
+    INC RCX
+io_ri32_digits:
+    MOVZX RDX, byte [R13+RCX]
+    TEST DL, DL
+    JZ io_ri32_done
+    CMP RDX, 48             ; '0'
+    JL io_ri32_done
+    CMP RDX, 57             ; '9'
+    JG io_ri32_done
+    IMUL RAX, RAX, 10
+    SUB RDX, 48
+    ADD RAX, RDX
+    INC RCX
+    JMP io_ri32_digits
+io_ri32_done:
+    TEST R8, R8
+    JZ io_ri32_ret
+    NEG RAX
+io_ri32_ret:
+    ADD RSP, 40
+    POP R12
+    POP R13
+    RET
+
 .data
 stdlib_nl:  DB 10, 0
 stdlib_numbuf: RESB 32

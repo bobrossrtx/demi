@@ -35,6 +35,8 @@ TESTS=(
   "test_namespaces|100 99 5"
   "test_classes|6"
   "test_visibility|77"
+  "stdlib_showcase|from_int=-4096"
+  "stdlib_showcase|random_const=1010"
   "stdlib_showcase|cmp_mem=0"
   "test_types|4 8 12"
   "test_types|1100 65540"

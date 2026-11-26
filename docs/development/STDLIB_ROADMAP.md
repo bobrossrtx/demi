@@ -116,8 +116,8 @@ library.
 | `console.print_int(n)` | DASM lib | ✅ DONE | Signed decimal |
 | `console.print_i32(n)` | DASM lib | ✅ DONE | Single ASCII codepoint |
 | `console.print_hex(n)` | DASM lib | ✅ DONE | 8-char uppercase hex |
-| `console.read_i32()` → i32 | Syscall | 🔲 | SYS_READ from stdin |
-| `console.read_line()` → str | Syscall | 🔲 | Buffered line read |
+| `console.read_i32()` → i32 | DASM lib | ✅ | raw read(2) line + inline parse |
+| `console.read_line(buf, n)` → i32 | DASM lib | ✅ | raw read(2) loop, NUL-terminated |
 
 ### 2. math — Priority: P0
 
@@ -127,20 +127,20 @@ library.
 | `math.min(a,b)` → i32 | DASM lib | ✅ DONE | CMP+CMOV-style select |
 | `math.max(a,b)` → i32 | DASM lib | ✅ DONE | CMP select |
 | `math.clamp(x, lo, hi)` → i32 | DASM lib | ✅ DONE | min(max(x,lo),hi) |
-| `math.pow(base, exp)` → i32 | DASM lib | 🔲 | Repeated MUL loop |
+| `math.pow(base, exp)` → i64 | DASM lib | ✅ | exponentiation by squaring |
 | `math.sqrt_f(f)` → float | Intrinsic | 🔲 | FSQRT FPU opcode |
 | `math.sin_f(f)` / `cos_f(f)` | DASM lib | 🔲 | Taylor series or libm bridge |
-| `math.random()` → i32 | Syscall | 🔲 | SYS_RANDOM |
+| `math.random()` → i32 | Intrinsic | ✅ | SYS_RANDOM (no include needed) |
 
 ### 3. string — Priority: P1
 
 | Function | Tier | Status | Notes |
 |----------|------|--------|-------|
 | `str.len(addr)` → i32 | DASM lib | ✅ DONE | Count until NUL |
-| `str.compare(a, b)` → i32 | DASM lib | 🔲 | Byte-by-byte CMP |
-| `str.copy(dst, src)` | DASM lib | 🔲 | Byte copy loop |
-| `str.concat(a, b)` → addr | Intrinsic | 🔲 | Alloc + copy |
-| `str.to_int(addr)` → i32 | DASM lib | 🔲 | Parse decimal digits |
+| `str.compare(a, b)` → i32 | DASM lib | ✅ | as `str.cmp`, byte-by-byte |
+| `str.copy(dst, src)` | DASM lib | ✅ | Byte copy loop |
+| `str.concat(dst, a, b)` → addr | DASM lib | ✅ | append into dst |
+| `str.to_int(addr)` → i64 | DASM lib | ✅ | Parse decimal digits |
 | `str.from_int(n, buf)` | DASM lib | 🔲 | Write decimal to buffer |
 
 ### 4. array — Priority: P2 (intrinsics, VM heap)
@@ -194,16 +194,22 @@ library.
 - [x] console.print/println/print_int/print_i32/print_hex
 - [x] math.abs/min/max/clamp, str.len, mem.copy/zero
 
-### Phase 2 — Next
-- [ ] `str.compare`, `str.copy`, `str.to_int`, `str.from_int`
-- [ ] `math.pow`, `math.random_range`
-- [ ] `console.read_i32`, `console.read_line`
-- [ ] `mem.set`, `mem.compare`
+### Phase 2 — Done (2026-11-25)
+- [x] `str.compare` (as `str.cmp`), `str.copy`, `str.to_int`, `str.from_int`
+      — plus str.eq/concat/char_at/index_of/starts_with/ends_with/
+      to_upper/to_lower/reverse/substring
+- [x] `math.pow`, `math.random_range` (getrandom(2) entropy + modulo-bias
+      correction; falls back to `lo` when the syscall is unavailable)
+- [x] `console.read_i32`, `console.read_line` (raw `read(2)` loop,
+      NUL-terminated; identical behavior in VM and native builds)
+- [x] `mem.set` (as `Mem.block_set`), `mem.compare` (`Mem.block_compare`)
 
 ### Phase 3 — Later
 - [ ] `file.*` module (thin DASM wrappers over the INT 0x80 file syscalls)
 - [ ] `math.sqrt_f` / float support across the ABI (FPU stack in the shim)
 - [ ] `sys.argc` / `sys.argv`
+- [ ] `console.read_line`/`read_i32` honor the engine's `stdin_hook_`
+      (embedded hosts currently need the process's real stdin)
 
 ## Design Principles
 

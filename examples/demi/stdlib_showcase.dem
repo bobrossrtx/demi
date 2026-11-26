@@ -6,6 +6,8 @@
 //   concat=hello world
 //   char_at=101
 //   to_int=123 -45
+//   from_int=-4096
+//   random_const=1010
 //   pow=1024 81
 //   parity=1001
 //   digits=1 2 3 5
@@ -67,6 +69,17 @@ pub fn main() -> i32 {
     Console.print("to_int=");
     Console.print_int(Str.to_int("123"));
     Console.print_int(Str.to_int("-45"));
+    Console.print_i32(10);
+
+    Str.from_int(-4096, buf);
+    Console.print("from_int=");
+    Console.print(buf);
+    Console.print_i32(10);
+
+    Math.random_range(10, 10);
+    Console.print("random_const=");
+    Console.print_int(Math.random_range(10, 10));
+    Console.print_int(Math.random_range(10, 10));
     Console.print_i32(10);
 
     // --- numeric.math ---

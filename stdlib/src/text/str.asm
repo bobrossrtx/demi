@@ -369,3 +369,53 @@ text_sub_empty:
     MOV byte [RDI], 0
     MOV RAX, R8
     RET
+
+; str.from_int(n_vm_in_rdi, buf_vm_in_rsi) -> buf_vm. The header
+; declares from_int(n, dst): rdi = the integer, rsi = the buffer.
+; Writes the signed decimal representation of n (including '-') followed
+; by a NUL into buf. Room for 12 bytes required (10 digits, sign, NUL;
+; INT32_MIN fits).
+.global text_str_from_int
+text_str_from_int:
+    MOV R8, RSI             ; keep buf's VM value for the return
+    ADD RSI, R15            ; host pointer
+    MOV RAX, RDI
+    ; sign-extend the 32-bit i32 argument: bit 31 is the sign
+    SHL RAX, 32
+    SAR RAX, 32
+    XOR R9, R9              ; negative flag
+    TEST RAX, RAX
+    JNS text_fi_abs
+    MOV R9, 1
+    NEG RAX
+text_fi_abs:
+    ; build digits right to left from buf+11, then shift left
+    LEA RCX, [RSI+11]
+    MOV byte [RCX], 0       ; NUL terminator
+    MOV R10, 10
+text_fi_digits:
+    XOR EDX, EDX
+    DIV R10                 ; RAX = quotient, RDX = remainder
+    ADD DL, 48              ; '0'
+    DEC RCX
+    MOV [RCX], DL
+    TEST RAX, RAX
+    JNZ text_fi_digits
+    TEST R9, R9
+    JZ text_fi_ret
+    DEC RCX
+    MOV byte [RCX], 45      ; '-'
+text_fi_ret:
+    ; copy from the first digit down to the NUL into the buffer start
+    XOR R10, R10            ; write index
+text_fi_copy:
+    MOV AL, [RCX]
+    MOV [RSI+R10], AL
+    TEST AL, AL
+    JZ text_fi_done
+    INC R10
+    INC RCX
+    JMP text_fi_copy
+text_fi_done:
+    MOV RAX, R8
+    RET

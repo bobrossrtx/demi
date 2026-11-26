@@ -109,11 +109,13 @@
 
 ## 4. STDLIB ROADMAP 🟠 (`docs/development/STDLIB_ROADMAP.md` — current architecture)
 
-### Phase 2 — Next (starting point per doc: str.compare / str.to_int)
-- [ ] `str.compare`, `str.copy`, `str.to_int`, `str.from_int`  ← biggest gap for real programs
-- [ ] `math.pow`, `math.random_range`
-- [ ] `console.read_i32`, `console.read_line`
-- [ ] `mem.set`, `mem.compare`
+### Phase 2 — Done (2026-11-25)
+- [x] `str.compare` (as `str.cmp`), `str.copy`, `str.to_int`, `str.from_int`
+- [x] `math.pow`, `math.random_range`
+- [x] `console.read_i32`, `console.read_line`
+- [x] `mem.set`, `mem.compare`
+- Note: most of these predate the Phase-2 session; the new work was
+  str.from_int, math.random_range, console.read_line/read_i32.
 
 ### Phase 3 — Later
 - [ ] `file.*` module (DASM wrappers over INT 0x80 file syscalls)

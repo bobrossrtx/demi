@@ -20,4 +20,11 @@ namespace io.console {
     fn print_u32(n: u32) -> void;
     // Print n as signed 64-bit decimal.
     fn print_i64(n: i64) -> void;
+    // Read one line from stdin into buf (up to max_len bytes, newline
+    // consumed), NUL-terminating it. Returns the byte count written,
+    // or -1 when EOF is hit before any byte was read.
+    fn read_line(buf: string, max_len: i32) -> i32;
+    // Read one line from stdin and parse it as a signed decimal integer.
+    // Returns 0 when the line has no digits or on EOF.
+    fn read_i32() -> i32;
 }

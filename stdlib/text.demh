@@ -17,4 +17,8 @@ namespace text.str {
     fn char_at(s: string, i: i32) -> i32;
     // Parse a signed decimal integer; 0 when no digits are present.
     fn to_int(s: string) -> i64;
+    // Write the signed decimal representation of n (with '-' when
+    // negative) followed by a NUL into dst; returns dst. Room for
+    // 12 bytes required.
+    fn from_int(n: i32, dst: string) -> string;
 }
