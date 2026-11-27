@@ -39,6 +39,7 @@ private:
     Token scan_number();
     Token scan_char_literal();
     Token scan_string_literal();
+    Token scan_format_string();
     Token scan_operator();
     Token make_token(TokenType type);
     Token make_error(const std::string& message);

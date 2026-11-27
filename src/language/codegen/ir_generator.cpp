@@ -303,6 +303,56 @@ void IRGenerator::emit_var_store(const std::string& name, int src_reg) {
 
 // === Main generation ===
 
+// Register `text` in the string pool, emit its bytes as inline stores
+// (lazy-init, same as LiteralString), and load its final address into
+// dest_reg. The relocation pass patches both the stores and the load.
+void IRGenerator::emit_pool_string_addr(const std::string& text, int dest_reg) {
+    size_t slot;
+    auto found = string_pool_index_.find(text);
+    if (found != string_pool_index_.end()) {
+        slot = found->second;
+    } else {
+        slot = pending_strings_.size();
+        string_pool_index_.emplace(text, slot);
+        PendingString ps;
+        ps.content = text;
+        pending_strings_.push_back(std::move(ps));
+    }
+    PendingString& ps = pending_strings_[slot];
+    constexpr int kStrScratch = 7;  // R7: unused by the engine's register ABI
+    for (int i = 0; i < static_cast<int>(text.size()); ++i) {
+        emit_load_imm(kStrScratch, static_cast<uint8_t>(text[i]));
+        ps.store_patches.emplace_back(static_cast<uint32_t>(code_.size() + 2), i);
+        emit_opcode(0x07); emit_byte(kStrScratch);
+        emit_u32(0);  // placeholder — patched to final_addr
+    }
+    emit_load_imm(kStrScratch, 0);  // NUL terminator
+    ps.store_patches.emplace_back(static_cast<uint32_t>(code_.size() + 2),
+                                  static_cast<int>(text.size()));
+    emit_opcode(0x07); emit_byte(kStrScratch);
+    emit_u32(0);
+    emit_load_imm(dest_reg, 0);
+    ps.load_patch_offsets.push_back(static_cast<uint32_t>(code_.size() - 4));
+}
+
+// Find the EXTCALL id of an extern by its native symbol (e.g.
+// "text_str_concat"), or -1 when the program didn't include it.
+int IRGenerator::find_extern_by_symbol(const std::string& symbol) const {
+    for (size_t i = 0; i < extern_ids_result_.size(); ++i) {
+        if (extern_ids_result_[i] == symbol) {
+            auto it = extern_ids_.find(
+                [&]{
+                    for (const auto& [n, id] : extern_ids_) {
+                        if (id == static_cast<int>(i)) return n;
+                    }
+                    return std::string();
+                }());
+            if (it != extern_ids_.end()) return it->second;
+        }
+    }
+    return -1;
+}
+
 CodegenResult IRGenerator::generate(const DemiModule& module) {
     code_.clear();
     symbols_.clear();
@@ -1415,6 +1465,126 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
 
             emit_load_imm(dest_reg, 0);  // placeholder — patched to final address below
             ps.load_patch_offsets.push_back(static_cast<uint32_t>(code_.size() - 4));
+            break;
+        }
+        case DemiExpr::Kind::FormatString: {
+            // `text !{expr}` — build the result with the stdlib string
+            // helpers. Requires #include of <stdlib.text> in the program
+            // (Str.concat / Str.from_int externs); a missing include is a
+            // compile error naming the needed module.
+            const int concat_id = find_extern_by_symbol("text_str_concat");
+            const int from_int_id = find_extern_by_symbol("text_str_from_int");
+            if (concat_id < 0) {
+                errors_.push_back("Format strings require the string stdlib: "
+                                  "add '#include Str = <stdlib.text>'");
+                emit_load_imm(dest_reg, 0);
+                break;
+            }
+
+            // buf = SYS_ALLOC(256); cursor tracked as an offset (cur_reg).
+            int buf_reg = alloc_temp();
+            emit_load_imm(3, 256);
+            emit_load_imm(0, 200);                     // SYS_ALLOC
+            emit_opcode(0xCD); emit_byte(0x80);
+            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(buf_reg)); emit_byte(0);
+            int cur_reg = alloc_temp();
+            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(cur_reg));
+            emit_byte(static_cast<uint8_t>(buf_reg));
+
+            auto gen_concat = [&](int part_str) {
+                // Str.concat-ish: call text_str_concat(dst=buf, a=cur, b=part)
+                // via the extern dispatch: R0=symbol? The extern ABI is
+                // R0-R3 args — emit the same sequence the Call case does:
+                // save live regs (frames hold locals — no push needed under
+                // the frame model), move args, R6=id, INT 0x81.
+                // args: R0=dst, R1=a, R2=b
+                emit_opcode(OP_MOV); emit_byte(0);
+                emit_byte(static_cast<uint8_t>(buf_reg));
+                emit_opcode(OP_MOV); emit_byte(1);
+                emit_byte(static_cast<uint8_t>(cur_reg));
+                emit_opcode(OP_MOV); emit_byte(2);
+                emit_byte(static_cast<uint8_t>(part_str));
+                emit_load_imm(6, static_cast<uint32_t>(concat_id));
+                emit_opcode(0xCD); emit_byte(0x81);
+                // new cursor = R0 (the dst, unchanged, but returned)
+                emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(cur_reg)); emit_byte(0);
+            };
+
+            for (size_t p = 0; p < expr.fmt_parts.size(); ++p) {
+                const bool is_literal = expr.fmt_parts[p].first;
+                if (is_literal) {
+                    const std::string& chunk = expr.fmt_texts[p];
+                    if (chunk.empty()) continue;
+                    int part_str = alloc_temp();
+                    emit_pool_string_addr(chunk, part_str);
+                    gen_concat(part_str);
+                } else {
+                    const DemiExpr* part = expr.fmt_parts[p].second.get();
+                    if (!part) continue;
+                    DemiType pt = part->expr_type ? *part->expr_type
+                                                  : DemiType(TypeKind::Primitive, "i32");
+                    if (pt.name == "string" || pt.kind == TypeKind::Slice) {
+                        int part_str = alloc_temp();
+                        generate_expr(*part, part_str);
+                        gen_concat(part_str);
+                    } else if (pt.name == "bool") {
+                        // cond ? "true" : "false" — two pooled literals
+                        int t_reg = alloc_temp();
+                        emit_pool_string_addr("true", t_reg);
+                        int f_reg = alloc_temp();
+                        emit_pool_string_addr("false", f_reg);
+                        int cond = alloc_temp();
+                        generate_expr(*part, cond);
+                        int zero = alloc_temp();
+                        emit_load_imm(zero, 0);
+                        emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(cond));
+                        emit_byte(static_cast<uint8_t>(zero));
+                        uint32_t jz_off = static_cast<uint32_t>(code_.size());
+                        emit_opcode(OP_JZ); emit_u32(0);
+                        gen_concat(t_reg);                      // true path
+                        uint32_t jmp_end = static_cast<uint32_t>(code_.size());
+                        emit_opcode(OP_JMP); emit_u32(0);
+                        uint32_t false_path = static_cast<uint32_t>(code_.size());
+                        code_[jz_off + 1] = false_path & 0xFF;
+                        code_[jz_off + 2] = (false_path >> 8) & 0xFF;
+                        code_[jz_off + 3] = (false_path >> 16) & 0xFF;
+                        code_[jz_off + 4] = (false_path >> 24) & 0xFF;
+                        gen_concat(f_reg);                      // false path
+                        uint32_t end = static_cast<uint32_t>(code_.size());
+                        code_[jmp_end + 1] = end & 0xFF;
+                        code_[jmp_end + 2] = (end >> 8) & 0xFF;
+                        code_[jmp_end + 3] = (end >> 16) & 0xFF;
+                        code_[jmp_end + 4] = (end >> 24) & 0xFF;
+                    } else {
+                        // i32/u32/char → decimal via text_str_from_int into
+                        // a 16-byte scratch, then concat.
+                        if (from_int_id < 0) {
+                            errors_.push_back("Format-string integer interpolation "
+                                              "requires the string stdlib: add "
+                                              "'#include Str = <stdlib.text>'");
+                            continue;
+                        }
+                        int scratch = alloc_temp();
+                        emit_load_imm(3, 16);
+                        emit_load_imm(0, 200);                 // SYS_ALLOC(16)
+                        emit_opcode(0xCD); emit_byte(0x80);
+                        emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(scratch));
+                        emit_byte(0);
+                        int val = alloc_temp();
+                        generate_expr(*part, val);
+                        // text_str_from_int(n, buf): R0=n, R1=buf
+                        emit_opcode(OP_MOV); emit_byte(0);
+                        emit_byte(static_cast<uint8_t>(val));
+                        emit_opcode(OP_MOV); emit_byte(1);
+                        emit_byte(static_cast<uint8_t>(scratch));
+                        emit_load_imm(6, static_cast<uint32_t>(from_int_id));
+                        emit_opcode(0xCD); emit_byte(0x81);
+                        gen_concat(scratch);
+                    }
+                }
+            }
+            emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg));
+            emit_byte(static_cast<uint8_t>(buf_reg));
             break;
         }
         case DemiExpr::Kind::LiteralInt:

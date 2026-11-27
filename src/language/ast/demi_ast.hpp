@@ -64,7 +64,8 @@ struct DemiExpr {
         LiteralBool, LiteralNull, LiteralArray,
         Identifier, Binary, Unary, Call, Index,
         Member, StructLiteral, FieldInit, Cast,
-        RegisterRead
+        RegisterRead,
+        FormatString  // `text !{expr}` — fmt_parts hold chunks + exprs
     };
 
     Kind kind;
@@ -93,6 +94,11 @@ struct DemiExpr {
 
     // Call/Index/Member
     std::vector<std::unique_ptr<DemiExpr>> args;
+
+    // FormatString: ordered parts — a literal chunk (text in fmt_texts) or
+    // an interpolated expression (owned in fmt_parts). is_literal picks.
+    std::vector<std::pair<bool, std::unique_ptr<DemiExpr>>> fmt_parts;
+    std::vector<std::string> fmt_texts;
     // Named-argument names, parallel to `args` (empty string = positional).
     // Only Exception(...) accepts them today (name/id/reason/resolution);
     // the constructor maps each name to its canonical field slot.
@@ -112,6 +118,16 @@ struct DemiExpr {
     static std::unique_ptr<DemiExpr> make_literal_float(double v, const std::string& raw) {
         auto e = std::make_unique<DemiExpr>();
         e->kind = Kind::LiteralFloat; e->float_value = v; e->literal = raw;
+        return e;
+    }
+    // `text !{expr}` — chunks + interpolations, in source order.
+    static std::unique_ptr<DemiExpr> make_format_string(
+            std::vector<std::pair<bool, std::unique_ptr<DemiExpr>>> parts,
+            std::vector<std::string> texts) {
+        auto e = std::make_unique<DemiExpr>();
+        e->kind = Kind::FormatString;
+        e->fmt_parts = std::move(parts);
+        e->fmt_texts = std::move(texts);
         return e;
     }
     static std::unique_ptr<DemiExpr> make_literal_string(const std::string& v) {

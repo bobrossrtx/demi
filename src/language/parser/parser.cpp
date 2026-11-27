@@ -1258,6 +1258,7 @@ std::unique_ptr<DemiExpr> Parser::parse_primary() {
         case TokenType::LIT_INTEGER: return DemiExpr::make_literal_int(token.int_value, token.lexeme);
         case TokenType::LIT_FLOAT:   return DemiExpr::make_literal_float(token.float_value, token.lexeme);
         case TokenType::LIT_STRING:  return DemiExpr::make_literal_string(token.string_value);
+        case TokenType::LIT_FORMAT_STRING: return parse_format_string(token.string_value);
         case TokenType::LIT_CHAR:    return DemiExpr::make_literal_char(token.char_value);
         case TokenType::KW_TRUE:     return DemiExpr::make_literal_bool(true);
         case TokenType::KW_FALSE:    return DemiExpr::make_literal_bool(false);
@@ -1298,6 +1299,108 @@ std::unique_ptr<DemiExpr> Parser::parse_primary() {
                               + std::to_string(token.line) + ":" + std::to_string(token.column));
             return DemiExpr::make_literal_int(0, "0");
     }
+}
+
+// parse_format_string — split the raw backtick content into literal chunks
+// and !{expr} interpolations. Each span is re-parsed as an expression via a
+// sub-lexer/sub-parser (the span text was captured verbatim by the lexer).
+// {{ and }} are literal-brace escapes; a missing !{} expression (empty span)
+// is an error. The result's type is string.
+std::unique_ptr<DemiExpr> Parser::parse_format_string(const std::string& raw) {
+    std::vector<std::pair<bool, std::unique_ptr<DemiExpr>>> parts;
+    std::vector<std::string> texts;
+
+    size_t i = 0;
+    std::string chunk;
+    auto flush_chunk = [&]() {
+        if (!chunk.empty()) {
+            parts.emplace_back(true, nullptr);
+            texts.push_back(chunk);
+            chunk.clear();
+        }
+    };
+
+    while (i < raw.size()) {
+        if (raw[i] == '{' && i + 1 < raw.size() && raw[i + 1] == '{') {
+            chunk += '{';
+            i += 2;
+        } else if (raw[i] == '}' && i + 1 < raw.size() && raw[i + 1] == '}') {
+            chunk += '}';
+            i += 2;
+        } else if (raw[i] == '!' && i + 1 < raw.size() && raw[i + 1] == '{') {
+            flush_chunk();
+            i += 2;  // skip !{
+            std::string span;
+            int depth = 1;
+            while (i < raw.size() && depth > 0) {
+                if (raw[i] == '{') ++depth;
+                else if (raw[i] == '}') { --depth; if (depth == 0) { ++i; break; } }
+                span += raw[i];
+                ++i;
+            }
+            if (depth != 0) {
+                errors_.push_back("Unterminated !{ } interpolation in format string");
+                return DemiExpr::make_literal_string("");
+            }
+            if (span.empty()) {
+                errors_.push_back("Empty !{} interpolation in format string");
+                parts.emplace_back(true, nullptr);
+                texts.push_back("");
+                continue;
+            }
+            // Sub-parse the span as an expression: wrap it in a trivial
+            // module statement and extract the initializer.
+            Lexer sub_lex("fn __fmt() -> i32 { let __v = " + span + "; }");
+            auto toks = sub_lex.tokenize();
+            Parser sub(std::move(toks));
+            auto mod = sub.parse();
+            if (sub.has_errors()) {
+                errors_.push_back("fmt span parse errors: " +
+                                  (sub.get_errors().empty() ? "?" : sub.get_errors()[0]));
+            }
+            if (getenv("DEMI_FMT_DEBUG")) {
+                fprintf(stderr, "[FMT] span='%s' sub_errs=%zu mod=%p funcs=%zu\n",
+                        span.c_str(), sub.get_errors().size(), (void*)mod.get(),
+                        mod ? mod->functions.size() : 0);
+                if (mod && !mod->functions.empty() && !mod->functions[0]->body.empty())
+                    fprintf(stderr, "[FMT] body0 kind=%d init=%p\n",
+                            (int)mod->functions[0]->body[0]->kind,
+                            (void*)mod->functions[0]->body[0]->var_init.get());
+            }
+            // The fn body is a Block statement — unwrap to find the Let.
+            const DemiStmt* let_stmt = nullptr;
+            if (mod && !mod->functions.empty() && !mod->functions[0]->body.empty()) {
+                const DemiStmt* first = mod->functions[0]->body[0].get();
+                while (first && first->kind == StmtKind::Block &&
+                       !first->body.empty()) {
+                    first = first->body[0].get();
+                }
+                if (first && first->kind == StmtKind::Let && first->var_init) {
+                    let_stmt = first;
+                }
+            }
+            if (sub.has_errors() || !let_stmt) {
+                errors_.push_back("Invalid expression in format-string interpolation: '" +
+                                  span + "'");
+                parts.emplace_back(true, nullptr);
+                texts.push_back("");
+                continue;
+            }
+            parts.emplace_back(false, std::move(const_cast<DemiStmt*>(let_stmt)->var_init));
+            texts.push_back("");
+        } else {
+            chunk += raw[i];
+            ++i;
+        }
+    }
+    flush_chunk();
+    if (parts.empty()) {
+        parts.emplace_back(true, nullptr);
+        texts.push_back("");
+    }
+    auto e = DemiExpr::make_format_string(std::move(parts), std::move(texts));
+    e->expr_type = std::make_unique<DemiType>(TypeKind::Slice, "string");
+    return e;
 }
 
 // Array literal: [] (empty, grows on first indexed write) or [e0, e1, ...]
@@ -1387,6 +1490,7 @@ Parser::ParseRule Parser::get_rule(TokenType type) {
     switch (type) {
         case TokenType::LIT_INTEGER: case TokenType::LIT_FLOAT:
         case TokenType::LIT_STRING: case TokenType::LIT_CHAR:
+        case TokenType::LIT_FORMAT_STRING:
         case TokenType::KW_TRUE: case TokenType::KW_FALSE: case TokenType::KW_NULL:
         case TokenType::IDENTIFIER: case TokenType::DELIM_LPAREN:
         case TokenType::DELIM_LBRACKET:

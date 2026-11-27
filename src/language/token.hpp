@@ -64,6 +64,7 @@ enum class TokenType {
     LIT_FLOAT,
     LIT_CHAR,
     LIT_STRING,
+    LIT_FORMAT_STRING,  // `text !{expr}` — raw content; parsed into chunks
 
     // Identifier
     IDENTIFIER,
@@ -131,7 +132,7 @@ struct Token {
         double float_value;
         char char_value;
     };
-    std::string string_value; // for LIT_STRING
+    std::string string_value; // for LIT_STRING / LIT_FORMAT_STRING (raw content)
 
     Token(TokenType t, std::string lex, size_t ln, size_t col)
         : type(t), lexeme(std::move(lex)), line(ln), column(col), int_value(0) {}

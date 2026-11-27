@@ -672,6 +672,15 @@ DemiType SemanticAnalyzer::analyze_expr(DemiExpr& expr) {
         case DemiExpr::Kind::LiteralBool:
             return analyze_literal(expr);
 
+        case DemiExpr::Kind::FormatString:
+            // Interpolated expressions may be anything the formatters
+            // support (i32/i64/u32/bool/char/string); the result is string.
+            for (auto& [is_literal, part] : expr.fmt_parts) {
+                if (!is_literal && part) analyze_expr(*part);
+            }
+            expr.expr_type = std::make_unique<DemiType>(TypeKind::Slice, "string");
+            return *expr.expr_type;
+
         case DemiExpr::Kind::StructLiteral:
             // Counter { ... } → the class/struct's type
             expr.expr_type = std::make_unique<DemiType>(TypeKind::Struct, expr.struct_name);

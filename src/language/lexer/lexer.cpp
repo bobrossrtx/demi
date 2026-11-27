@@ -133,6 +133,7 @@ std::vector<Token> Lexer::tokenize() {
                     : is_digit(c)                 ? scan_number()
                     : c == '\''                   ? scan_char_literal()
                     : c == '"'                    ? scan_string_literal()
+                    : c == '`'                    ? scan_format_string()
                     : c == '@'                    ? (advance(), make_token(TokenType::OP_AT))
                     :                               scan_operator();
 
@@ -268,16 +269,39 @@ Token Lexer::scan_char_literal() {
     char value;
     if (peek() == '\\') {
         advance(); // backslash
+        bool consumed = false;  // \x consumes its own tail
         switch (peek()) {
             case 'n': value = '\n'; break;
             case 't': value = '\t'; break;
             case 'r': value = '\r'; break;
+            case 'a': value = '\a'; break;
+            case 'b': value = '\b'; break;
+            case 'f': value = '\f'; break;
+            case 'v': value = '\v'; break;
             case '\\': value = '\\'; break;
             case '\'': value = '\''; break;
+            case '"': value = '"'; break;
             case '0': value = '\0'; break;
-            default: value = peek(); break;
+            case 'x': {
+                // \xNN — exactly two hex digits; consumes through the
+                // second digit (the common advance() is skipped).
+                advance();
+                if (!is_hex_digit(peek()) || !is_hex_digit(peek(1))) {
+                    return make_error("Invalid \\x escape in character literal "
+                                      "(expected two hex digits)");
+                }
+                std::string hex;
+                hex += advance();
+                hex += advance();
+                value = static_cast<char>(std::stoul(hex, nullptr, 16));
+                consumed = true;
+                break;
+            }
+            default:
+                return make_error(std::string("Unknown escape '\\") + peek() +
+                                  "' in character literal");
         }
-        advance();
+        if (!consumed) advance();
     } else {
         value = peek();
         advance();
@@ -295,16 +319,73 @@ Token Lexer::scan_string_literal() {
     while (!is_at_end() && peek() != '"') {
         if (peek() == '\\') {
             advance();
+            bool consumed = false;   // \x/\u consume their own tail
             switch (peek()) {
                 case 'n': value += '\n'; break;
                 case 't': value += '\t'; break;
                 case 'r': value += '\r'; break;
+                case 'a': value += '\a'; break;
+                case 'b': value += '\b'; break;
+                case 'f': value += '\f'; break;
+                case 'v': value += '\v'; break;
                 case '\\': value += '\\'; break;
                 case '"': value += '"'; break;
+                case '\'': value += '\''; break;
                 case '0': value += '\0'; break;
-                default: value += peek(); break;
+                case 'x': {
+                    // \xNN — exactly two hex digits; consumes through the
+                    // second digit (the common advance() is skipped).
+                    advance();
+                    if (!is_hex_digit(peek()) || !is_hex_digit(peek(1))) {
+                        return make_error("Invalid \\x escape in string literal "
+                                          "(expected two hex digits)");
+                    }
+                    std::string hex;
+                    hex += advance();
+                    hex += advance();
+                    value += static_cast<char>(std::stoul(hex, nullptr, 16));
+                    consumed = true;
+                    break;
+                }
+                case 'u': {
+                    // \uNNNN — exactly four hex digits, encoded as UTF-8.
+                    advance();
+                    if (!is_hex_digit(peek())) {
+                        return make_error("Invalid \\u escape in string literal "
+                                          "(expected four hex digits)");
+                    }
+                    std::string hex;
+                    for (int i = 0; i < 4; ++i) {
+                        if (!is_hex_digit(peek())) {
+                            return make_error("Invalid \\u escape in string literal "
+                                              "(expected four hex digits)");
+                        }
+                        hex += advance();
+                    }
+                    uint32_t cp = static_cast<uint32_t>(std::stoul(hex, nullptr, 16));
+                    // UTF-8 encode (BMP range; surrogates rejected).
+                    if (cp >= 0xD800 && cp <= 0xDFFF) {
+                        return make_error("\\u escape encodes a surrogate "
+                                          "(not valid standalone)");
+                    }
+                    if (cp < 0x80) {
+                        value += static_cast<char>(cp);
+                    } else if (cp < 0x800) {
+                        value += static_cast<char>(0xC0 | (cp >> 6));
+                        value += static_cast<char>(0x80 | (cp & 0x3F));
+                    } else {
+                        value += static_cast<char>(0xE0 | (cp >> 12));
+                        value += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+                        value += static_cast<char>(0x80 | (cp & 0x3F));
+                    }
+                    consumed = true;
+                    break;
+                }
+                default:
+                    return make_error(std::string("Unknown escape '\\") + peek() +
+                                      "' in string literal");
             }
-            advance();
+            if (!consumed) advance();
         } else {
             value += advance();
         }
@@ -460,6 +541,108 @@ const char* token_type_name(TokenType type) {
         case TokenType::ERROR: return "ERROR";
         default: return "UNKNOWN";
     }
+}
+
+// scan_format_string — `text !{expr} more` : the whole backtick body is one
+// LIT_FORMAT_STRING token carrying the RAW content. The parser splits it into
+// literal chunks and !{...} interpolation spans (brace-depth aware; {{ and }}
+// are literal-brace escapes). Literal chunks keep backslash escapes (\n, \t,
+// \xNN, \uNNNN, ...) via the same decoding as scan_string_literal.
+
+// scan_format_string — `text !{expr} more` : the whole backtick body is one
+// LIT_FORMAT_STRING token carrying the RAW content. The parser splits it into
+// literal chunks and !{...} interpolation spans (brace-depth aware; {{ and }}
+// are literal-brace escapes). Literal chunks keep backslash escapes (\n, \t,
+// \xNN, \uNNNN, ...) via the same decoding as scan_string_literal.
+Token Lexer::scan_format_string() {
+    size_t start_col = column_;
+    advance(); // opening `
+    std::string raw;
+    while (!is_at_end() && peek() != '`') {
+        if (peek() == '\\' && !is_at_end()) {
+            // Same escape set as regular strings (applied at lex time so the
+            // parser sees decoded chunk text; !{ spans must not contain
+            // backslashes at the top level — braces are tracked after this).
+            advance();
+            switch (peek()) {
+                case 'n': raw += '\n'; break;
+                case 't': raw += '\t'; break;
+                case 'r': raw += '\r'; break;
+                case 'a': raw += '\a'; break;
+                case 'b': raw += '\b'; break;
+                case 'f': raw += '\f'; break;
+                case 'v': raw += '\v'; break;
+                case '\\': raw += '\\'; break;
+                case '"': raw += '"'; break;
+                case '`': raw += '`'; break;
+                case '0': raw += '\0'; break;
+                case 'x': {
+                    advance();
+                    if (!is_hex_digit(peek()) || !is_hex_digit(peek(1))) {
+                        return make_error("Invalid \\x escape in format string "
+                                          "(expected two hex digits)");
+                    }
+                    std::string hex;
+                    hex += advance();
+                    hex += advance();
+                    raw += static_cast<char>(std::stoul(hex, nullptr, 16));
+                    break;
+                }
+                case 'u': {
+                    advance();
+                    std::string hex;
+                    for (int i = 0; i < 4; ++i) {
+                        if (!is_hex_digit(peek())) {
+                            return make_error("Invalid \\u escape in format string "
+                                              "(expected four hex digits)");
+                        }
+                        hex += advance();
+                    }
+                    uint32_t cp = static_cast<uint32_t>(std::stoul(hex, nullptr, 16));
+                    if (cp >= 0xD800 && cp <= 0xDFFF) {
+                        return make_error("\\u escape encodes a surrogate "
+                                          "(not valid standalone)");
+                    }
+                    if (cp < 0x80) {
+                        raw += static_cast<char>(cp);
+                    } else if (cp < 0x800) {
+                        raw += static_cast<char>(0xC0 | (cp >> 6));
+                        raw += static_cast<char>(0x80 | (cp & 0x3F));
+                    } else {
+                        raw += static_cast<char>(0xE0 | (cp >> 12));
+                        raw += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+                        raw += static_cast<char>(0x80 | (cp & 0x3F));
+                    }
+                    break;
+                }
+                default: raw += peek(); break;
+            }
+            advance();
+        } else if (peek() == '!' && peek(1) == '{') {
+            // Interpolation span: copy verbatim (with brace-depth tracking)
+            // — the parser re-parses the inside as an expression.
+            raw += advance(); // '!'
+            raw += advance(); // '{'
+            int depth = 1;
+            while (!is_at_end() && depth > 0) {
+                char c = advance();
+                raw += c;
+                if (c == '{') ++depth;
+                else if (c == '}') --depth;
+            }
+            if (depth != 0) {
+                return make_error("Unterminated !{ } interpolation in format string");
+            }
+        } else {
+            raw += advance();
+        }
+    }
+    if (!match('`')) {
+        return make_error("Unterminated format string (missing closing '`')");
+    }
+    Token tok(TokenType::LIT_FORMAT_STRING, raw, line_, start_col);
+    tok.string_value = raw;
+    return tok;
 }
 
 } // namespace DemiLanguage

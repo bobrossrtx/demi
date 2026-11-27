@@ -45,6 +45,8 @@ TESTS=(
   "test_arrays_dynamic|a=17010003 b=31018005"
   "test_arrays_dynamic|chk=11868"
   "test_arrays_dynamic|test_arrays_dynamic ok"
+  "test_format_strings|Hello Demi, n=42 sum=45 flag=true"
+  "test_format_strings|braces: {literal} done"
   "test_deep_recursion|even100=1 deep5000=5000"
   "test_deep_recursion|sum100=5050"
   "test_deep_recursion|test_deep_recursion ok"

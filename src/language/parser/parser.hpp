@@ -123,6 +123,7 @@ private:
     std::unique_ptr<DemiStmt> parse_while();
     std::unique_ptr<DemiStmt> parse_for();
     std::unique_ptr<DemiStmt> parse_return();
+    std::unique_ptr<DemiExpr> parse_format_string(const std::string& raw);
     std::unique_ptr<DemiStmt> parse_throw();
     std::unique_ptr<DemiStmt> parse_try();
     void parse_exception_def(DemiModule& mod);

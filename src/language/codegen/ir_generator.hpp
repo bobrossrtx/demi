@@ -169,6 +169,13 @@ private:
     // defined later in the file (and mutual recursion).
     std::vector<std::pair<uint32_t, std::string>> pending_calls_;
     
+    // Format strings: extern-id lookup by symbol + the part lowering.
+    int find_extern_by_symbol(const std::string& symbol) const;
+    void emit_format_part_string(const DemiExpr& part, int part_str_reg);
+    // Register `text` in the string pool, emit its bytes as inline stores
+    // (lazy-init, same as LiteralString), and load its address into dest_reg.
+    void emit_pool_string_addr(const std::string& text, int dest_reg);
+
     // Emit helpers
     void emit_byte(uint8_t b);
     void emit_opcode(uint8_t op);
