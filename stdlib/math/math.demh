@@ -20,4 +20,14 @@ namespace math {
     fn digit_count(n: i32) -> i32;
     // A pseudo-random integer in [lo, hi] (inclusive).
     fn random_range(lo: i32, hi: i32) -> i32;
+    // floor(sqrt(n)) for n >= 0; negative n returns 0.
+    fn sqrt_i(n: i32) -> i32;
+    // gcd(|a|, |b|); gcd(x, 0) = |x|.
+    fn gcd(a: i32, b: i32) -> i32;
+    // |a*b| / gcd(a, b); 0 when either is 0.
+    fn lcm(a: i32, b: i32) -> i32;
+    // Seed the library's LCG (shared state). Returns 0.
+    fn srand(seed: i32) -> i32;
+    // The next LCG value (the same recurrence as the VM's SYS_RANDOM).
+    fn rand() -> i32;
 }

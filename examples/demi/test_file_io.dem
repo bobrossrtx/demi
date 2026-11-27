@@ -1,0 +1,47 @@
+// test_file_io.dem — the file module: open (O_CREAT|O_WRONLY), write,
+// close, exists, size, read (O_RDONLY), and delete. The full lifecycle
+// against a real file in /tmp. Requires the memory module for the read
+// buffer's NUL terminator.
+//
+// Expected Output:
+//   fd=4
+//   written=10
+//   exists=1
+//   size=10
+//   read=hello file
+//   deleted=0
+#include Console = <stdlib.io>;
+#include File = <stdlib.io.file>;
+#include Mem = <stdlib.memory>;
+pub fn main() -> i32 {
+    let path = "/tmp/demi_file_test.txt";
+    let fd = File.open(path, 65);   // O_WRONLY|O_CREAT = 1|64 = 65
+    Console.print("fd=");
+    Console.print_int(fd);
+    Console.print_i32(10);
+    let n = File.write(fd, "hello file", 10);
+    Console.print("written=");
+    Console.print_int(n);
+    Console.print_i32(10);
+    File.close(fd);
+    Console.print("exists=");
+    Console.print_int(File.exists(path));
+    Console.print_i32(10);
+    Console.print("size=");
+    Console.print_int(File.size(path));
+    Console.print_i32(10);
+    // read back
+    let rfd = File.open(path, 0);   // O_RDONLY
+    let buf = sys.alloc(64);
+    let rn = File.read(rfd, buf, 63);
+    File.close(rfd);
+    // NUL-terminate at buf+rn via the memory module
+    Mem.block_set(buf + rn, 0, 1);
+    Console.print("read=");
+    Console.print(buf);
+    Console.print_i32(10);
+    Console.print("deleted=");
+    Console.print_int(File.delete(path));
+    Console.print_i32(10);
+    return 0;
+}

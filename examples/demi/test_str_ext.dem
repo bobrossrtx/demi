@@ -1,0 +1,59 @@
+// test_str_ext.dem — the extended string functions: trim, contains, count,
+// repeat, pad_left, pad_right, replace, index_of.
+//
+// Expected Output:
+//   trim=[hello]
+//   contains=1 0
+//   count=3
+//   repeat=ababab
+//   pad=[007] [7..]
+//   replace=a+b+c
+//   idx=-1
+
+#include Console = <stdlib.io>;
+#include Str = <stdlib.text>;
+
+pub fn main() -> i32 {
+    let buf = sys.alloc(256);
+    Str.trim(buf, "  hello  ");
+    Console.print("trim=[");
+    Console.print(buf);
+    Console.print("]");
+    Console.print_i32(10);
+
+    Console.print("contains=");
+    Console.print_int(Str.contains("hello world", "lo w"));
+    Console.print_i32(32);
+    Console.print_int(Str.contains("hello", "xyz"));
+    Console.print_i32(10);
+
+    Console.print("count=");
+    Console.print_int(Str.count("aXbXcX", "X"));
+    Console.print_i32(10);
+
+    Str.repeat(buf, "ab", 3);
+    Console.print("repeat=");
+    Console.print(buf);
+    Console.print_i32(10);
+
+    Str.pad_left(buf, "7", 3, 48);
+    Console.print("pad=[");
+    Console.print(buf);
+    Console.print_i32(32);
+    Console.print("]");
+    Str.pad_right(buf, "7", 3, 46);
+    Console.print(" [");
+    Console.print(buf);
+    Console.print("]");
+    Console.print_i32(10);
+
+    Str.replace(buf, "a-b-c", "-", "+");
+    Console.print("replace=");
+    Console.print(buf);
+    Console.print_i32(10);
+
+    Console.print("idx=");
+    Console.print_int(Str.index_of("hello", "xyz"));
+    Console.print_i32(10);
+    return 0;
+}

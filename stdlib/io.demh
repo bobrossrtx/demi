@@ -27,4 +27,28 @@ namespace io.console {
     // Read one line from stdin and parse it as a signed decimal integer.
     // Returns 0 when the line has no digits or on EOF.
     fn read_i32() -> i32;
+    // Read one raw byte from stdin (blocking). Returns the byte value, or
+    // -1 on EOF. The newline after a read_line/read_char is consumed by
+    // the next read call.
+    fn read_char() -> i32;
+}
+
+namespace io.file {
+    // Open a path with the given flags (O_RDONLY=0, O_WRONLY=1, O_RDWR=2,
+    // O_CREAT=64, O_TRUNC=512, O_APPEND=1024 — OR them as needed).
+    // Returns the fd (>= 0), or -errno on failure.
+    fn open(path: string, flags: i32) -> i32;
+    // Read up to n bytes from fd into buf. Returns the byte count (>= 0),
+    // or -errno.
+    fn read(fd: i32, buf: string, n: i32) -> i32;
+    // Write n bytes from buf to fd. Returns the byte count (>= 0), or -errno.
+    fn write(fd: i32, buf: string, n: i32) -> i32;
+    // Close an open fd. Returns 0, or -errno.
+    fn close(fd: i32) -> i32;
+    // Delete (unlink) a path. Returns 0, or -errno.
+    fn delete(path: string) -> i32;
+    // 1 when the path exists and is openable, else 0.
+    fn exists(path: string) -> i32;
+    // The file's size in bytes (open + seek to end + close), or -errno.
+    fn size(path: string) -> i32;
 }

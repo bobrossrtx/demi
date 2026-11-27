@@ -1,0 +1,23 @@
+// io/file.demh — module stdlib.io.file
+// Implemented in stdlib/src/io/file.asm (raw syscalls), exported by
+// libdemi_stdlib.so. Paths are VM-space strings; fds are small integers.
+
+namespace io.file {
+    // Open a path with the given flags (O_RDONLY=0, O_WRONLY=1, O_RDWR=2,
+    // O_CREAT=64, O_TRUNC=512, O_APPEND=1024 — OR them as needed).
+    // Returns the fd (>= 0), or -errno on failure.
+    fn open(path: string, flags: i32) -> i32;
+    // Read up to n bytes from fd into buf. Returns the byte count (>= 0),
+    // or -errno.
+    fn read(fd: i32, buf: string, n: i32) -> i32;
+    // Write n bytes from buf to fd. Returns the byte count (>= 0), or -errno.
+    fn write(fd: i32, buf: string, n: i32) -> i32;
+    // Close an open fd. Returns 0, or -errno.
+    fn close(fd: i32) -> i32;
+    // Delete (unlink) a path. Returns 0, or -errno.
+    fn delete(path: string) -> i32;
+    // 1 when the path exists and is openable, else 0.
+    fn exists(path: string) -> i32;
+    // The file's size in bytes (open + seek to end + close), or -errno.
+    fn size(path: string) -> i32;
+}

@@ -18,6 +18,10 @@ namespace memory.block {
     fn read_u32(addr: i32) -> i32;
     // Store a 32-bit value at addr.
     fn write_u32(addr: i32, val: i32) -> void;
+    // The 64-bit value at addr.
+    fn read_u64(addr: i32) -> i64;
+    // Store a 64-bit value at addr; returns addr.
+    fn write_u64(addr: i32, val: i64) -> i32;
     // The byte at addr (zero-extended).
     fn read_u8(addr: i32) -> i32;
     // Store the low byte of val at addr.

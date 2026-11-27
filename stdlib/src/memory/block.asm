@@ -152,3 +152,19 @@ memory_block_write_u8:
     MOV EAX, ESI
     MOV [RDI], AL
     RET
+
+; block.read_u64(addr_vm) -> the 64-bit value at addr (two mem32 reads).
+.global memory_block_read_u64
+memory_block_read_u64:
+    ADD RDI, R15
+    MOV RAX, [RDI]
+    RET
+
+; block.write_u64(addr_vm, val) -> addr_vm (a 64-bit store).
+.global memory_block_write_u64
+memory_block_write_u64:
+    MOV R8, RDI
+    ADD RDI, R15
+    MOV [RDI], RSI
+    MOV RAX, R8
+    RET

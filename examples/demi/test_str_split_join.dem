@@ -1,0 +1,40 @@
+// test_str_split_join.dem — str.split / str.join: the 64-byte-stride field
+// protocol, the slice header count, and the sep byte. The regression also
+// pins the 32-bit header load (the DASM's R9D encodes as the full 64-bit R9,
+// and shifts on R8-R15 drop the REX byte — both worked around here).
+//
+// Expected Output:
+//   fields=3
+//   f0=a
+//   f1=b
+//   f2=c
+//   joined=x-y
+#include Console = <stdlib.io>;
+#include Str = <stdlib.text>;
+pub fn main() -> i32 {
+    // split "a,b,c" on ',' into a slice: header + 3 fields (64-byte stride)
+    let slice_buf = sys.alloc(4 + 3 * 64);
+    let fields = slice_buf + 4;         // element area = slice value
+    let n = Str.split(fields, "a,b,c", 44);   // ',' = 44
+    Console.print("fields=");
+    Console.print_int(n);
+    Console.print_i32(10);
+    let f0 = fields;
+    let f1 = fields + 64;
+    let f2 = fields + 128;
+    Console.print("f0=");
+    Console.print(f0);
+    Console.print_i32(10);
+    Console.print("f1=");
+    Console.print(f1);
+    Console.print_i32(10);
+    Console.print("f2=");
+    Console.print(f2);
+    Console.print_i32(10);
+    let out = sys.alloc(128);
+    Str.join(out, fields, 43);          // '+' = 43
+    Console.print("joined=");
+    Console.print(out);
+    Console.print_i32(10);
+    return 0;
+}

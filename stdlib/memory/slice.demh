@@ -15,4 +15,12 @@ namespace memory.slice {
     // Append val when the spare capacity allows; returns the element-0
     // address or -1 when full.
     fn push(slice: i32, val: i32, spare: i32) -> i32;
+    // Write val into elements [0, count); returns count.
+    fn fill(slice: i32, val: i32, count: i32) -> i32;
+    // Reverse elements [0, count); returns count.
+    fn reverse(slice: i32, count: i32) -> i32;
+    // The first index holding val in [0, count), or -1.
+    fn find(slice: i32, count: i32, val: i32) -> i32;
+    // Insertion sort ascending on [0, count); returns count.
+    fn sort(slice: i32, count: i32) -> i32;
 }

@@ -352,8 +352,29 @@ io_ri32_ret:
     POP R13
     RET
 
+.global io_console_read_char
+io_console_read_char:
+    SUB RSP, 16
+    MOV RAX, 0              ; SYS_read
+    MOV RDI, 0              ; fd = stdin
+    MOV RSI, RSP            ; 1-byte scratch
+    MOV RDX, 1
+    SYSCALL
+    CMP RAX, 1
+    JL io_rch_eof
+    MOVZX EAX, byte [RSP]
+    ADD RSP, 16
+    RET
+io_rch_eof:
+    MOV RAX, 0xFFFFFFFFFFFFFFFF
+    ADD RSP, 16
+    RET
+
 .data
 stdlib_nl:  DB 10, 0
 stdlib_numbuf: RESB 32
 console_true:  DB 116, 114, 117, 101, 0      ; "true"
 console_false: DB 102, 97, 108, 115, 101, 0  ; "false"
+
+; console.read_char() -> the next raw byte from stdin, or -1 on EOF.
+; One read(2) of 1 byte; no newline handling (raw).

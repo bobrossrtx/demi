@@ -20,6 +20,10 @@ namespace memory {
     fn block_read_u32(addr: i32) -> i32;
     // Store a 32-bit value at addr.
     fn block_write_u32(addr: i32, val: i32) -> void;
+    // The 64-bit value at addr.
+    fn block_read_u64(addr: i32) -> i64;
+    // Store a 64-bit value at addr; returns addr.
+    fn block_write_u64(addr: i32, val: i64) -> i32;
     // The byte at addr (zero-extended).
     fn block_read_u8(addr: i32) -> i32;
     // Store the low byte of val at addr.
@@ -38,4 +42,12 @@ namespace memory {
     // Append val when the spare capacity allows; returns the element-0
     // address or -1 when full.
     fn slice_push(slice: i32, val: i32, spare: i32) -> i32;
+    // Write val into elements [0, count); returns count.
+    fn slice_fill(slice: i32, val: i32, count: i32) -> i32;
+    // Reverse elements [0, count); returns count.
+    fn slice_reverse(slice: i32, count: i32) -> i32;
+    // The first index holding val in [0, count), or -1.
+    fn slice_find(slice: i32, count: i32, val: i32) -> i32;
+    // Insertion sort ascending on [0, count); returns count.
+    fn slice_sort(slice: i32, count: i32) -> i32;
 }

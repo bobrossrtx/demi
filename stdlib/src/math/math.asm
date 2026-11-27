@@ -167,3 +167,111 @@ math_rr_fail:
     POP R12
     POP R8
     RET
+
+; math.sqrt_i(n) -> floor(sqrt(n)) for n >= 0 (Newton's method).
+; Negative n returns 0.
+.global math_sqrt_i
+math_sqrt_i:
+    MOV EAX, EDI
+    TEST EAX, EAX
+    JNS math_sq_pos
+    XOR EAX, EAX            ; negative -> 0
+    RET
+math_sq_pos:
+    CMP RDI, 1
+    JBE math_sq_small       ; 0 -> 0, 1 -> 1
+    MOV RCX, RDI            ; x
+    MOV R8, RDI
+    SHR R8, 1               ; initial guess = n/2
+math_sq_loop:
+    ; next = (x + n/x) / 2 — guard x==0 (never, x >= initial/2 >= 1 after
+    ; the first pass for n >= 2, but keep the test for safety)
+    TEST RCX, RCX
+    JZ math_sq_done
+    MOV RAX, R8
+    XOR RDX, RDX
+    DIV RCX
+    ADD RAX, RCX
+    SHR RAX, 1
+    CMP RAX, RCX
+    JGE math_sq_done        ; converged
+    MOV RCX, RAX
+    JMP math_sq_loop
+math_sq_small:
+    MOV EAX, EDI
+    RET
+math_sq_done:
+    MOV EAX, ECX
+    RET
+
+; math.gcd(a, b) -> gcd(|a|, |b|) (Euclid; gcd(x, 0) = |x|).
+.global math_gcd
+math_gcd:
+    MOV RAX, RDI
+    TEST RAX, RAX
+    JNS math_gcd_a_ok
+    NEG RAX
+math_gcd_a_ok:
+    MOV RCX, RSI
+    TEST RCX, RCX
+    JNS math_gcd_b_ok
+    NEG RCX
+math_gcd_b_ok:
+math_gcd_loop:
+    TEST RCX, RCX
+    JZ math_gcd_done
+    XOR RDX, RDX
+    DIV RCX
+    MOV RAX, RCX
+    MOV RCX, RDX
+    JMP math_gcd_loop
+math_gcd_done:
+    RET
+
+; math.lcm(a, b) -> |a*b| / gcd(a, b); 0 when either is 0.
+.global math_lcm
+math_lcm:
+    MOV RAX, RDI
+    TEST RAX, RAX
+    JZ math_lcm_zero
+    MOV RAX, RSI
+    TEST RAX, RAX
+    JZ math_lcm_zero
+    CALL math_gcd           ; args already in rdi/rsi
+    MOV RCX, RAX            ; gcd
+    MOV RAX, RDI
+    IMUL RAX, RSI           ; a*b (64-bit product of the i32 args)
+    TEST RAX, RAX
+    JNS math_lcm_ok
+    NEG RAX
+math_lcm_ok:
+    XOR RDX, RDX
+    TEST RCX, RCX
+    JZ math_lcm_zero
+    DIV RCX
+    RET
+math_lcm_zero:
+    XOR EAX, EAX
+    RET
+
+; math.srand(seed) — seeds the library's LCG (static .data state). Returns 0.
+; math.rand() -> the next LCG value (the same recurrence as the VM's
+; SYS_RANDOM: seed = seed*1103515245 + 12345).
+.global math_srand
+math_srand:
+    LEA R8, [math_rand_seed]   ; host address of the seed (PC-relative)
+    MOV [R8], EDI
+    XOR EAX, EAX
+    RET
+
+.global math_rand
+math_rand:
+    LEA R8, [math_rand_seed]
+    MOV EAX, [R8]
+    IMUL EAX, EAX, 1103515245
+    ADD EAX, 12345
+    MOV [R8], EAX
+    RET
+
+.data
+math_rand_seed: RESB 4
