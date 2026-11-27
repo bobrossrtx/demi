@@ -188,12 +188,11 @@ io_console_print_i64:
 io_print_i64_abs:
     MOV R8, 10
 io_print_i64_digits:
-    XOR EDX, EDX
+    XOR RDX, RDX            ; 64-bit clear: DIV R8 divides RDX:RAX
     DIV R8
-    MOV EAX, EDX
-    ADD EAX, 48
-    DEC R9
-    MOV [R9], AL
+    ADD DL, 48              ; digit ('0' + remainder) — RAX keeps the
+    DEC R9                  ; quotient for the loop test
+    MOV [R9], DL
     TEST RAX, RAX
     JNZ io_print_i64_digits
     TEST R10, R10
@@ -372,7 +371,12 @@ io_rch_eof:
 
 .data
 stdlib_nl:  DB 10, 0
-stdlib_numbuf: RESB 32
+stdlib_numbuf: DB 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+               DB 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+               DB 0,0,0,0,0,0,0,0  ; 40 bytes: the i64 path writes its
+                            ; NUL at base+32; RESB lands in .bss which the
+                            ; DASM ELF writer does not map (memsz gap) —
+                            ; initialized DBs land in .data (mapped)
 console_true:  DB 116, 114, 117, 101, 0      ; "true"
 console_false: DB 102, 97, 108, 115, 101, 0  ; "false"
 

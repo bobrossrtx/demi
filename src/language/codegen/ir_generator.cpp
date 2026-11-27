@@ -1588,7 +1588,23 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
             break;
         }
         case DemiExpr::Kind::LiteralInt:
-            emit_load_imm(dest_reg, static_cast<uint32_t>(expr.int_value));
+            // 64-bit-typed literals (and values past 32 bits) use
+            // LOAD_IMM64 (10 bytes, full 64-bit immediate); everything
+            // else stays on the 6-byte LOAD_IMM.
+            if (expr.expr_type &&
+                (expr.expr_type->name == "i64" || expr.expr_type->name == "u64") &&
+                (static_cast<uint64_t>(expr.int_value) > 0xFFFFFFFFULL ||
+                 static_cast<uint64_t>(expr.int_value & 0xFFFFFFFF00000000ULL) ==
+                     0xFFFFFFFF00000000ULL)) {
+                emit_opcode(0x53);  // LOAD_IMM64
+                emit_byte(static_cast<uint8_t>(dest_reg));
+                for (int b = 0; b < 8; ++b) {
+                    emit_byte(static_cast<uint8_t>(
+                        (static_cast<uint64_t>(expr.int_value) >> (8 * b)) & 0xFF));
+                }
+            } else {
+                emit_load_imm(dest_reg, static_cast<uint32_t>(expr.int_value));
+            }
             break;
         
         case DemiExpr::Kind::LiteralFloat: {
@@ -1895,6 +1911,36 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             }
                             int self_reg = alloc_temp();
                             generate_expr(*expr.left->left, self_reg);
+                            // to_string() methods: the value → text_str_from_int
+                            // (n, buf) needs a SYS_ALLOC'd scratch as buf, and
+                            // the result is the buffer address.
+                            const bool to_string_form =
+                                expr.builtin_method.rfind(".to_string") !=
+                                    std::string::npos &&
+                                expr.builtin_method.find("to_string") ==
+                                    expr.builtin_method.size() - 10;
+                            if (to_string_form) {
+                                // scratch = SYS_ALLOC(16)
+                                emit_load_imm(3, 16);
+                                emit_load_imm(0, 200);
+                                emit_opcode(0xCD); emit_byte(0x80);
+                                int scratch_reg = alloc_temp();
+                                emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(scratch_reg)); emit_byte(0);
+                                // text_str_from_int(n, buf): R0 = n, R1 = buf
+                                emit_opcode(OP_MOV); emit_byte(0);
+                                emit_byte(static_cast<uint8_t>(self_reg));
+                                emit_opcode(OP_MOV); emit_byte(1);
+                                emit_byte(static_cast<uint8_t>(scratch_reg));
+                                emit_load_imm(6, static_cast<uint32_t>(ext_it2->second));
+                                emit_opcode(0xCD); emit_byte(0x81);
+                                for (auto rit = live_regs2.rbegin(); rit != live_regs2.rend(); ++rit) {
+                                    emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                                }
+                                if (dest_reg != 0) {
+                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                }
+                                break;
+                            }
                             emit_opcode(OP_MOV); emit_byte(0); emit_byte(static_cast<uint8_t>(self_reg));
                             for (size_t i = 0; i < expr.args.size() && i < 3; i++) {
                                 int arg_reg = alloc_temp();

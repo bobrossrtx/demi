@@ -51,6 +51,8 @@ TESTS=(
   "test_str_ext|replace=a"
   "test_file_io|written=10"
   "test_file_io|read=hello file"
+  "test_typed_literals|c=4000000000"
+  "test_typed_literals|big=3000000000"
   "test_str_split_join|fields=3"
   "test_str_split_join|joined=a"
   "test_format_strings|braces: {literal} done"
