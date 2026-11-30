@@ -34,6 +34,8 @@ enum class Syscall : uint32_t {
     SYS_FILE_CLOSE  = 214,   // Demi: file.close(fd)
     SYS_SQRT_F      = 215,   // Demi: math.sqrt_f(x) → i32
     SYS_ARRAY_LEN   = 216,   // Demi: array.len(arr) → element count
+    SYS_FORMAT_F32  = 217,   // Demi: format an f32 (bit pattern in arg1)
+                             //  as decimal text into the buffer at arg2
     SYS_FORK        = 2,
     SYS_ACCESS       = 33,
     SYS_WAITPID     = 7,
@@ -128,6 +130,7 @@ inline Syscall to_syscall(uint32_t num) {
         case 214: return Syscall::SYS_FILE_CLOSE;
         case 215: return Syscall::SYS_SQRT_F;
         case 216: return Syscall::SYS_ARRAY_LEN;
+        case 217: return Syscall::SYS_FORMAT_F32;
         case 7: return Syscall::SYS_WAITPID;
         case 2: return Syscall::SYS_FORK;
         case 33: return Syscall::SYS_ACCESS;

@@ -235,6 +235,12 @@ SemanticAnalyzer::SemanticAnalyzer() {
         builtin_methods_["u32.to_string"] = std::move(m);
         builtin_methods_["u64.to_string"] = std::move(m);
         builtin_methods_["int.to_string"] = std::move(m);
+        // float receivers format through the VM's SYS_FORMAT_F32 (the
+        // codegen lowers this method to the syscall, not the extern).
+        builtin_methods_["f32.to_string"] = std::move(m);
+        builtin_methods_["f64.to_string"] = std::move(m);
+        builtin_methods_["float.to_string"] = std::move(m);
+        builtin_methods_["double.to_string"] = std::move(m);
     }
 }
 
@@ -1010,9 +1016,10 @@ DemiType SemanticAnalyzer::analyze_call(DemiExpr& expr) {
                 return DemiType(TypeKind::Void);
             }
         }
-        // Numeric literal receivers: 42.to_string(), 3.14.round() — typed
-        // by analyze_literal on the receiver (i32/f64/...).
-        if (expr.left->left && expr.left->left->kind == DemiExpr::Kind::LiteralInt) {
+        // Numeric literal receivers: 42.to_string(), 3.14.to_string() —
+        // typed by analyze_literal on the receiver (i32/f64/...).
+        if (expr.left->left && (expr.left->left->kind == DemiExpr::Kind::LiteralInt ||
+                                expr.left->left->kind == DemiExpr::Kind::LiteralFloat)) {
             DemiType rt = analyze_literal(*expr.left->left);
             auto bm = builtin_methods_.find(rt.name + "." + expr.left->literal);
             if (bm != builtin_methods_.end()) {
@@ -1112,7 +1119,8 @@ DemiType SemanticAnalyzer::analyze_call(DemiExpr& expr) {
                 }
                 inst = nullptr;  // not a builtin method after all
             }
-            if (!inst && expr.left->left->kind == DemiExpr::Kind::LiteralInt) {
+            if (!inst && (expr.left->left->kind == DemiExpr::Kind::LiteralInt ||
+                          expr.left->left->kind == DemiExpr::Kind::LiteralFloat)) {
                 DemiType rt = analyze_literal(*expr.left->left);
                 expr.left->left->expr_type =
                     std::make_unique<DemiType>(rt);

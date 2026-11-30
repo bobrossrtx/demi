@@ -1810,6 +1810,24 @@ void CPU::handle_syscall(bool& running) {
             break;
         }
 
+        case Syscall::SYS_FORMAT_F32: {
+            // arg1 = the f32 bit pattern; formats as decimal text (snprintf,
+            // %g — compact, up to 6 significant digits) into the buffer at
+            // arg2 (VM address). Returns the byte count written.
+            uint32_t bits = static_cast<uint32_t>(arg1);
+            float f;
+            std::memcpy(&f, &bits, sizeof f);
+            if (arg2 < memory.size()) {
+                int n = std::snprintf(reinterpret_cast<char*>(&memory[arg2]),
+                                      memory.size() - arg2, "%g",
+                                      static_cast<double>(f));
+                result = n > 0 ? n : -1;
+            } else {
+                result = -1;
+            }
+            break;
+        }
+
         default:
             Logging::ErrorHandler::instance().report_runtime(
                 Logging::ErrorCode::IO_GENERIC,

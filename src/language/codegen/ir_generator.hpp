@@ -175,6 +175,11 @@ private:
     // Register `text` in the string pool, emit its bytes as inline stores
     // (lazy-init, same as LiteralString), and load its address into dest_reg.
     void emit_pool_string_addr(const std::string& text, int dest_reg);
+    // dst = src, via MOV64 (0x52, full 64-bit copy) when is64 else MOV.
+    // Extern-call argument passing needs the 64-bit form for i64/u64 values:
+    // the VM's plain MOV is mode-aware and truncates to 32 bits in 32-bit
+    // mode, losing the high word of 64-bit values.
+    void emit_mov_arg(int dst_reg, int src_reg, bool is64);
 
     // Emit helpers
     void emit_byte(uint8_t b);

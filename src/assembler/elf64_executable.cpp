@@ -67,9 +67,19 @@ static std::vector<uint8_t> make_elf64_shared(const IRProgram& program,
     const auto page_up = [](uint64_t v) { return align_up(v, 0x1000); };
 
     // ── dynamic symbol/string tables from global defined symbols ──
+    // .text symbols resolve directly (their offsets are the text-section
+    // positions and the RX segment maps them 1:1). Data symbols' offsets
+    // are file positions in the data section — the dynsym entry needs
+    // data_vaddr + (offset - data_off), which is only known after the
+    // layout; data symbols are collected and emitted post-layout.
     std::vector<uint8_t> dynstr{0};
     std::vector<uint8_t> dynsym;  // starts with the null symbol
     dynsym.insert(dynsym.end(), 24, 0);
+    // Data symbols' dynsym entries: st_value patched after the layout
+    // (their raw offsets are file positions; the RW segment's vaddr is
+    // offset by the segment alignment).
+    struct DynsymPatch { size_t st_value_off; uint64_t raw_offset; };
+    std::vector<DynsymPatch> data_sym_patches;
     for (const auto& sym : program.symbols) {
         if (!sym.defined || sym.binding != IRSymbolBinding::Global) continue;
         uint16_t shn = 1;  // only .text symbols are exported (stdlib is pure code)
@@ -78,8 +88,18 @@ static std::vector<uint8_t> make_elf64_shared(const IRProgram& program,
         dynsym.push_back(static_cast<uint8_t>((1 << 4) | (sym.is_function ? 2 : 1)));
         dynsym.push_back(0);  // st_other
         push16(dynsym, shn);
+        // st_value position within dynsym: nm(4) + info(1) + other(1) + shn(2)
+        size_t st_value_off = dynsym.size();
         push64v(dynsym, sym.offset);  // section-relative value; loader adds bias
         push64v(dynsym, sym.size);
+        // A data symbol's offset is past the text/rodata sections; a text
+        // symbol's offset is within the text section. Distinguish by the
+        // offset vs the (upcoming) layout — record every symbol and patch
+        // the data ones after data_off is known. is_function distinguishes:
+        // data symbols are objects, text symbols are functions.
+        if (!sym.is_function) {
+            data_sym_patches.push_back({st_value_off, sym.offset});
+        }
     }
 
     // ── SysV hash table (nbucket=1, linear chain) ──
@@ -158,6 +178,20 @@ static std::vector<uint8_t> make_elf64_shared(const IRProgram& program,
     uint64_t dstr_vaddr = dstr_off;
     uint64_t hash_vaddr = hash_off;
     uint64_t dyn_vaddr = dyn_off;
+
+    // Data-symbol st_value correction: the raw offset is a position in the
+    // output stream (past .text/.rodata); the RW segment maps the data
+    // section at data_vaddr, so the VA = data_vaddr + (offset - data_off).
+    // Text symbols need no correction (RX maps .text 1:1).
+    for (const auto& dp : data_sym_patches) {
+        if (dp.raw_offset >= data_off) {
+            uint64_t va = data_vaddr + (dp.raw_offset - data_off);
+            for (int i = 0; i < 8; i++) {
+                dynsym[dp.st_value_off + i] =
+                    static_cast<uint8_t>((va >> (8 * i)) & 0xFF);
+            }
+        }
+    }
 
     // fill .dynamic now that vaddrs exist
     auto dentry = [&](uint64_t tag, uint64_t val) {

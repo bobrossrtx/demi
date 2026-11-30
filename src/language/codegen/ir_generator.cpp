@@ -335,6 +335,21 @@ void IRGenerator::emit_pool_string_addr(const std::string& text, int dest_reg) {
     ps.load_patch_offsets.push_back(static_cast<uint32_t>(code_.size() - 4));
 }
 
+// dst = src via MOV (32-bit, mode-aware) or MOV64 (full 64-bit copy).
+// Extern-call argument passing needs the 64-bit form for i64/u64 values:
+// the VM's plain MOV truncates to 32 bits in 32-bit mode.
+void IRGenerator::emit_mov_arg(int dst_reg, int src_reg, bool is64) {
+    if (is64) {
+        emit_opcode(0x52);  // MOV64
+        emit_byte(static_cast<uint8_t>(dst_reg));
+        emit_byte(static_cast<uint8_t>(src_reg));
+    } else {
+        emit_opcode(OP_MOV);
+        emit_byte(static_cast<uint8_t>(dst_reg));
+        emit_byte(static_cast<uint8_t>(src_reg));
+    }
+}
+
 // Find the EXTCALL id of an extern by its native symbol (e.g.
 // "text_str_concat"), or -1 when the program didn't include it.
 int IRGenerator::find_extern_by_symbol(const std::string& symbol) const {
@@ -1721,6 +1736,17 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
             // destinations (R0-R7 arg registers — a VM CALL clobbers them and
             // they have no spill protection here) keep the two-temp shape.
             const bool direct_dest = dest_reg >= 8;
+            // 64-bit operand types (i64/u64) select the 64-bit ALU family —
+            // without this the 32-bit ops truncate the high word (big + c
+            // lost bits). Bitwise/shift ops stay 32-bit (no 64-bit forms for
+            // AND/OR/XOR/SHL/SHR in the VM ISA).
+            const bool is_64bit_op =
+                expr.expr_type &&
+                (expr.expr_type->name == "i64" || expr.expr_type->name == "u64") &&
+                expr.bin_op != BinaryOp::And && expr.bin_op != BinaryOp::Or &&
+                expr.bin_op != BinaryOp::BitAnd && expr.bin_op != BinaryOp::BitOr &&
+                expr.bin_op != BinaryOp::BitXor && expr.bin_op != BinaryOp::Shl &&
+                expr.bin_op != BinaryOp::Shr;
             int left_reg = direct_dest ? dest_reg : alloc_temp();
             generate_expr(*expr.left, left_reg);
             // Evaluate right into temp reg
@@ -1728,18 +1754,22 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
             generate_expr(*expr.right, right_reg);
             
             // Emit the binary op into left_reg (== dest_reg when direct),
-            // then copy to dest_reg when they differ
+            // then copy to dest_reg when they differ. 64-bit operand types
+            // (i64/u64) select the 64-bit ALU family — without this the
+            // 32-bit ops truncate the high word (big + c lost bits).
             uint8_t op = OP_ADD;
             switch (expr.bin_op) {
-                case BinaryOp::Add: op = OP_ADD; break;
-                case BinaryOp::Sub: op = OP_SUB; break;
-                case BinaryOp::Mul: op = OP_MUL; break;
-                case BinaryOp::Div: op = OP_DIV; break;
+                case BinaryOp::Add: op = is_64bit_op ? 0x50 : OP_ADD; break;   // ADD64
+                case BinaryOp::Sub: op = is_64bit_op ? 0x51 : OP_SUB; break;   // SUB64
+                case BinaryOp::Mul: op = is_64bit_op ? 0x54 : OP_MUL; break;   // MUL64
+                case BinaryOp::Div: op = is_64bit_op ? 0x55 : OP_DIV; break;   // DIV64
                 case BinaryOp::Eq: case BinaryOp::Ne:
                 case BinaryOp::Lt: case BinaryOp::Gt:
                 case BinaryOp::Le: case BinaryOp::Ge: {
-                    // CMP sets flags, then conditional jump
-                    emit_opcode(OP_CMP); emit_byte(static_cast<uint8_t>(left_reg)); emit_byte(static_cast<uint8_t>(right_reg));
+                    // CMP sets flags, then conditional jump (CMP64 0x5C for
+                    // 64-bit operand types)
+                    emit_opcode(is_64bit_op ? 0x5C : OP_CMP);
+                    emit_byte(static_cast<uint8_t>(left_reg)); emit_byte(static_cast<uint8_t>(right_reg));
                     // Both operands are dead after the CMP — reclaim the
                     // right subtree's temps (see the rollback note below the
                     // arithmetic op) so comparisons inside long chains don't
@@ -1783,7 +1813,7 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                 case BinaryOp::BitXor: op = OP_XOR; break;
                 case BinaryOp::Shl: op = OP_SHL; break;
                 case BinaryOp::Shr: op = OP_SHR; break;
-                case BinaryOp::Mod: op = OP_MOD; break;
+                case BinaryOp::Mod: op = is_64bit_op ? 0x5F : OP_MOD; break;   // MOD64
             }
             emit_opcode(op); emit_byte(static_cast<uint8_t>(left_reg)); emit_byte(static_cast<uint8_t>(right_reg));
             // Copy result to destination
@@ -1903,6 +1933,38 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                     // semantic pass stamps the canonical dispatch name;
                     // dispatch as an extern with the receiver as arg0.
                     if (!expr.builtin_method.empty()) {
+                        // Float to_string: lowered to the SYS_FORMAT_F32
+                        // VM syscall (the VM formats via snprintf) — not an
+                        // extern, so it bypasses the extern-id lookup.
+                        if (expr.left->left && expr.left->left->expr_type &&
+                            (expr.left->left->expr_type->name == "f32" ||
+                             expr.left->left->expr_type->name == "f64") &&
+                            expr.builtin_method.size() > 10 &&
+                            expr.builtin_method.rfind(".to_string") ==
+                                expr.builtin_method.size() - 10) {
+                            std::vector<int> live_regs_f = collect_saved_regs();
+                            for (int reg : live_regs_f) {
+                                emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
+                            }
+                            int self_f = alloc_temp();
+                            generate_expr(*expr.left->left, self_f);
+                            emit_load_imm(3, 16);
+                            emit_load_imm(0, 200);
+                            emit_opcode(0xCD); emit_byte(0x80);   // scratch = SYS_ALLOC(16)
+                            int scratch_f = alloc_temp();
+                            emit_mov_arg(scratch_f, 0, false);
+                            emit_load_imm(0, 217);                // SYS_FORMAT_F32
+                            emit_mov_arg(3, self_f, false);       // arg1: f32 bits
+                            emit_mov_arg(1, scratch_f, false);    // arg2: buf
+                            emit_opcode(0xCD); emit_byte(0x80);
+                            for (auto rit = live_regs_f.rbegin(); rit != live_regs_f.rend(); ++rit) {
+                                emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                            }
+                            if (dest_reg != 0) {
+                                emit_mov_arg(dest_reg, scratch_f, false);
+                            }
+                            break;
+                        }
                         auto ext_it2 = extern_ids_.find(expr.builtin_method);
                         if (ext_it2 != extern_ids_.end()) {
                             std::vector<int> live_regs2 = collect_saved_regs();
@@ -1913,11 +1975,16 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             generate_expr(*expr.left->left, self_reg);
                             // to_string() methods: the value → text_str_from_int
                             // (n, buf) needs a SYS_ALLOC'd scratch as buf, and
-                            // the result is the buffer address.
+                            // the result is the buffer address. The value moves
+                            // via MOV64: a 64-bit receiver's high word must
+                            // survive the mode-aware 32-bit MOV.
+                            const bool self_is64 =
+                                expr.left->left->expr_type &&
+                                (expr.left->left->expr_type->name == "i64" ||
+                                 expr.left->left->expr_type->name == "u64");
                             const bool to_string_form =
-                                expr.builtin_method.rfind(".to_string") !=
-                                    std::string::npos &&
-                                expr.builtin_method.find("to_string") ==
+                                expr.builtin_method.size() > 10 &&
+                                expr.builtin_method.rfind(".to_string") ==
                                     expr.builtin_method.size() - 10;
                             if (to_string_form) {
                                 // scratch = SYS_ALLOC(16)
@@ -1925,28 +1992,28 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                                 emit_load_imm(0, 200);
                                 emit_opcode(0xCD); emit_byte(0x80);
                                 int scratch_reg = alloc_temp();
-                                emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(scratch_reg)); emit_byte(0);
-                                // text_str_from_int(n, buf): R0 = n, R1 = buf
-                                emit_opcode(OP_MOV); emit_byte(0);
-                                emit_byte(static_cast<uint8_t>(self_reg));
-                                emit_opcode(OP_MOV); emit_byte(1);
-                                emit_byte(static_cast<uint8_t>(scratch_reg));
+                                emit_mov_arg(scratch_reg, 0, false);   // 32-bit addr move
+                                emit_mov_arg(0, self_reg, self_is64);  // n (full 64 bits)
+                                emit_mov_arg(1, scratch_reg, false);   // buf addr
                                 emit_load_imm(6, static_cast<uint32_t>(ext_it2->second));
                                 emit_opcode(0xCD); emit_byte(0x81);
                                 for (auto rit = live_regs2.rbegin(); rit != live_regs2.rend(); ++rit) {
                                     emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
                                 }
                                 if (dest_reg != 0) {
-                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                    emit_mov_arg(dest_reg, 0, self_is64);  // result = buf
                                 }
                                 break;
                             }
-                            emit_opcode(OP_MOV); emit_byte(0); emit_byte(static_cast<uint8_t>(self_reg));
+                            emit_mov_arg(0, self_reg, self_is64);
                             for (size_t i = 0; i < expr.args.size() && i < 3; i++) {
                                 int arg_reg = alloc_temp();
                                 generate_expr(*expr.args[i], arg_reg);
+                                bool arg64 = expr.args[i]->expr_type &&
+                                    (expr.args[i]->expr_type->name == "i64" ||
+                                     expr.args[i]->expr_type->name == "u64");
                                 if (arg_reg != static_cast<int>(i + 1)) {
-                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i + 1)); emit_byte(static_cast<uint8_t>(arg_reg));
+                                    emit_mov_arg(i + 1, arg_reg, arg64);
                                 }
                             }
                             emit_load_imm(6, static_cast<uint32_t>(ext_it2->second));
@@ -1991,7 +2058,14 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             }
                             for (size_t i = 0; i < arg_regs.size(); i++) {
                                 if (arg_regs[i] != static_cast<int>(i + arg_base)) {
-                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(i + arg_base)); emit_byte(static_cast<uint8_t>(arg_regs[i]));
+                                    // 64-bit args move via MOV64: the plain
+                                    // MOV truncates to 32 bits in 32-bit mode.
+                                    bool a64 = i + arg_base < static_cast<int>(expr.args.size()) &&
+                                        expr.args[i + arg_base - arg_base] &&
+                                        expr.args[i + arg_base - arg_base]->expr_type &&
+                                        (expr.args[i + arg_base - arg_base]->expr_type->name == "i64" ||
+                                         expr.args[i + arg_base - arg_base]->expr_type->name == "u64");
+                                    emit_mov_arg(i + arg_base, arg_regs[i], a64);
                                 }
                             }
                             emit_load_imm(6, static_cast<uint32_t>(ext_it->second));  // R6 = id
