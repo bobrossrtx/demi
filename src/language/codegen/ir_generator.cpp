@@ -1933,15 +1933,22 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                     // semantic pass stamps the canonical dispatch name;
                     // dispatch as an extern with the receiver as arg0.
                     if (!expr.builtin_method.empty()) {
-                        // Float to_string: lowered to the SYS_FORMAT_F32
-                        // VM syscall (the VM formats via snprintf) — not an
-                        // extern, so it bypasses the extern-id lookup.
-                        if (expr.left->left && expr.left->left->expr_type &&
-                            (expr.left->left->expr_type->name == "f32" ||
-                             expr.left->left->expr_type->name == "f64") &&
+                        // Float to_string: a receiver-call extern into the
+                        // stdlib (io_f32_to_str in the .so; the native blob
+                        // provides the integer-part fallback). Mirrors the
+                        // int path: SYS_ALLOC'd 16-byte scratch as buf; the
+                        // stdlib writes the text and returns the scratch as
+                        // the string address. Other builtin methods (len(),
+                        // eq(), ...) take the general receiver path below.
+                        const bool float_to_string =
                             expr.builtin_method.size() > 10 &&
                             expr.builtin_method.rfind(".to_string") ==
-                                expr.builtin_method.size() - 10) {
+                                expr.builtin_method.size() - 10 &&
+                            expr.left->left && expr.left->left->expr_type &&
+                            (expr.left->left->expr_type->name == "f32" ||
+                             expr.left->left->expr_type->name == "f64");
+                        auto ext_it2 = extern_ids_.find(expr.builtin_method);
+                        if (float_to_string && ext_it2 != extern_ids_.end()) {
                             std::vector<int> live_regs_f = collect_saved_regs();
                             for (int reg : live_regs_f) {
                                 emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
@@ -1953,10 +1960,10 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             emit_opcode(0xCD); emit_byte(0x80);   // scratch = SYS_ALLOC(16)
                             int scratch_f = alloc_temp();
                             emit_mov_arg(scratch_f, 0, false);
-                            emit_load_imm(0, 217);                // SYS_FORMAT_F32
-                            emit_mov_arg(3, self_f, false);       // arg1: f32 bits
-                            emit_mov_arg(1, scratch_f, false);    // arg2: buf
-                            emit_opcode(0xCD); emit_byte(0x80);
+                            emit_mov_arg(0, self_f, false);       // arg0: f32 bits
+                            emit_mov_arg(1, scratch_f, false);    // arg1: buf VM addr
+                            emit_load_imm(6, static_cast<uint32_t>(ext_it2->second));
+                            emit_opcode(0xCD); emit_byte(0x81);
                             for (auto rit = live_regs_f.rbegin(); rit != live_regs_f.rend(); ++rit) {
                                 emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
                             }
@@ -1965,7 +1972,6 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             }
                             break;
                         }
-                        auto ext_it2 = extern_ids_.find(expr.builtin_method);
                         if (ext_it2 != extern_ids_.end()) {
                             std::vector<int> live_regs2 = collect_saved_regs();
                             for (int reg : live_regs2) {
@@ -1985,7 +1991,10 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             const bool to_string_form =
                                 expr.builtin_method.size() > 10 &&
                                 expr.builtin_method.rfind(".to_string") ==
-                                    expr.builtin_method.size() - 10;
+                                    expr.builtin_method.size() - 10 &&
+                                expr.left->left->expr_type &&
+                                expr.left->left->expr_type->name != "f32" &&
+                                expr.left->left->expr_type->name != "f64";
                             if (to_string_form) {
                                 // scratch = SYS_ALLOC(16)
                                 emit_load_imm(3, 16);

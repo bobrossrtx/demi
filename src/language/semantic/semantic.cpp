@@ -235,12 +235,22 @@ SemanticAnalyzer::SemanticAnalyzer() {
         builtin_methods_["u32.to_string"] = std::move(m);
         builtin_methods_["u64.to_string"] = std::move(m);
         builtin_methods_["int.to_string"] = std::move(m);
-        // float receivers format through the VM's SYS_FORMAT_F32 (the
-        // codegen lowers this method to the syscall, not the extern).
-        builtin_methods_["f32.to_string"] = std::move(m);
-        builtin_methods_["f64.to_string"] = std::move(m);
-        builtin_methods_["float.to_string"] = std::move(m);
-        builtin_methods_["double.to_string"] = std::move(m);
+        // float receivers: dispatched to the stdlib's io_f32_to_str (an
+        // ABI-block caller with an integer-part fallback for native
+        // builds). m was moved-from above, so re-register each entry from
+        // a fresh copy — a moved-from std::string leaves the later
+        // entries with empty symbol/library fields.
+        auto float_method = [this, &str_t]{
+            BuiltinMethod fm;
+            fm.return_type = str_t();
+            fm.library = "stdlib";
+            fm.symbol = "io_f32_to_str";
+            return fm;
+        };
+        builtin_methods_["f32.to_string"] = float_method();
+        builtin_methods_["f64.to_string"] = float_method();
+        builtin_methods_["float.to_string"] = float_method();
+        builtin_methods_["double.to_string"] = float_method();
     }
 }
 

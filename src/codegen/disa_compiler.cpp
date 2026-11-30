@@ -2790,6 +2790,9 @@ void DISAToX86Compiler::emit_int80_runtime() {
     auto label_array_set = encoder.create_label();
     auto label_array_len = encoder.create_label();
     auto label_sys_alloc = encoder.create_label();
+    auto label_format_f32 = encoder.create_label();
+    encoder.emit_cmp_reg_imm32(X86Register::R11, 217);
+    encoder.emit_jz_label(label_format_f32);
     encoder.emit_cmp_reg_imm32(X86Register::R11, 207);
     encoder.emit_jz_label(label_print_int);
     encoder.emit_cmp_reg_imm32(X86Register::R11, 208);
@@ -3256,6 +3259,38 @@ void DISAToX86Compiler::emit_int80_runtime() {
     encoder.emit_mov_mem_reg(X86Register::R10, arg_slot_offset(0), X86Register::RAX);
     encoder.emit_jmp_label(label_done);
 
+    // SYS_FORMAT_F32 (217): native v1 — write a placeholder notice and
+    // return the length. Full float formatting runs on the VM target (the
+    // VM's syscall handler formats via snprintf); the native INT80 runtime
+    // has no libc access. The .so's io_f32_to_str provides the int-part
+    // fallback when called with r14 = NULL.
+    encoder.bind_label(label_format_f32);
+    {
+        using R = X86Register;
+        static const char msg[] = "<float>";
+        encoder.emit_mov_reg_mem(R::RAX, R::R10, arg_slot_offset(2));  // buf
+        encoder.emit_sub_reg_imm32(X86Register::RSP, 16);
+        for (size_t i = 0; i < sizeof(msg) - 1; i += 8) {
+            uint64_t chunk = 0;
+            for (size_t b = 0; b < 8 && i + b < sizeof(msg) - 1; ++b) {
+                chunk |= static_cast<uint64_t>(
+                    static_cast<uint8_t>(msg[i + b])) << (8 * b);
+            }
+            encoder.emit_mov_reg_imm64(R::R13, chunk);
+            encoder.emit_mov_mem_reg(X86Register::RSP, static_cast<int32_t>(i),
+                                     X86Register::R13);
+        }
+        encoder.emit_mov_reg_imm32(X86Register::RAX, 1);   // SYS_write
+        encoder.emit_mov_reg_imm32(X86Register::RDI, 2);   // fd = stderr
+        encoder.emit_mov_reg_reg(X86Register::RSI, X86Register::RSP);
+        encoder.emit_mov_reg_imm32(X86Register::RDX, sizeof(msg) - 1);
+        encoder.emit_syscall();
+        // return the length (the caller's buffer keeps whatever it holds)
+        encoder.emit_mov_reg_mem(X86Register::RAX, R::R10, arg_slot_offset(2));
+        encoder.emit_mov_reg_imm32(R::RCX, static_cast<uint32_t>(sizeof(msg) - 1));
+        encoder.emit_mov_mem_reg(X86Register::R10, arg_slot_offset(0), X86Register::RCX);
+        encoder.emit_add_reg_imm32(X86Register::RSP, 16);
+    }
     encoder.bind_label(label_done);
     encoder.emit_pop_reg(X86Register::R15);
     encoder.emit_pop_reg(X86Register::R14);

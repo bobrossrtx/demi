@@ -369,16 +369,124 @@ io_rch_eof:
     ADD RSP, 16
     RET
 
+.global io_f32_to_str
+io_f32_to_str:
+    ; rdi = the f32 bit pattern (receiver), rsi = the caller's VM-space
+    ; scratch buf (SYS_ALLOC'd, 16 bytes). The result string is written
+    ; into the scratch and the VM address is returned, matching the
+    ; text_str_from_int contract.
+    CMP R14, 0
+    JE io_f32_fb
+    MOV R10, [R14+8]        ; format fn: (uint32 bits, char* buf, size_t n)
+    TEST R10, R10
+    JE io_f32_fb
+    MOV RDI, RDI            ; bits (arg 1)
+    ADD RSI, R15            ; buf VM -> host
+    MOV RDX, 16             ; capacity (SYS_ALLOC'd 16)
+    MOV R12, RSI            ; buf host — callee-saved; RSI/RCX die in
+                            ; the C call
+    PUSH RAX                ; align: entry has rsp%16==8; push makes the
+                            ; call site %16==0 as System V requires for
+                            ; calls into C (snprintf uses aligned SSE)
+    CALL R10
+    MOV R13, RAX            ; save the formatter's byte count first — the
+                            ; POP below restores the pre-call RAX junk
+    POP RAX
+    MOV byte [R12 + R13], 0 ; NUL after the written digits
+    MOV RAX, R12
+    SUB RAX, R15            ; buf VM address (the string)
+    RET
+io_f32_fb:
+    ; No engine ABI block (native blob, r14 = NULL): format the integer
+    ; part + ".0" into the caller's SYS_ALLOC'd 16-byte scratch (rsi =
+    ; its VM address; the result is VM-space like text_str_from_int).
+    ; rdi = the f32 bits (the high 32 bits may carry garbage from the
+    ; native LOAD — mask to 32 bits). r8 = scratch cursor.
+    MOV RAX, RDI            ; bits
+    SHL RAX, 32             ; the DASM widens 32-bit MOV reg,reg to 64
+    SHR RAX, 32             ; bits — mask the high half via shifts
+    MOV R8, RSI             ; buf VM address
+    ADD R8, R15             ; buf host
+    MOV R9, R8              ; fill pointer
+    MOV byte [R9], 0        ; safety NUL
+    TEST RAX, RAX
+    JNS io_f32_fb_pos
+    MOV byte [R9], 45       ; '-'
+    INC R9
+    AND RAX, 0x7FFFFFFF
+io_f32_fb_pos:
+    MOV RCX, RAX
+    SHR RCX, 23
+    AND ECX, 0xFF
+    SUB ECX, 127
+    JLE io_f32_fb_frac0     ; unbiased <= 0: integer part is 0
+    MOV RDX, RAX
+    AND RDX, 0x7FFFFF
+    OR RDX, 0x800000
+    MOV R10, RCX
+    SUB R10, 23
+    JGE io_f32_fb_sh_ok     ; unbiased >= 23: int part = mant << (e-23)
+    ; 0 <= unbiased < 23: int part = mant >> (23 - unbiased)
+    NEG R10                 ; r10 = 23 - unbiased (1..23)
+    MOV R11, 0
+io_f32_fb_shr_loop:
+    CMP R11, R10
+    JGE io_f32_fb_sh_done   ; int part complete — join the digit setup
+    SHR RDX, 1
+    INC R11
+    JMP io_f32_fb_shr_loop
+io_f32_fb_sh_ok:
+    CMP R10, 32
+    JL io_f32_fb_shl_ok
+    MOV R10, 32             ; saturate: huge exponents overflow the scratch
+io_f32_fb_shl_ok:
+    MOV R11, 0              ; shift counter (r11 is caller-saved here)
+io_f32_fb_sh_loop:
+    CMP R11, R10
+    JGE io_f32_fb_sh_done
+    SHL RDX, 1
+    INC R11
+    JMP io_f32_fb_sh_loop
+io_f32_fb_sh_done:
+    ; decimal digits of RDX, filled right-to-left from buf+15
+    MOV RAX, RDX
+    LEA R9, [R8+15]         ; reverse-fill end (host)
+    MOV R10, 10
+io_f32_fb_digits:
+    XOR RDX, RDX
+    DIV R10
+    ADD DL, 48
+    DEC R9
+    MOV [R9], DL
+    TEST RAX, RAX
+    JNZ io_f32_fb_digits
+    MOV byte [R8+15], 0     ; NUL after the digit run ends the copy
+                            ; (the run is copied forward toward the front)
+    ; move the digit run down to the sign position
+io_f32_fb_move:
+    MOV AL, [R9]
+    MOV byte [R8], AL
+    TEST AL, AL
+    JZ io_f32_fb_nul        ; copied the NUL — done
+    INC R8
+    INC R9
+    JMP io_f32_fb_move
+io_f32_fb_frac0:
+    MOV byte [R8], 48       ; '0' — integer part is zero
+    INC R8
+io_f32_fb_nul:
+    MOV byte [R8], 46       ; '.'
+    MOV byte [R8+1], 48     ; '0'
+    MOV byte [R8+2], 0
+io_f32_fb_ret:
+    MOV RAX, RSI            ; the string = the caller's scratch (VM)
+    RET
+
 .data
 stdlib_nl:  DB 10, 0
 stdlib_numbuf: DB 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
                DB 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
-               DB 0,0,0,0,0,0,0,0  ; 40 bytes: the i64 path writes its
-                            ; NUL at base+32; RESB lands in .bss which the
-                            ; DASM ELF writer does not map (memsz gap) —
-                            ; initialized DBs land in .data (mapped)
+               DB 0,0,0,0,0,0,0,0
+io_f32_buf: RESB 48
 console_true:  DB 116, 114, 117, 101, 0      ; "true"
 console_false: DB 102, 97, 108, 115, 101, 0  ; "false"
-
-; console.read_char() -> the next raw byte from stdin, or -1 on EOF.
-; One read(2) of 1 byte; no newline handling (raw).
