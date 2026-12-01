@@ -153,7 +153,12 @@ bool is_jump_imm32(uint8_t op) {
     }
 }
 
-// Operand layout of the 2-register ALU family (op reg1 reg2).
+// Operand layout groups.
+// 3-byte ALU: op reg1 reg2 (legacy 0x10-0x1F family + extended-register ops,
+// plus CMP64/INC64/DEC64/NOT64 which the assembler emits as 2-reg forms —
+// the debugger decodes what the assembler actually emits, byte-verified:
+//   CMP R9, R5 (extended) → 5C 09 0F (CMP64 R9, R15? — 3 bytes, 2 operands)
+//   INC R9 (extended)     → 5D 09       (INC64 R9, 2 bytes)
 bool is_2reg_opcode(uint8_t op) {    switch (static_cast<Opcode>(op)) {
         case Opcode::ADD: case Opcode::SUB:
         case Opcode::MOV: case Opcode::CMP:
@@ -161,15 +166,36 @@ bool is_2reg_opcode(uint8_t op) {    switch (static_cast<Opcode>(op)) {
         case Opcode::AND: case Opcode::OR:
         case Opcode::XOR: case Opcode::SHL:
         case Opcode::SHR: case Opcode::MOD:
-        case Opcode::ADD64: case Opcode::SUB64:
-        case Opcode::MOV64: case Opcode::MUL64:
-        case Opcode::DIV64: case Opcode::AND64:
-        case Opcode::OR64: case Opcode::XOR64:
-        case Opcode::SHL64: case Opcode::SHR64:
-        case Opcode::CMP64: case Opcode::MOD64:
         case Opcode::MOVEX: case Opcode::ADDEX:
         case Opcode::SUBEX: case Opcode::MULEX:
         case Opcode::DIVEX: case Opcode::CMPEX:
+        case Opcode::CMP64: case Opcode::ADD64:
+        case Opcode::SUB64: case Opcode::MOV64:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// 4-byte ALU: op dst src1 src2. The 0x50-0x5F family is NOT uniform — the
+// assembler/handlers split per-mnemonic (byte-verified against the emitted
+// hex and each handler's operand reads):
+//   4-byte (enc_alu_3reg, handlers read pc+1/+2/+3):
+//     MUL64 0x54, DIV64 0x55, AND64 0x56, OR64 0x57, XOR64 0x58, MOD64 0x5F
+//   3-byte 2-reg (enc_alu_2reg, handlers read pc+1/+2):
+//     ADD64 0x50, SUB64 0x51, MOV64 0x52, CMP64 0x5C
+//   3-byte reg+imm8 (enc_shift, handler reads pc+1 reg, pc+2 imm8):
+//     SHL64 0x5A, SHR64 0x5B
+//   other: LOAD_IMM64 0x53 (10B), INC64 0x5D / DEC64 0x5E / NOT64 (2B via
+//     enc_single_reg) — handled in their own branches.
+bool is_3reg_opcode(uint8_t op) {
+    switch (op) {
+        case 0x54:  // MUL64
+        case 0x55:  // DIV64
+        case 0x56:  // AND64
+        case 0x57:  // OR64
+        case 0x58:  // XOR64
+        case 0x5F:  // MOD64
             return true;
         default:
             return false;
@@ -199,7 +225,24 @@ size_t format_instruction(const std::vector<uint8_t>& program, uint32_t addr,
     }
     oss << name;
     size_t len = 1;
-    if (is_2reg_opcode(op) && addr + 2 < program.size()) {
+    if (op == static_cast<uint8_t>(Opcode::LOAD_IMM64) &&
+        addr + 9 < program.size()) {
+        // op + reg + imm64 (10 bytes). Must be checked before the 3-reg
+        // family: 0x53 sits inside the 0x50-0x5F range.
+        const uint64_t imm = program[addr + 2] |
+            (uint64_t(program[addr + 3]) << 8) | (uint64_t(program[addr + 4]) << 16) |
+            (uint64_t(program[addr + 5]) << 24) | (uint64_t(program[addr + 6]) << 32) |
+            (uint64_t(program[addr + 7]) << 40) | (uint64_t(program[addr + 8]) << 48) |
+            (uint64_t(program[addr + 9]) << 56);
+        oss << " " << register_name(program[addr + 1]) << ", 0x" << std::hex
+            << imm;
+        len = 10;
+    } else if (is_3reg_opcode(op) && addr + 3 < program.size()) {
+        oss << " " << register_name(program[addr + 1]) << ", "
+            << register_name(program[addr + 2]) << ", "
+            << register_name(program[addr + 3]);
+        len = 4;
+    } else if (is_2reg_opcode(op) && addr + 2 < program.size()) {
         oss << " " << register_name(program[addr + 1]) << ", "
             << register_name(program[addr + 2]);
         len = 3;
@@ -224,7 +267,10 @@ size_t format_instruction(const std::vector<uint8_t>& program, uint32_t addr,
                op == static_cast<uint8_t>(Opcode::POP) ||
                op == static_cast<uint8_t>(Opcode::INC) ||
                op == static_cast<uint8_t>(Opcode::DEC) ||
-               op == static_cast<uint8_t>(Opcode::NOT)) {
+               op == static_cast<uint8_t>(Opcode::NOT) ||
+               op == static_cast<uint8_t>(Opcode::INC64) ||
+               op == static_cast<uint8_t>(Opcode::DEC64) ||
+               op == static_cast<uint8_t>(Opcode::NOT64)) {
         if (addr + 1 < program.size()) {
             oss << " " << register_name(program[addr + 1]);
             len = 2;
@@ -538,6 +584,17 @@ void CliDebugger::cmd_step(const std::string& args) {
                       << std::hex << cpu_.get_pc() << std::dec << "\n";
             print_registers();
             return;
+        }
+        // Per-instruction trace for multi-step so each executed instruction
+        // is visible (single step prints the full context below).
+        if (n > 1) {
+            std::string text;
+            const uint32_t pc_before = cpu_.get_pc();
+            // step_once already advanced PC; re-format the *previous*
+            // instruction by walking back is unreliable — instead show the
+            // completed step count and current PC line.
+            std::cout << "step " << (i + 1) << ": PC=0x" << std::hex
+                      << cpu_.get_pc() << std::dec << "\n";
         }
     }
     print_context();
