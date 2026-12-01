@@ -197,6 +197,10 @@ $(TEST_TARGET): $(LIB_OBJS) $(TEST_OBJS) $(FMT_OBJS) | $(BIN_DIR)
 $(ASSEMBLER_TEST_TARGET): $(filter $(BUILD_DIR)/assembler/%,$(LIB_OBJS)) \
                           $(filter $(BUILD_DIR)/debug/%,$(LIB_OBJS)) \
                           $(BUILD_DIR)/language/diagnostics.o \
+                          $(filter $(BUILD_DIR)/engine/%,$(LIB_OBJS)) \
+                          $(BUILD_DIR)/codegen/disa_compiler.o \
+                          $(BUILD_DIR)/codegen/x86_encoder.o \
+                          $(BUILD_DIR)/codegen/register_allocator.o \
                           $(filter $(BUILD_DIR)/test/test_assembler%,$(TEST_OBJS)) \
                           $(FMT_OBJS) | $(BIN_DIR)
 	@echo "🔗 Linking assembler test..."
