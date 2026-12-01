@@ -173,20 +173,20 @@ docs/
 
 ## 📊 Current Project Status
 
-**Phase**: Stage 3 - Native code generation and language frontend  
-**Focus**: Stabilizing native x86-64 compilation while expanding higher-level tooling
+**Phase**: Demi language frontend expansion  
+**Focus**: Stdlib, exceptions, and native codegen coverage on top of the working language
 
 ### Implementation Status
 
-- ✅ **Core Backend**: Complete (134-register VM, assembler, debugger, and test framework)
-- ✅ **Opcode Expansion**: Core SIMD/FPU/MMX/AVX surfaces implemented in the backend
+- ✅ **Core Backend**: Complete (138-register VM, assembler, debugger, and test framework)
+- ✅ **Opcode Expansion**: Core SIMD/FPU surfaces dispatched; MMX/AVX handlers registered but not on the dispatch path
 - ✅ **Native Codegen**: x86-64 ELF output functional, including x87 FPU showcase coverage
-- 🔄 **Demi Language**: Planned future frontend work
+- 🔄 **Demi Language**: Frontend working; expanding (stdlib, exceptions, classes)
 
 ### Key Metrics
 
-- **Opcodes**: 133 implemented / 157 defined (85%)
-- **Registers**: 134 (x86-64 style architecture)
+- **Opcodes**: 158 dispatchable / 256 defined (see `docs/reference/OPCODE_STATUS.md`)
+- **Registers**: 138 (x86-64 style architecture)
 - **Tests**: Run `./bin/demi-engine-debug -t` (unit) and `./bin/demi-engine-debug -at` (assembly) for current counts; both target 0 failures
 
 ---
@@ -204,16 +204,17 @@ docs/
 
 | Document                      | Status     | Last Updated |
 | ----------------------------- | ---------- | ------------ |
-| README.md                     | ✅ Current | 2026-11-05   |
-| reference/QUICK_REFERENCE.md  | ✅ Current | 2026-11-05   |
-| reference/FPU_REFERENCE.md    | ✅ Current | 2026-11-05   |
-| reference/SIMD_REFERENCE.md   | ✅ Current | 2026-11-05   |
-| development/FUTURE_OPCODES.md | ✅ Current | 2026-11-05   |
-| testing/\*                    | ✅ Current | 2026-11-05   |
-| codebase/\*                   | ✅ Current | 2026-11-05   |
-| usage/\*                      | ✅ Current | 2026-11-05   |
+| README.md                     | ✅ Current | 2026-12-01   |
+| reference/*                   | ✅ Current | 2026-12-01   |
+| reference/opcode_edgecases.md | 🟡 Snapshot | 2026-01-28   |
+| development/README.md         | ✅ Current | 2026-12-01   |
+| development/* (planning)      | ✅ Current | 2026-11/12   |
+| development/* (bannered)      | 🟡 Historical | varies    |
+| testing/*                     | ✅ Current | 2026-12-01   |
+| codebase/*                    | ✅ Current | 2026-12-01   |
+| usage/*                       | ✅ Current | 2026-12-01   |
 
 ---
 
-**Last Updated**: November 5, 2026  
-**Documentation Version**: 2.1 (Reorganized structure)
+**Last Updated**: December 1, 2026  
+**Documentation Version**: 2.2 (Alpha-release accuracy pass)

@@ -1,7 +1,8 @@
 # Demi Language Frontend — Architectural Proposal
 
-**Date:** 2026-07-09  
-**Status:** Proposal / Design Phase — decisions locked
+**Date:** 2026-07-09 (design) / 2026-12-01 (status)  
+**Status:** Implemented — REPL (`-i`) and native compilation (`-o`) working;
+this document remains the design reference
 
 ---
 
@@ -38,7 +39,7 @@ Source → Lexer → Parser → AST → IRProgram → Backend → Output
 ```
 
 Key assets:
-- **Demi VM**: 134 registers (R0-R133), FPU (23 ops), SIMD (8 ops), I/O subsystem, syscall dispatch
+- **Demi VM**: 138 registers (64-bit values), FPU (23 ops), SSE (26 ops), custom SIMD (8 ops), I/O subsystem, syscall dispatch
 - **IRProgram** (`ir.hpp`): sections, relocations, symbols, data records — target for codegen
 - **LoweringContext** (`lowering.hpp`): AST → IR translation (used by DASM)
 - **DISAToX86Compiler**: VM bytecode → native x86-64 JIT/AOT compilation

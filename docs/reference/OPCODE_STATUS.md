@@ -1,8 +1,9 @@
 # DemiEngine Opcode Implementation Status
 
-**Last Updated:** November 9, 2026  
+**Last Updated:** December 1, 2026  
 **Total Opcodes Defined:** 256  
-**Total Opcodes Dispatchable:** 249  
+**Total Opcodes Dispatchable:** 158 (measured: every byte value executed; anything that raises "Invalid opcode" does not dispatch)  
+**Total Opcodes Registered:** 221 handlers in the opcode registry — 63 of them are unreachable through the active dispatcher chain (AVX, MMX, string ops, SETcc, BT family, MULEX/DIVEX/CMPEX/PUSHEX/POPEX)  
 **Total Opcodes Reserved:** 0 (all byte values assigned; 0xDE=LEA_RODATA, 0xDF=WIDE)  
 
 ---
@@ -22,24 +23,27 @@
 
 | Category | Defined | Dispatchable | Not Dispatchable | Completion % |
 |----------|---------|-------------|------------------|--------------|
-| **Basic Operations** | 34 | 34 | 0 | 100% |
+| **Basic Operations** | 48 (0x00-0x2F) | 48 | 0 | 100% |
+| **Memory/IO + Data** | 20 (0x30-0x44) | 20 | 0 | 100% |
 | **64-bit Operations** | 16 | 16 | 0 | 100% |
-| **Extended Register Ops** | 10 | 10 | 0 | 100% |
-| **CPU Mode Control** | 4 | 4 | 0 | 100% |
-| **SSE Operations** | 27 | 27 | 0 | 100% |
+| **Extended Register Ops** | 10 | 5 (MOVEX, ADDEX, SUBEX, LOADEX, STOREX) | 5 (MULEX, DIVEX, CMPEX, PUSHEX, POPEX) | 50% |
+| **CMOV family** | 16 | 0 (handlers registered, not dispatched) | 16 | 0% |
+| **CPU Mode Control** | 4 | 3 (MODEFLAG raises Invalid opcode) | 1 | 75% |
+| **SSE Operations** | 26 | 26 | 0 | 100% |
+| **String ops (MOVSB..)** | 6 | 0 | 6 | 0% |
+| **Bit tests / SETcc / misc x86** | ~20 | 0 (BT/BTS/BTR/BTC/CMPXCHG/XADD/SAL/SAR/SBB/IDIV/IMUL, SETcc 0xEB-0xF6, XCHG, BSWAP, MOVSX, MOVZX, CMOVA/BE) | ~20 | 0% |
 | **FPU Operations** | 23 | 23 | 0 | 100% |
-| **AVX Operations** | 23 | 21 | 2 (VORPD, VXORPD) | 91% |
+| **AVX Operations** | 23 | 0 (handlers registered, not dispatched) | 23 | 0% |
 | **SIMD Vector Ops** | 8 | 8 | 0 | 100% |
-| **MMX Operations** | 11 | 6 | 5 (PSUBD, PCMPEQB/W/D, EMMS) | 55% |
-| **Misc/System** | 98 | 98 | 0 | 100% |
-| **TOTAL** | **256** | **249** | **7** | **97%** |
+| **MMX Operations** | 11 | 0 (handlers registered, not dispatched) | 11 | 0% |
+| **System** | INT, IRET, SYSCALL, SYSENTER, CPUID, RDTSC, DEBUG(exception family), WIDE, LEA_RODATA | 9 | 0 | 100% |
+| **TOTAL** | **256** | **158** | **98** | **62%** |
 
 ### Test Coverage
 
-- **Unit Tests:** 403 passing
-- **Assembly Tests:** 544 passing
-- **Total Tests:** 947 passing (100% pass rate)
-- **Coverage:** All 249 dispatchable opcodes have test coverage
+- **Unit Tests:** 414 passing (`./bin/demi-engine-debug -t`)
+- **Assembly Tests:** 560 passing / 569 total (9 intentionally skipped; run the runner for live counts)
+- **Coverage:** every dispatchable opcode category has test coverage
 
 ---
 
@@ -115,7 +119,11 @@
 | LOADR | 0x41 | Load Register Indirect | Load via register address |
 | STORER | 0x43 | Store Register Indirect | Store via register address |
 
-### 64-bit Operations (13/16) - 81% Complete ⚠️
+### 64-bit Operations (16/16) - 100% Complete ✅
+
+All sixteen 64-bit opcodes dispatch and are covered by `tests/64bit/`
+and the inlined dispatcher (`opcode_dispatcher_inlined.cpp` casts 0x50-0x5F
+to dedicated handlers).
 
 | Opcode | Hex | Name | Status | Description |
 |--------|-----|------|--------|-------------|
@@ -126,30 +134,33 @@
 | MUL64 | 0x54 | 64-bit Multiply | ✅ | Multiply two 64-bit registers |
 | DIV64 | 0x55 | 64-bit Divide | ✅ | Divide two 64-bit registers |
 | AND64 | 0x56 | 64-bit AND | ✅ | Logical AND of 64-bit registers |
-| OR64 | 0x57 | 64-bit OR | ❌ Reserved | Logical OR of 64-bit registers |
-| XOR64 | 0x58 | 64-bit XOR | ❌ Reserved | Logical XOR of 64-bit registers |
-| NOT64 | 0x59 | 64-bit NOT | ❌ Reserved | Logical NOT of 64-bit register |
-| SHL64 | 0x5A | 64-bit Shift Left | ❌ Reserved | Shift 64-bit left by N bits |
-| SHR64 | 0x5B | 64-bit Shift Right | ❌ Reserved | Shift 64-bit right by N bits |
+| OR64 | 0x57 | 64-bit OR | ✅ | Logical OR of 64-bit registers |
+| XOR64 | 0x58 | 64-bit XOR | ✅ | Logical XOR of 64-bit registers |
+| NOT64 | 0x59 | 64-bit NOT | ✅ | Logical NOT of 64-bit register |
+| SHL64 | 0x5A | 64-bit Shift Left | ✅ | Shift 64-bit left by N bits |
+| SHR64 | 0x5B | 64-bit Shift Right | ✅ | Shift 64-bit right by N bits |
 | CMP64 | 0x5C | 64-bit Compare | ✅ | Compare two 64-bit registers |
 | INC64 | 0x5D | 64-bit Increment | ✅ | Increment 64-bit register |
 | DEC64 | 0x5E | 64-bit Decrement | ✅ | Decrement 64-bit register |
 | MOD64 | 0x5F | 64-bit Modulo | ✅ | Remainder of 64-bit division |
 
-### Extended Register Operations (7/10) - 70% Complete ⚠️
+Note: OR64/XOR64/NOT64/SHL64/SHR64 use a 4-byte encoding (`opcode dst src1 src2`),
+unlike the 3-byte form of the arithmetic 64-bit ops — see `src/engine/opcodes/or64.cpp`.
+
+### Extended Register Operations (5/10) - 50% Complete ⚠️
 
 | Opcode | Hex | Name | Status | Description |
 |--------|-----|------|--------|-------------|
 | MOVEX | 0x60 | Move Extended | ✅ | Move between R8-R15 registers |
 | ADDEX | 0x61 | Add Extended | ✅ | Add with R8-R15 registers |
 | SUBEX | 0x62 | Subtract Extended | ✅ | Subtract with R8-R15 registers |
-| MULEX | 0x63 | Multiply Extended | ❌ Reserved | Multiply with R8-R15 registers |
-| DIVEX | 0x64 | Divide Extended | ❌ Reserved | Divide with R8-R15 registers |
-| CMPEX | 0x65 | Compare Extended | ❌ Reserved | Compare R8-R15 registers |
+| MULEX | 0x63 | Multiply Extended | ❌ Registered, not dispatched | Multiply with R8-R15 registers |
+| DIVEX | 0x64 | Divide Extended | ❌ Registered, not dispatched | Divide with R8-R15 registers |
+| CMPEX | 0x65 | Compare Extended | ❌ Registered, not dispatched | Compare R8-R15 registers |
 | LOADEX | 0x66 | Load Extended | ✅ | Load to R8-R15 from memory |
 | STOREX | 0x67 | Store Extended | ✅ | Store R8-R15 to memory |
-| PUSHEX | 0x68 | Push Extended | ❌ Reserved | Push R8-R15 to stack |
-| POPEX | 0x69 | Pop Extended | ❌ Reserved | Pop from stack to R8-R15 |
+| PUSHEX | 0x68 | Push Extended | ❌ Registered, not dispatched | Push R8-R15 to stack |
+| POPEX | 0x69 | Pop Extended | ❌ Registered, not dispatched | Pop from stack to R8-R15 |
 
 ### CPU Mode Control (3/4) - 75% Complete ⚠️
 
@@ -158,9 +169,9 @@
 | MODE32 | 0x70 | Switch to 32-bit | ✅ | Enable 32-bit mode |
 | MODE64 | 0x71 | Switch to 64-bit | ✅ | Enable 64-bit mode |
 | MODECMP | 0x72 | Mode Compare | ✅ | Compare current CPU mode |
-| MODEFLAG | 0x73 | Mode Flag | ❌ Reserved | Set mode flag in RFLAGS |
+| MODEFLAG | 0x73 | Mode Flag | ❌ Registered, not dispatched | Set mode flag in RFLAGS |
 
-### SSE Operations (27/27) - 100% Complete ✅
+### SSE Operations (26/26) - 100% Complete ✅
 
 **Packed Single-Precision (128-bit)**
 
@@ -270,115 +281,85 @@
 
 ---
 
-## Unimplemented Opcodes
+## Unimplemented / Non-Dispatching Opcodes
 
-### AVX Remaining (2 of 23) - Partial Phase 4 🔜
+Every opcode below either has no handler or has a handler that the active
+dispatcher chain never reaches. "Registered, not dispatched" means a handler
+exists in `opcode_registry.cpp` (the registry is used by the unified
+dispatcher, which is compiled but not called — `CPU::execute` calls
+`dispatch_opcode_inlined_optimized`), but the inlined dispatcher falls
+through to the consolidated switch, which does not handle it, so executing
+the byte raises "Invalid opcode".
 
-| Opcode | Hex | Name | Description | Priority |
-|--------|-----|------|-------------|----------|
-| VORPD | 0xD2 | AVX OR PD | Logical OR of packed doubles | Low |
-| VXORPD | 0xD3 | AVX XOR PD | Logical XOR of packed doubles | Low |
+### AVX (0xC0-0xDF except 0xCD INT / 0xCF IRET / 0xD4-0xDB custom SIMD) 🔜
 
-**Why these are not dispatched:**
-- Defined in the enum but no handler registered in any dispatcher
-- Can be emulated using two SSE operations
+Handlers `handle_VADDPS` … `handle_VSQRTPD` are registered (0xC0-0xCC,
+0xCE, 0xD0-0xD1, 0xDC, 0xDD) but never dispatched.
 
-### MMX Remaining (5 of 11) - Partial Phase 4 🔜
+**Status**: Registered, not dispatched
+**Use Case**: 256-bit vector operations (AVX)
 
-| Opcode | Hex | Name | Description | Priority |
-|--------|-----|------|-------------|----------|
-| PSUBD | 0xE6 | Subtract Packed DWords | Subtract 2×32-bit integers | Low |
-| PCMPEQB | 0xE7 | Compare Bytes Equal | Compare 8×8-bit for equality | Low |
-| PCMPEQW | 0xE8 | Compare Words Equal | Compare 4×16-bit for equality | Low |
-| PCMPEQD | 0xE9 | Compare DWords Equal | Compare 2×32-bit for equality | Low |
-| EMMS | 0xEA | Empty MMX State | Clear MMX/FPU state | Low |
+### MMX (0xE0-0xEA) 🔜
 
-**Why these are not dispatched:**
-- Defined in the enum but no handler registered in any dispatcher
-- Legacy technology (superseded by SSE/SSE2)
-- Limited practical use in modern code
-- 64-bit MM registers overlap with FPU stack
-- Lower priority than SSE/AVX
+Handlers `handle_MMX_ADD/SUB/MUL/AND/OR/XOR` are registered for 0xE0-0xE5;
+0xE6-0xEA (PSUBD, PCMPEQB/W/D, EMMS) have no handler at all. None dispatch.
 
-### 64-bit Missing Operations (0/5) - Planned for Phase 3 🎯
+**Status**: Registered (0xE0-0xE5) / no handler (0xE6-0xEA), none dispatched
+**Use Case**: Multimedia/integer SIMD operations (legacy)
 
-| Opcode | Hex | Name | Description | Priority |
-|--------|-----|------|-------------|----------|
-| OR64 | 0x57 | 64-bit OR | Logical OR of 64-bit registers | High |
-| XOR64 | 0x58 | 64-bit XOR | Logical XOR of 64-bit registers | High |
-| NOT64 | 0x59 | 64-bit NOT | Logical NOT of 64-bit register | High |
-| SHL64 | 0x5A | 64-bit Shift Left | Shift 64-bit left by N bits | High |
-| SHR64 | 0x5B | 64-bit Shift Right | Shift 64-bit right by N bits | High |
+### Extended Register Missing (MULEX 0x63, DIVEX 0x64, CMPEX 0x65, PUSHEX 0x68, POPEX 0x69) 🎯
 
-**Why these are high priority:**
-- Complete the 64-bit instruction set
-- Simple to implement (similar to 32-bit versions)
-- Required for comprehensive 64-bit support
-- Target: Q1 2026
+**Status**: Registered, not dispatched
+**Why**: The inlined dispatcher only routes 0x60-0x62 and 0x66-0x67 to
+handlers; the consolidated switch has no cases for the other five.
 
-### Extended Register Missing Operations (0/3) - Planned for Phase 3 🎯
+### MODEFLAG (0x73) 🎯
 
-| Opcode | Hex | Name | Description | Priority |
-|--------|-----|------|-------------|----------|
-| MULEX | 0x63 | Multiply Extended | Multiply with R8-R15 | Medium |
-| DIVEX | 0x64 | Divide Extended | Divide with R8-R15 | Medium |
-| CMPEX | 0x65 | Compare Extended | Compare R8-R15 | Medium |
-| PUSHEX | 0x68 | Push Extended | Push R8-R15 to stack | Medium |
-| POPEX | 0x69 | Pop Extended | Pop to R8-R15 | Medium |
+**Status**: Registered, not dispatched — raises "Invalid opcode 0x73".
 
-**Why these are medium priority:**
-- Complete extended register support
-- Simple implementations
-- Useful for register-heavy code
-- Target: Q1 2026
+### x86 fill-ins registered but not dispatched ⚠️
 
-### Other Reserved Opcodes (0/2)
+The assembler accepts these mnemonics (native codegen supports them), but
+the VM does not dispatch their bytecode: `BT` `BTS` `BTR` `BTC`
+`CMPXCHG` `XADD` `SAL` `SAR` `SBB` `IDIV` `IMUL` `MOVSX` `MOVZX` `XCHG`
+`BSWAP`, the `CMOV*` family (16 mnemonics), the string ops `MOVSB/W/D`,
+`STOSB/W/D`, `LODSB/W/D`, and the `SETcc` family (0xEB-0xF6).
 
-| Opcode | Hex | Name | Description | Priority |
-|--------|-----|------|-------------|----------|
-| DEBUG | 0x42 | Debug Directive | Runtime debugging (print, break, dump) | Low |
-| MODEFLAG | 0x73 | Mode Flag | Set mode flag in RFLAGS | Low |
+**Impact**: programs assembled for the VM that use these mnemonics fail at
+runtime with "Invalid opcode". They work when compiled to native code with
+`-o` (the DASM x86/x64 backends emit real x86). Running them in the VM
+requires hand-registering dispatch entries.
 
----
+### DEBUG (0x42) — repurposed ⚠️
+
+Opcode 0x42 is now the **exception family** (THROW/TRY_PUSH/TRY_POP) used by
+the Demi language's throw/try/catch. The 14 assembler debug directives
+(`.print`, `.dump`, `.memdump`, …) still emit opcode 0x42 with sub-opcode
+bytes, so using them in VM mode raises
+`THROW: invalid exception object address` instead of performing the debug
+action. Avoid debug directives in VM-mode programs until the assembler emits
+a different opcode for them (native compilation skips them entirely).
 
 ## Opcode Roadmap
 
-### Phase 3 (Q1 2026) - Core Completion 🎯
+### Phase 3 — Core completion 🎯 (High priority)
 
-**Priority: High**
+1. Dispatch the five extended-register ops (MULEX, DIVEX, CMPEX, PUSHEX, POPEX)
+   — handlers already exist, only dispatcher cases are missing.
+2. Dispatch MODEFLAG (0x73) — trivial.
+3. Move the AVX and MMX handlers onto the active dispatch path (they exist and
+   are tested at the registry level).
 
-1. Complete 64-bit operations (5 opcodes):
-   - OR64, XOR64, NOT64, SHL64, SHR64
-   
-2. Complete extended register operations (5 opcodes):
-   - MULEX, DIVEX, CMPEX, PUSHEX, POPEX
+**Estimated effort:** small per-opcode (dispatcher cases + tests)
 
-**Estimated effort:** 1-2 weeks  
-**Impact:** Completes core instruction set for production use
+### Phase 4 — x86 fill-ins 🔜 (Medium priority)
 
-### Phase 4 (Q2-Q3 2026) - Advanced Features 🔜
+Dispatch the registered-but-unreachable string ops (MOVSB/W/D, STOSB/W/D,
+LODSB/W/D), SETcc family, BT/BTS/BTR/BTC, CMPXCHG, XADD, SAL/SAR, SBB,
+IDIV/IMUL, MOVSX/MOVZX, XCHG, BSWAP, and the CMOV family. All have handlers;
+all need dispatcher wiring plus assembly tests.
 
-**Priority: Medium-Low**
-
-1. AVX operations (23 opcodes):
-   - 256-bit SIMD operations
-   - Requires YMM register architecture
-   - Can be emulated with dual SSE ops initially
-
-2. MMX operations (11 opcodes):
-   - Legacy 64-bit SIMD
-   - Lower priority (superseded by SSE)
-
-3. System operations:
-   - DEBUG directive
-   - MODEFLAG
-
-**Estimated effort:** 2-3 weeks  
-**Impact:** Advanced SIMD capabilities, legacy compatibility
-
-### Phase 5 (Q4 2026+) - Future Expansion 🌟
-
-**Priority: Low**
+### Phase 5 — Future expansion 🌟 (Low priority)
 
 1. AVX-512 operations (512-bit SIMD)
 2. ARM NEON operations (cross-platform)
@@ -389,28 +370,30 @@
 ## Quick Statistics
 
 ```
-✅ Dispatchable: 249 opcodes (97%)
-   - Basic: 34 (100%)
-   - Memory/IO: 10 (100%)
-   - Data: 3 (100%)
+✅ Dispatchable: 158 opcodes (62%)
+   - Basic (0x00-0x2F): 48 (100%)
+   - Memory/IO/Data (0x30-0x44): 20 (100%)
    - 64-bit: 16 (100%)
-   - Extended: 10 (100%)
-   - Mode: 4 (100%)
-   - SSE: 27 (100%)
+   - Extended regs: 5 of 10
+   - Mode: 3 of 4
+   - SSE: 26 (100%)
    - FPU: 23 (100%)
-   - AVX: 21 (91%)
-   - SIMD: 8 (100%)
-   - MMX: 6 (55%)
-   - System/Misc: 85 (100%)
+   - Custom SIMD: 8 (100%)
+   - System (INT/IRET/SYSCALL/.../WIDE/exceptions): 9
 
-❌ Not Dispatchable: 7 opcodes (3%)
-   - AVX: 2 (VORPD, VXORPD)
-   - MMX: 5 (PSUBD, PCMPEQB/W/D, EMMS)
+❌ Not Dispatchable: 98 opcodes (38%)
+   - AVX: 17 registered handlers unreachable
+   - MMX: 6 registered + 5 undefined, all unreachable
+   - Extended regs: 5 (MULEX/DIVEX/CMPEX/PUSHEX/POPEX)
+   - String ops, SETcc, BT family, CMOV family, x86 fill-ins: ~60
+   - MODEFLAG: 1
 
-📊 Test Coverage: 947 tests (100% pass rate)
-   - Unit tests: 403
-   - Assembly tests: 544
+📊 Test Coverage: 414 unit + 560 assembly (0 failing; 9 skipped by design)
 ```
+
+To re-measure the dispatchable count, execute every byte value as
+`OP R0, R1 ... HALT` bytecode via `-H` and count "Invalid opcode" results;
+`src/config.hpp` OPCODES_DISPATCHABLE records the last measurement.
 
 ---
 
@@ -418,12 +401,19 @@
 
 ### Adding New Opcodes
 
-1. **Define in enum** (`src/engine/cpu.hpp`)
+1. **Define in enum** (`src/assembler/opcodes.hpp`) and register a handler
+   in `src/engine/opcodes/opcode_registry.cpp`
 2. **Create opcode file** (`src/engine/opcodes/<name>.hpp` or `.cpp`)
-3. **Add dispatcher case** (`src/engine/opcodes/opcodes_consolidated.cpp`)
-4. **Write unit tests** (`src/test/test.cpp`)
+3. **Add a dispatcher case in BOTH active paths**:
+   `src/engine/opcodes/opcode_dispatcher_inlined.cpp` (the computed-goto
+   dispatcher `CPU::execute` actually uses) and, if not handled there,
+   `src/engine/opcodes/opcodes_consolidated.cpp` (its fallback). A registry
+   entry alone is NOT reachable at runtime.
+4. **Write unit tests** (`src/test/`)
 5. **Write assembly tests** (`tests/<category>.test.asm`)
-6. **Update documentation** (this file and `QUICK_REFERENCE.md`)
+6. **Verify with raw bytecode** that the opcode no longer raises
+   "Invalid opcode", then update documentation (this file,
+   `QUICK_REFERENCE.md`, and `OPCODES_DISPATCHABLE` in `src/config.hpp`)
 
 ### Testing Requirements
 
@@ -435,6 +425,6 @@ Every new opcode must have:
 
 ---
 
-**Last Updated:** January 28, 2026  
+**Last Updated:** December 1, 2026  
 **Maintainer:** Demi Development Team  
 **See Also:** [QUICK_REFERENCE.md](QUICK_REFERENCE.md), [opcode_edgecases.md](opcode_edgecases.md)

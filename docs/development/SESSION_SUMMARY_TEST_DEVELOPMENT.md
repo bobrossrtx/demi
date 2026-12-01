@@ -1,5 +1,9 @@
 # Test Development Session Summary
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 **Date**: October 10, 2025
 
 ## Overview

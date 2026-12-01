@@ -67,4 +67,8 @@ time. The sandbox-specific coverage includes:
 - VirtualFileSystem + VirtualDisk integration tests (category `vfs`)
 - 4 end-to-end sandbox tests, run with
   `./bin/demi-engine-debug --sandbox -at tests/sandbox_e2e.test.asm`
+- 2 VirtualDisk integration tests, run with
+  `./bin/demi-engine-debug --sandbox -at tests/vdisk_integration.test.asm`
+  (these exercise the persistent `.vfs` container: sandboxed SYS_OPEN returns
+  a synthetic fd >= 1000, SYS_CLOSE on it returns 0)
 - Example programs in `examples/x64/syscalls/` demonstrate real file I/O

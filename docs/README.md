@@ -22,7 +22,9 @@
 | **Support** | [Troubleshooting](usage/TROUBLESHOOTING.md) | Common issues and solutions |
 | | [Networking](usage/NETWORKING.md) | Socket access from compiled programs |
 | | [Real Syscalls](usage/REAL_SYSCALLS.md) | INT 0x80 host syscall bridge |
+| | [Syscalls & Interrupts Status](usage/SYSCALLS_AND_INTERRUPTS_STATUS.md) | Syscall/interrupt coverage |
 | | [Embedding API](usage/EMBEDDING_API.md) | Hosting the engine in other applications |
+| | [Diagnostic Codes](reference/ERROR_CODES.md) | Demi language error/warning codes |
 | | [Contributing](../CONTRIBUTING.md) | Development guidelines |
 
 ## Directory Structure
@@ -88,7 +90,7 @@ docs/
 **Phase**: Native code generation and language frontend
 **Test results**: Run `./bin/demi-engine-debug -t` (unit) and `./bin/demi-engine-debug -at` (assembly) for current counts; both report 0 failures
 
-- Backend: 134 registers, 133 implemented opcodes, SIMD, FPU, MMX/AVX opcodes defined
+- Backend: 138 registers, 158 dispatchable opcodes (256 defined), SIMD, FPU, MMX/AVX opcodes defined
 - Native codegen: x86/x64 ELF output functional for arithmetic, control flow, memory, INT 0x80 I/O bridging, and x87 FPU operations
 - Demi language: Frontend working (REPL and native compilation), under active development
 
@@ -99,4 +101,4 @@ docs/
 - License: MIT
 
 ---
-Last updated: November 2026
+Last updated: December 2026

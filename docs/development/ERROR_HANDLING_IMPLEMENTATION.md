@@ -1,5 +1,9 @@
 # Error Handling & Debug System Implementation Report
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 ## 1. IMPLEMENTED ERROR HANDLING SYSTEM
 
 ### Current Error Handling Architecture

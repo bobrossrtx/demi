@@ -217,7 +217,7 @@ vm.set_syscall_hook([](uint32_t syscall_id, uint32_t arg1, uint32_t arg2, uint32
 });
 ```
 
-Using the API ensures the complexities of internal subsystems (`cpu.hpp`, 134-registers, memory mappings) are cleanly decoupled from the embedding host.
+Using the API ensures the complexities of internal subsystems (`cpu.hpp`, 138 registers, memory mappings) are cleanly decoupled from the embedding host.
 
 ### Program load base note
 When loading raw assembled blobs that use label addresses directly for syscalls (e.g. `LOAD_IMM RCX, msg`), those label values are offsets in the emitted blob. In that case, load at base `0` (or assemble with an explicit origin) so guest pointers line up with VM memory.

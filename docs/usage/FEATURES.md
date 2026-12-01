@@ -505,11 +505,13 @@ demi-engine --sandbox --allow-read --allow-write --allow-exec -A app.asm
 
 ### Test Coverage
 
-- 6 SyscallDispatcher policy unit tests
-- 14 VirtualFileSystem + VirtualDisk integration tests
-- 4 end-to-end sandbox assembly tests (`tests/sandbox_e2e.test.asm`); they
-  skip unless run with `--sandbox`:
+- SyscallDispatcher policy unit tests (category `sandbox`)
+- VirtualFileSystem + VirtualDisk integration unit tests (category `vfs`)
+- 4 end-to-end sandbox assembly tests (`tests/sandbox_e2e.test.asm`) and
+  2 VirtualDisk integration tests (`tests/vdisk_integration.test.asm`);
+  they skip unless run with `--sandbox`:
   `./bin/demi-engine-debug --sandbox -at tests/sandbox_e2e.test.asm`
+  `./bin/demi-engine-debug --sandbox -at tests/vdisk_integration.test.asm`
 
 ---
 
@@ -697,9 +699,8 @@ DemiEngine provides comprehensive error handling with categorized error codes:
 
 ### Planned
 
-- AVX operations (20 opcodes defined, no VM handlers yet)
-- MMX operations (11 opcodes defined, no VM handlers yet)
-- VM dispatch for debug directives (currently native-only)
+- VM dispatch for the registered-but-unreachable handlers: AVX (0xC0-0xDD), MMX (0xE0-0xEA), extended-register MULEX/DIVEX/CMPEX/PUSHEX/POPEX, MODEFLAG, and the x86 fill-ins (BT family, CMOV, string ops, SETcc)
+- Debug directives in VM mode (opcode 0x42 is now the exception family; directives need a new opcode)
 - Macro system (beyond the existing `.irp`/`.rept` support)
 - Virtual memory system
 - DMA controller
@@ -708,8 +709,9 @@ DemiEngine provides comprehensive error handling with categorized error codes:
 
 ## Memory Characteristics
 
-- Default VM memory: 1 MB (`CPU_DEFAULT_MEMORY_SIZE` in `src/engine/cpu.cpp`)
-- Maximum: 64 MB (`CPU_MAX_MEMORY_SIZE`)
+- Default VM memory: 1 MB (`DEMI_DEFAULT_MEMORY_SIZE` in `src/config.hpp`)
+- Maximum: 4 GB (`DEMI_MAX_MEMORY_SIZE`, 64-bit addressing; `--memory` accepts
+  sizes up to the 4 GB ceiling)
 - Test programs run with a 256-byte memory to exercise bounds checks
 - The embedding C API defaults to 16 MB (`demi_engine_default_config`)
 

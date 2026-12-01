@@ -1,5 +1,9 @@
 # Future Opcode Implementation Plan
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 **Status**: Planning Phase  
 **Goal**: Expand from 63 to 151 total opcodes  
 **Timeline**: Q1-Q2 2026  

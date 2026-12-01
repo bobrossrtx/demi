@@ -53,7 +53,10 @@ demi-engine Usage: demi-engine [options]
 General Options:
   --help                -h      Shows help information
   --version             -V      Shows version information
-  --verbose             -v      Show informational messages (use --verbose=false to disable)
+  --verbose             -v      Verbose: informational messages + diagnostic excerpts/notes (repeat -vv, -vvv for more)
+  -vv                           Verbose diagnostics: source excerpts, notes, suggestions
+  -vvv                          More verbose: adds info-level diagnostics
+  -vvvv                         Maximum verbosity: adds internal detail (offsets, tables)
 
 Execution Options:
   --hex                 -H      Path to hex file (hex bytes, space or newline separated)
@@ -70,6 +73,7 @@ Execution Options:
   --interactive         -i      Start interactive REPL (Demi language)
   --entry-point         -e      Specify entry point symbol (default: _start)
   --architecture        -arch   Set CPU architecture (x86, x64, auto)
+  --max-steps                   Set instruction budget for execution (0 = unlimited; default: 1000000000)
   -x86                          Force x86 (32-bit) mode
   -x64                          Force x64 (64-bit) mode
 
@@ -247,7 +251,7 @@ Registers are encoded as single bytes:
 - `0x00` = R0, `0x01` = R1, ..., `0x07` = R7 in legacy instructions
 - x86-style names are aliases: R0 = EAX/RAX, R1 = ECX/RCX, R2 = EDX/RDX,
   R3 = EBX/RBX, R4 = RSP, R5 = RBP, R6 = ESI, R7 = EDI
-- The full CPU has 134 registers; extended registers are accessed through the
+- The full CPU has 138 registers; extended registers are accessed through the
   extended-register opcodes (MOVEX, ADDEX, LOADEX, ...) and x87/SSE opcodes
 
 ### Basic Operations
@@ -717,11 +721,12 @@ conditional jump to loop until the null byte is reached.
 ### Debug Directives
 
 DemiEngine defines 14 debug directives (`.print`, `.dump`, `.assert`,
-`.memdump`, `.log`, and others). The assembler accepts them and the DISA
-native compiler skips them, but the VM does not currently dispatch the `DEBUG`
-opcode (0x42) they emit: running a program that uses them in VM mode fails
-with `Invalid opcode: 0x42`. Avoid them in programs until this is fixed; use
-`--debug-step` or `-m` (memory dump) to inspect programs instead.
+`.memdump`, `.log`, and others). The assembler accepts them and the native
+compiler skips them, but the VM no longer dispatches them as debug actions:
+opcode 0x42 was repurposed for the exception family (THROW/TRY) used by the
+Demi language, so a VM-mode program using these directives fails with
+`THROW: invalid exception object address`. Avoid them in VM-mode programs;
+use `--debug-step` or `-m` (memory dump) to inspect programs instead.
 
 The directives are listed below for reference. Syntax is accepted by the
 assembler today.

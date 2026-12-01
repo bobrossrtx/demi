@@ -1,5 +1,9 @@
 # Documentation Completion Summary
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 ## Overview
 
 This document summarizes the comprehensive documentation updates for DemiEngine's major features, particularly the FPU (Floating Point Unit) and SIMD (Single Instruction, Multiple Data) implementations.

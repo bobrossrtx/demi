@@ -1,5 +1,9 @@
 # DemiEngine Future Features Roadmap
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 ## Overview
 
 This document outlines future features and enhancements for DemiEngine, prioritized based on test coverage, user needs, and architectural importance.

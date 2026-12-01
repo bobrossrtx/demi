@@ -1,5 +1,9 @@
 # 🚀 DemiEngine → Demi Development Plan Update
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 ## ✅ **What's Complete: DemiEngine Backend (100%)**
 
 **Solid Foundation Ready:**

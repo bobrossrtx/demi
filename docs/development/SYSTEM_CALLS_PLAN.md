@@ -1,5 +1,9 @@
 # System Call Implementation Plan
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 **Status**: Planning Phase
 **Goal**: Implement `INT` opcode and Linux-style system calls (`int 0x80`)
 **Target Date**: Immediate

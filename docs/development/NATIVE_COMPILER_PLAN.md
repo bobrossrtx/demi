@@ -1,5 +1,9 @@
 # D-ISA to x86-64 Native Compiler Implementation Plan
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 > Status note: this document started as the implementation plan for the native compiler.
 > The encoder, register allocator, ELF emitter, and `DISAToX86Compiler` are now implemented.
 > Native compilation currently covers core arithmetic, control flow, memory operations,

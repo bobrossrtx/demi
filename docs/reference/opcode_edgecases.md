@@ -1,8 +1,8 @@
 # Opcode Edge Cases Documentation
 
-**Document Status:** Active Reference  
-**Last Updated:** January 28, 2026  
-**Purpose:** Comprehensive documentation of all implemented opcodes and their edge case test coverage
+**Document Status:** Active Reference (opcode-coverage snapshot; dispatch status changes — see OPCODE_STATUS.md)  
+**Last Updated:** January 28, 2026 (coverage data) / December 1, 2026 (status banner)  
+**Purpose:** Comprehensive documentation of implemented opcodes and their edge case test coverage
 
 ---
 
@@ -25,7 +25,10 @@
 
 ## Overview
 
-This document catalogs all **133 implemented opcodes** in the DemiEngine virtual machine, organized by functional category. Each opcode entry includes:
+This document catalogs the implemented opcodes of the DemiEngine virtual
+machine, organized by functional category (158 opcodes dispatch at runtime as
+of December 2026; the per-opcode notes below were written against the earlier
+133-opcode core and remain valid for those opcodes). Each opcode entry includes:
 
 - **Opcode Value:** Hexadecimal opcode number
 - **Operand Format:** Expected operand types and encoding
@@ -1949,7 +1952,7 @@ All packed double operations (MOVAPD, MOVUPD, ADDPD, SUBPD, MULPD, DIVPD, SQRTPD
 
 ## Conclusion
 
-The DemiEngine has **133 implemented opcodes** with a current test coverage of:
+The DemiEngine has **158 dispatchable opcodes** (of 256 defined) with a current test coverage of:
 - ✅ 12% fully tested with comprehensive edge cases
 - ⚠️ 51% partially tested with basic functionality
 - ❌ 33% minimally tested
@@ -2053,9 +2056,9 @@ The following opcodes are **defined but not yet implemented**. They are reserved
 
 ### 64-bit Operations (5 reserved)
 
-- **OR64 (0x57)** - 64-bit bitwise OR
-- **XOR64 (0x58)** - 64-bit bitwise XOR
-- **NOT64 (0x59)** - 64-bit bitwise NOT
+- ~~**OR64 (0x57)**~~ — implemented since this snapshot (2026-12-01)
+- ~~**XOR64 (0x58)**~~ — implemented since this snapshot
+- ~~**NOT64 (0x59)**~~ — implemented since this snapshot
 - **SHL64 (0x5A)** - 64-bit shift left
 - **SHR64 (0x5B)** - 64-bit shift right
 

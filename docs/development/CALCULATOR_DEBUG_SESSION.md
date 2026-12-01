@@ -1,5 +1,9 @@
 # Calculator Debugging Session - December 13, 2025
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 ## Problem Summary
 
 The calculator program (`examples/x86/syscalls/calculator.asm`) was failing with "unsupported syscall" errors due to address mismatches in the two-pass assembler.

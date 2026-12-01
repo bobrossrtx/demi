@@ -1,5 +1,10 @@
 # Opcode Verification Report
 
+> **Historical snapshot.** Counts and file references in this document are
+> from the date it was written and are not maintained. For current test
+> status run `./bin/demi-engine-debug -t` and `./bin/demi-engine-debug -at`,
+> or see `docs/testing/README.md`.
+
 **Date**: November 7, 2025  
 **Status**: ✅ **All Documentation Verified and Corrected**
 

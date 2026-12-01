@@ -37,8 +37,8 @@ DemiEngine is organized into clearly defined modules, each with comprehensive do
 
 **Virtual processor implementation and execution engine**
 
-- Complete instruction set architecture (133 implemented opcodes)
-- Extended register system (134 registers including XMM and x87 stack)
+- Complete instruction set architecture (158 dispatchable opcodes of 256 defined)
+- Extended register system (138 registers including XMM and x87 stack)
 - Memory management with 1MB default memory
 - Flag system for conditional operations and status tracking
 
@@ -65,8 +65,7 @@ DemiEngine is organized into clearly defined modules, each with comprehensive do
 **Development tools and runtime analysis**
 
 - Structured logging framework with multiple severity levels
-- Real-time GUI debugging interface (ImGui-based)
-- Interactive breakpoint system and state inspection
+- Step-through CLI debugger (`--debug-step`) with breakpoint and state inspection
 - Performance monitoring and execution profiling
 
 ### [🧪 Test Framework (`test/`)](modules/testing.md)
@@ -228,11 +227,12 @@ docs/codebase/                # Technical documentation
     ├── debug.md             # Debug and logging
     └── testing.md           # Test framework
 
-examples/                     # Working assembly programs
-├── hello_world.asm          # Basic output demonstration
-├── calculator.asm           # Arithmetic operations
-├── loops.asm               # Control flow examples
-└── README.md               # Example documentation
+examples/                     # Working example programs
+├── x64/                    # 64-bit assembly examples (syscalls, io, ...)
+├── x86/                    # 32-bit assembly examples (ground-up series, ...)
+├── demi/                   # Demi language programs (.dem)
+├── embedding/              # C/C++ embedding examples
+└── README.md               # Example index
 ```
 
 ## Code Style Guidelines
@@ -358,9 +358,7 @@ namespace TestPrograms {
 CXX = g++ (C++17 compatible)
 
 # Core Libraries
-fmt                    # String formatting
-ImGui                  # Debug GUI framework
-OpenGL/GLFW           # Graphics for debug interface
+fmt                    # String formatting (vendored in extern/fmt)
 
 # Build Tools
 make                  # Build system
@@ -370,12 +368,15 @@ git                   # Version control
 ### Build Targets
 
 ```bash
-make                  # Default build (optimized)
-make debug           # Debug build with symbols
-make test            # Build and run test suite
+make                  # Default build (debug binary with symbols)
+make debug           # Same as default
+make release         # Optimized build
+make test            # Run the unit test suite
+make test-assembler  # Built-in assembler tests
 make clean           # Remove build artifacts
-make install         # System installation
-make docs            # Generate documentation
+make install         # Install binary + headers + examples
+make stdlib          # Build the Demi standard library
+make lint            # cppcheck static analysis (if installed)
 ```
 
 ### Platform Support
@@ -386,49 +387,52 @@ make docs            # Generate documentation
 
 ## Debugging and Profiling
 
-### Debug GUI Features
+### Step Debugger
 
-```cpp
-// Launch debug interface
-# GUI is not built in this release; see the step debugger: ./bin/demi-engine-debug -A program.asm -ds --debug
+A GUI debugger is not built in this release. Use the interactive step
+debugger:
 
-// Available debug windows:
-// - CPU State: Real-time register and flag display
-// - Memory Viewer: Hex dump with navigation
-// - Disassembly: Instruction display with symbols
-// - Device Monitor: I/O activity tracking
-// - Console Output: Program output capture
-// - Control Panel: Execution control and settings
+```bash
+./bin/demi-engine-debug -A program.asm -ds
 ```
+
+At the `debug>` prompt: Enter steps one instruction, `r` prints registers,
+`c` runs to completion, `q` quits.
 
 ### Logging Framework
 
-```cpp
-// Logging levels and usage
-LOG_DEBUG("Detailed execution information");
-LOG_INFO("General program flow information");
-LOG_WARNING("Potential issues or deprecated usage");
-LOG_ERROR("Recoverable errors with context");
-LOG_SUCCESS("Positive completion notifications");
+The engine logs through `DebugHandler` (categories × levels) and reports
+failures through `ErrorHandler` (structured error codes):
 
-// Log configuration
-Logger::getInstance().set_log_level(LogLevel::DEBUG);
-Logger::getInstance().enable_file_logging("debug.log");
-Logger::getInstance().enable_colors(true);
+```cpp
+using namespace Logging;
+
+DebugHandler::instance().report(
+    DebugCategory::CPU_EXECUTION,
+    "Executing instruction",
+    DebugLevel::INFO);
+
+ErrorHandler::instance().report_runtime(
+    ErrorCode::CPU_INVALID_OPCODE,
+    "Invalid or unrecognized opcode encountered",
+    pc, context);
 ```
+
+Levels: `TRACE`, `DETAIL`, `INFO`, `IMPORTANT`, `CRITICAL`; select them at
+runtime with `--debug-level` (comma-separated values are accepted). See
+`docs/development/ERROR_HANDLING_IMPLEMENTATION.md` and
+`docs/codebase/modules/debug.md`.
 
 ### Performance Profiling
 
-```cpp
-// Built-in profiling support
-ExecutionProfiler profiler;
-profiler.start_profiling();
+An optional `OpcodeProfiler` records per-opcode execution counters with zero
+overhead when disabled (compiled out unless profiling is enabled at build
+time). Benchmarks run through the CLI:
 
-// Run program...
-
-auto stats = profiler.get_statistics();
-std::cout << "Instructions/sec: " << stats.instructions_per_second << std::endl;
-std::cout << "Memory hotspots: " << stats.memory_hotspots.size() << std::endl;
+```bash
+./bin/demi-engine-debug -b                    # .asm benchmarks
+./bin/demi-engine-debug -bd                   # .dem benchmarks
+./bin/demi-engine-debug -b --benchmark-measure instructions
 ```
 
 ## Integration Points
@@ -436,14 +440,9 @@ std::cout << "Memory hotspots: " << stats.memory_hotspots.size() << std::endl;
 ### External Libraries
 
 ```cpp
-// fmt: String formatting and output
+// fmt: String formatting and output (vendored in extern/fmt)
 #include <fmt/format.h>
 std::string message = fmt::format("Register R{}: 0x{:08X}", reg, value);
-
-// ImGui: Debug interface
-#include "imgui.h"
-ImGui::Text("CPU State");
-ImGui::InputInt("Register", &register_value);
 
 // Standard Library: Core functionality
 #include <vector>      // Dynamic arrays
@@ -463,8 +462,8 @@ git push origin feature/new-instruction
 # Create pull request...
 
 # Testing before merge
-./scripts/run_full_test_suite.sh
-make clean && make test
+make test && ./bin/demi-engine-debug -at
+./bin/test_assembler-debug
 ```
 
 ## Contributing Guidelines

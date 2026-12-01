@@ -9,7 +9,7 @@ with warmup and reported with timing/instruction statistics.
 ## Quick Start
 
 ```bash
-# Run all benchmarks (scans benchmarks/ recursively, 50-benchmark cap)
+# Run all benchmarks (scans benchmarks/ recursively, --benchmark-max cap)
 ./bin/demi-engine-debug -b
 
 # Run a specific benchmark file or folder
@@ -73,7 +73,7 @@ and slowest benchmarks:
 ✓ bench_add_loop ────────────── PASS  avg 3004 ins  min 3004 ins ... [10 iters, 3 warmup, instructions]
 ✓ bench_sub_loop ────────────── PASS  avg 6.152ms  min 6.036ms ... [10 iters, 3 warmup, time]
 
-Benchmarks: 50 passed / 50 [fastest bench_reverse_read 0.036ms · slowest bench_inc_dec 9.301ms · combined 96.6ms]
+Benchmarks: 132 passed / 132 [fastest bench_edge_saturating_add 0.013ms · slowest bench_branch_dense 2.334ms · combined 78.8ms]
 ```
 
 ## Demi (.dem) Benchmarks

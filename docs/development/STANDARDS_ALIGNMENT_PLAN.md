@@ -1,5 +1,9 @@
 # Demi Standards Alignment Plan
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 ## Overview
 
 This document outlines the current state of coding standards in the Demi project, identifies gaps between documented guidelines and actual practice, and provides a migration strategy to improve alignment.

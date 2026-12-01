@@ -67,18 +67,28 @@ void execute(const std::vector<uint8_t>& program, uint32_t entry_address = 0, si
 
 ```cpp
 /**
- * @brief Get value of specified register
+ * @brief Get 64-bit value of specified register
  * @param reg Register identifier
  * @return 64-bit register value
  */
-uint64_t get_register(Register reg) const;
+uint64_t get_register_64(Register reg) const;
 
 /**
- * @brief Set value of specified register
+ * @brief Set 64-bit value of specified register
  * @param reg Register identifier
  * @param value 64-bit value to store
  */
-void set_register(Register reg, uint64_t value);
+void set_register_64(Register reg, uint64_t value);
+
+/**
+ * @brief Get the 32-bit legacy view of a register (synced from the 64-bit value)
+ */
+uint32_t get_register(Register reg) const;
+
+/**
+ * @brief Set the 32-bit legacy view of a register
+ */
+void set_register(Register reg, uint32_t value);
 
 /**
  * @brief Get current program counter value
@@ -187,84 +197,51 @@ enum class Register : uint8_t {
 
 **File**: `src/engine/device.hpp`
 
-Abstract base class for all devices in the DemiEngine system.
+Abstract base class for all I/O devices, both virtual and real. All I/O is
+single-byte and bounded — the interface has no buffer parameters.
 
 #### Pure Virtual Methods
 
 ```cpp
-/**
- * @brief Read single byte from device
- * @return 8-bit value from device
- */
-virtual uint8_t read() = 0;
+namespace vhw {
 
-/**
- * @brief Write single byte to device
- * @param value 8-bit value to write
- */
-virtual void write(uint8_t value) = 0;
+class Device {
+public:
+    virtual ~Device() = default;
 
-/**
- * @brief Get device type identifier
- * @return String identifying device type
- */
-virtual std::string get_type() const = 0;
+    // Read a single byte from the device. Always bounded.
+    virtual uint8_t read() = 0;
+
+    // Write a value to the device
+    virtual void write(uint8_t value) = 0;
+
+    // Get the name of this device
+    virtual std::string getName() const = 0;
+
+    // Check if this device is a real hardware device
+    virtual bool isRealDevice() const = 0;
+
+    // Reset the device to its initial state
+    virtual void reset() = 0;
+};
+
+// Virtual-only devices
+class VirtualDevice : public Device { /* isRealDevice() -> false */ };
+
+// Real hardware devices add connect/disconnect lifecycle
+class RealDevice : public Device {
+public:
+    virtual bool connect() = 0;
+    virtual void disconnect() = 0;
+    virtual bool isConnected() const = 0;
+};
+
+}
 ```
 
-#### Virtual Methods (Optional Override)
-
-```cpp
-/**
- * @brief Read 16-bit word from device
- * Default implementation calls read() twice
- * @return 16-bit value from device
- */
-virtual uint16_t read_word();
-
-/**
- * @brief Write 16-bit word to device
- * Default implementation calls write() twice
- * @param value 16-bit value to write
- */
-virtual void write_word(uint16_t value);
-
-/**
- * @brief Read 32-bit dword from device
- * @return 32-bit value from device
- */
-virtual uint32_t read_dword();
-
-/**
- * @brief Write 32-bit dword to device
- * @param value 32-bit value to write
- */
-virtual void write_dword(uint32_t value);
-
-/**
- * @brief Read string from device
- * @return String read from device (empty by default)
- */
-virtual std::string read_string();
-
-/**
- * @brief Write string to device
- * @param str String to write (ignored by default)
- */
-virtual void write_string(const std::string& str);
-
-/**
- * @brief Update device state
- * Called periodically to allow device processing
- */
-virtual void update();
-
-/**
- * @brief Get detailed device information
- * @return String with device details (type by default)
- */
-virtual std::string get_info() const;
-```
-
+There are no word/dword/string variants in the interface; string and
+multi-byte transfers are built by devices themselves (for example the
+console device implements `INSTR`/`OUTSTR` semantics internally).
 ## Device Manager
 
 ### `class DeviceManager`
@@ -276,79 +253,48 @@ Central manager for all devices connected to the virtual computer.
 #### Device Registration
 
 ```cpp
-/**
- * @brief Register device at specified port
- * @param device Unique pointer to device instance
- * @param port 8-bit port number (0-255)
- * @throws std::invalid_argument if port already occupied
- */
-void register_device(std::unique_ptr<Device> device, uint8_t port);
+// Singleton access
+static DeviceManager& instance();
 
 /**
- * @brief Unregister device from port
- * @param port 8-bit port number
+ * @brief Register a device at a specific port
+ * @param port The port number to register the device at
+ * @param device Shared pointer to the device
+ * @throws std::runtime_error if a device is already registered at the port
  */
-void unregister_device(uint8_t port);
+void registerDevice(uint8_t port, std::shared_ptr<Device> device);
 
 /**
- * @brief Get device at specified port
- * @param port 8-bit port number
- * @return Pointer to device or nullptr if no device at port
+ * @brief Unregister a device from a port
+ * @param port The port to unregister the device from
+ * @return true if a device was unregistered, false if no device was at the port
  */
-Device* get_device(uint8_t port);
+bool unregisterDevice(uint8_t port);
+
+/**
+ * @brief Get a device at a specific port
+ * @param port The port to get the device from
+ * @return The device at the port, or nullptr if no device is registered
+ */
+std::shared_ptr<Device> getDevice(uint8_t port) const;
 ```
 
 #### I/O Operations
 
 ```cpp
 /**
- * @brief Read byte from device port
- * @param port 8-bit port number
- * @return 8-bit value from device (0 if no device)
+ * @brief Read a value from a device at a specific port
+ * @param port The port to read from
+ * @return The value read from the device, or 0 if no device is registered
  */
-uint8_t read_port(uint8_t port);
+uint8_t readPort(uint8_t port);
 
 /**
- * @brief Write byte to device port
- * @param port 8-bit port number
- * @param value 8-bit value to write
+ * @brief Write a value to a device at a specific port
+ * @param port The port to write to
+ * @param value The value to write
  */
-void write_port(uint8_t port, uint8_t value);
-
-/**
- * @brief Read 16-bit word from device port
- * @param port 8-bit port number
- * @return 16-bit value from device
- */
-uint16_t read_port_word(uint8_t port);
-
-/**
- * @brief Write 16-bit word to device port
- * @param port 8-bit port number
- * @param value 16-bit value to write
- */
-void write_port_word(uint8_t port, uint16_t value);
-
-/**
- * @brief Read 32-bit dword from device port
- * @param port 8-bit port number
- * @return 32-bit value from device
- */
-uint32_t read_port_dword(uint8_t port);
-
-/**
- * @brief Write 32-bit dword to device port
- * @param port 8-bit port number
- * @param value 32-bit value to write
- */
-void write_port_dword(uint8_t port, uint32_t value);
-
-/**
- * @brief Read string from device port
- * @param port 8-bit port number
- * @return String from device
- */
-std::string read_string(uint8_t port);
+void writePort(uint8_t port, uint8_t value);
 
 /**
  * @brief Write string to device port
@@ -380,24 +326,21 @@ const std::map<uint8_t, std::unique_ptr<Device>>& get_devices() const;
 
 **File**: `src/engine/devices/console_device.hpp`
 
-Provides text-based console I/O functionality.
+Text-based console I/O on port 1. `read()` pops one byte from the input
+buffer (0 when empty); `write()` prints the byte as a character to stdout.
+String input (`INSTR`) and output (`OUTSTR`) are built on the byte interface
+by the engine.
 
 ```cpp
-class ConsoleDevice : public Device {
+class ConsoleDevice : public VirtualDevice {
 public:
-    /**
-     * @brief Construct console device with optional input/output streams
-     * @param input Input stream (default: std::cin)
-     * @param output Output stream (default: std::cout)
-     */
-    ConsoleDevice(std::istream& input = std::cin, std::ostream& output = std::cout);
+    static constexpr uint8_t DEFAULT_PORT = 0x01;
 
-    // Device interface implementation
-    uint8_t read() override;
-    void write(uint8_t value) override;
-    std::string read_string() override;
-    void write_string(const std::string& str) override;
-    std::string get_type() const override { return "Console"; }
+    uint8_t read() override;             // pop input buffer, 0 if empty
+    void write(uint8_t value) override;  // print char to stdout
+    std::string getName() const override;
+    void reset() override;
+    // Buffer management for INSTR: input payload is pushed into the queue
 };
 ```
 
@@ -405,26 +348,20 @@ public:
 
 **File**: `src/engine/devices/file_device.hpp`
 
-Provides file system access functionality.
+Disk-backed storage on port 4 (`virtual_storage/vhd.dat` by default). Reads
+return bytes at the current position (0 past EOF); writes append. The buffer
+is flushed back to disk on destruction when dirty. The constructor validates
+the path for security before opening.
 
 ```cpp
-class FileDevice : public Device {
+class FileDevice : public VirtualDevice {
 public:
-    /**
-     * @brief Construct file device with optional base directory
-     * @param base_dir Base directory for file operations (default: current)
-     */
-    FileDevice(const std::string& base_dir = ".");
+    static constexpr uint8_t DEFAULT_PORT = 0x04;
 
-    // Device interface implementation
+    explicit FileDevice(const std::string& filepath);
     uint8_t read() override;
     void write(uint8_t value) override;
-    std::string get_type() const override { return "File"; }
-
-    // File-specific operations
-    bool open_file(const std::string& filename, bool write_mode = false);
-    void close_file();
-    bool is_open() const;
+    std::string getName() const override;
 };
 ```
 
@@ -432,23 +369,15 @@ public:
 
 **File**: `src/engine/devices/counter_device.hpp`
 
-Simple counter device for testing and timing operations.
+Cycle-counter device on port 2 for testing and timing. `read()` returns the
+current count; `write()` sets it.
 
 ```cpp
-class CounterDevice : public Device {
+class CounterDevice : public VirtualDevice {
 public:
-    CounterDevice();
-
-    // Device interface implementation
     uint8_t read() override;
     void write(uint8_t value) override;
-    void update() override;
-    std::string get_type() const override { return "Counter"; }
-
-    // Counter-specific operations
-    uint32_t get_count() const;
-    void set_count(uint32_t value);
-    void reset();
+    std::string getName() const override;
 };
 ```
 
@@ -456,79 +385,26 @@ public:
 
 **File**: `src/engine/devices/serial_port_device.hpp`
 
-Interface to real hardware serial ports.
+Real Unix serial-port device (a `RealDevice` subclass with
+connect/disconnect lifecycle and path validation).
 
-```cpp
-class SerialPortDevice : public Device {
-public:
-    /**
-     * @brief Construct serial port device
-     * @param port_name System name of serial port (e.g., "/dev/ttyUSB0")
-     * @param baud_rate Communication speed (default: 9600)
-     */
-    SerialPortDevice(const std::string& port_name, int baud_rate = 9600);
+### RAM disk / Timer
 
-    // Device interface implementation
-    uint8_t read() override;
-    void write(uint8_t value) override;
-    std::string get_type() const override { return "SerialPort"; }
-
-    // Serial-specific operations
-    bool open();
-    void close();
-    bool is_open() const;
-    void set_baud_rate(int baud_rate);
-};
-```
+**Files**: `ramdisk_device.hpp` (ports 5/6, 8 KB data + control),
+`timer_device.hpp` (port 8, wired to the interrupt controller).
 
 ## Debug Interface
 
-### `class DebugGUI`
+A GUI debugger is not part of the current build. The interactive interface is
+the step debugger, launched from the CLI:
 
-**File**: `src/debug/gui.hpp`, `src/debug/gui.cpp`
-
-ImGui-based graphical debugger interface.
-
-```cpp
-class DebugGUI {
-public:
-    /**
-     * @brief Construct debug GUI
-     * @param cpu Pointer to CPU instance to debug
-     * @param device_manager Pointer to device manager
-     */
-    DebugGUI(CPU* cpu, DeviceManager* device_manager);
-
-    /**
-     * @brief Initialize GUI system
-     * @return true if successful, false on error
-     */
-    bool initialize();
-
-    /**
-     * @brief Render one frame of GUI
-     * Should be called in main loop
-     */
-    void render();
-
-    /**
-     * @brief Shutdown GUI system
-     * Cleanup resources and windows
-     */
-    void shutdown();
-
-    /**
-     * @brief Check if user requested to close window
-     * @return true if should exit
-     */
-    bool should_close() const;
-
-    /**
-     * @brief Handle window and input events
-     */
-    void handle_events();
-};
+```bash
+./bin/demi-engine-debug -A program.asm -ds
 ```
+
+Programmatic debugging uses `DebugHandler` and `ErrorHandler` singletons (see
+`docs/codebase/modules/debug.md`) plus the per-instruction `print_state`
+tracing compiled into the CPU under `DEMI_DEBUG_MODE`.
 
 ## Utility Functions
 
@@ -556,105 +432,54 @@ uint8_t parse_hex_byte(const std::string& hex_str);
 
 ### Command Line Parsing
 
-```cpp
-/**
- * @brief Parse command line arguments
- * @param argc Argument count
- * @param argv Argument vector
- * @return Configuration structure
- */
-struct Config {
-    std::string program_file;  // Hex file path
-    bool enable_gui;
-    bool interactive_mode;
-    bool show_help;
-};
-
-Config parse_arguments(int argc, char* argv[]);
-```
+CLI flags are registered through an `ArgParser` in `src/main.cpp` and stored
+in `Config` (`src/config.hpp`) — an aggregate of `inline static` fields such
+as `program_file`, `assembly_file`, `sandbox_enabled`, `allow_read/write/
+exec/ioctl`, `vfs_container`, memory size, debug settings, and test/benchmark
+options. Run `./bin/demi-engine-debug --help` for the complete, current list.
 
 ## Error Handling
 
 ### Exception Types
 
 ```cpp
-/**
- * @brief CPU execution error
- */
-class CPUError : public std::runtime_error {
+// src/engine/cpu.hpp
+class CPUException : public std::runtime_error {
 public:
-    enum Type {
-        INVALID_INSTRUCTION,
-        MEMORY_ACCESS_VIOLATION,
-        STACK_OVERFLOW,
-        STACK_UNDERFLOW,
-        DIVISION_BY_ZERO,
-        DEVICE_ERROR
-    };
-
-    CPUError(Type type, const std::string& message);
-    Type get_type() const { return type_; }
-};
-
-/**
- * @brief Device operation error
- */
-class DeviceError : public std::runtime_error {
-public:
-    DeviceError(const std::string& device_type, const std::string& message);
+    explicit CPUException(const std::string& msg);
+    // Raised for invalid opcodes, memory bounds violations, division by
+    // zero, stack over/underflow, and unhandled exceptions (THROW).
 };
 ```
 
-### Error Codes
+Runtime failures are normally reported through `ErrorHandler::instance()`
+with structured codes (see `docs/reference/ERROR_CODES.md`) before the
+exception propagates.
 
-```cpp
-enum class ErrorCode {
-    SUCCESS = 0,
-    INVALID_ARGUMENTS,
-    FILE_NOT_FOUND,
-    PROGRAM_LOAD_ERROR,
-    EXECUTION_ERROR,
-    DEVICE_INIT_ERROR,
-    GUI_INIT_ERROR
-};
-```
-
-## Constants and Macros
+## Constants
 
 ### Memory Layout
 
 ```cpp
-// In src/engine/cpu.cpp
-constexpr size_t CPU_DEFAULT_MEMORY_SIZE = 1024 * 1024;  // 1MB default
-constexpr size_t CPU_TEST_MEMORY_SIZE = 256;             // Test programs
-constexpr size_t CPU_MIN_MEMORY_SIZE = 256;
-constexpr size_t CPU_MAX_MEMORY_SIZE = 64 * 1024 * 1024; // 64MB cap
-constexpr uint32_t STACK_START = 0xFFFFFFFF;             // Stack starts at top
-constexpr uint32_t PROGRAM_START = 0x00000000;           // Programs start at 0
+// src/config.hpp
+constexpr size_t DEMI_DEFAULT_MEMORY_SIZE = 1024 * 1024;          // 1 MB default
+constexpr size_t DEMI_MAX_MEMORY_SIZE = 4ULL * 1024 * 1024 * 1024; // 4 GB max
 ```
 
 ### CPU Flags
 
 ```cpp
-constexpr uint32_t FLAG_ZERO = 0x01;    // Zero flag
-constexpr uint32_t FLAG_SIGN = 0x02;    // Sign flag
-constexpr uint32_t FLAG_CARRY = 0x04;   // Carry flag
-constexpr uint32_t FLAG_OVERFLOW = 0x08; // Overflow flag
+// src/engine/cpu_flags.hpp
+FLAG_ZERO, FLAG_SIGN, FLAG_CARRY, FLAG_OVERFLOW
+// plus auxiliary/parity/interrupt/direction in the extended flag word
 ```
 
 ### Instruction Opcodes
 
-```cpp
-constexpr uint8_t OP_NOP = 0x00;
-constexpr uint8_t OP_LOAD_IMM = 0x01;
-constexpr uint8_t OP_ADD = 0x02;
-constexpr uint8_t OP_SUB = 0x03;
-constexpr uint8_t OP_MOV = 0x04;
-constexpr uint8_t OP_JMP = 0x05;
-constexpr uint8_t OP_LOAD = 0x06;
-constexpr uint8_t OP_STORE = 0x07;
-// ... (see full list in cpu.hpp)
-constexpr uint8_t OP_HALT = 0xFF;
-```
+Opcodes live in the `Opcode` enum in `src/assembler/opcodes.hpp`
+(256 defined values). Dispatch status per opcode is documented in
+`docs/reference/OPCODE_STATUS.md`.
 
-This API reference provides comprehensive documentation for all public interfaces in the DemiEngine codebase, enabling developers to understand and extend the system effectively.
+This API reference covers the main public interfaces of the DemiEngine
+codebase. When a signature here drifts from the header, trust the header and
+update this file.

@@ -1,5 +1,10 @@
 # Validation Test Results - test_temp_failing.asm
 
+> **Historical snapshot.** Counts and file references in this document are
+> from the date it was written and are not maintained. For current test
+> status run `./bin/demi-engine-debug -t` and `./bin/demi-engine-debug -at`,
+> or see `docs/testing/README.md`.
+
 ## Purpose
 
 This temporary test file was created to verify that the test validation system correctly identifies invalid test cases.

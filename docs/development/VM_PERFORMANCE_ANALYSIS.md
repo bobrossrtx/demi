@@ -1,5 +1,9 @@
 # DemiEngine VM Performance Analysis
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 > **Analysis Date:** October 10, 2025  
 > **Status:** Critical Performance Bottlenecks Identified  
 > **Priority:** High - Optimization opportunities available

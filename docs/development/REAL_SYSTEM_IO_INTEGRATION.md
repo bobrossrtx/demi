@@ -1,5 +1,9 @@
 # Real System I/O Integration Plan
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 > **Status**: Ready for Implementation - Foundation Complete  
 > **Timeline**: 3-4 weeks (parallel with VM optimization)  
 > **Goal**: Transition from virtual I/O to real system hardware integration

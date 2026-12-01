@@ -1,5 +1,10 @@
 # Test Flag Implementation Summary
 
+> **Historical snapshot.** Counts and file references in this document are
+> from the date it was written and are not maintained. For current test
+> status run `./bin/demi-engine-debug -t` and `./bin/demi-engine-debug -at`,
+> or see `docs/testing/README.md`.
+
 ## Overview
 
 Successfully added granular test execution flags to DemiEngine, allowing developers to run specific test suites independently for faster feedback and more efficient workflows.

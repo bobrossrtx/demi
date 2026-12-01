@@ -2,23 +2,29 @@
 
 ## Overview
 
-**Currently implemented**: 249 dispatchable opcodes of 256 defined
-(per `--version`; see [OPCODE_STATUS.md](OPCODE_STATUS.md) for the
-categorized table)
+**Currently dispatchable**: 158 opcodes of 256 defined
+(measured at runtime; `--version` prints the same number; see
+[OPCODE_STATUS.md](OPCODE_STATUS.md) for the categorized table)
 
 - Core opcodes: arithmetic, memory, control flow, stack, bitwise, I/O
-- 16 64-bit opcodes (ADD64 through MOD64)
+- 16 64-bit opcodes (ADD64 through MOD64, all dispatch)
 - 5 extended register opcodes (MOVEX, ADDEX, SUBEX, LOADEX, STOREX)
 - 26 SSE opcodes (128-bit packed float operations)
 - 23 FPU opcodes (floating-point arithmetic and control)
 - 8 custom SIMD vector opcodes
 - 3 CPU mode control opcodes (MODE32, MODE64, MODECMP)
 
-**Reserved (Not Yet Implemented)**: 24 opcodes
-- 23 AVX opcodes (256-bit SIMD - defined but no VM handlers)
-- 11 MMX opcodes (legacy 64-bit SIMD - defined but no VM handlers)
-- 5 extended register operations (MULEX, DIVEX, CMPEX, PUSHEX, POPEX)
+**Not dispatchable**: 98 opcodes — raising "Invalid opcode" when executed in
+the VM:
+
+- 23 AVX opcodes (handlers registered, dispatcher never reaches them)
+- 11 MMX opcodes (same)
+- 5 extended register ops (MULEX, DIVEX, CMPEX, PUSHEX, POPEX)
 - MODEFLAG
+- x86 fill-ins the assembler accepts but the VM rejects at runtime:
+  BT/BTS/BTR/BTC, CMPXCHG, XADD, SAL/SAR, SBB, IDIV/IMUL, MOVSX/MOVZX,
+  XCHG, BSWAP, the CMOV family, string ops (MOVSB/W/D, STOS*, LODS*),
+  and SETcc. These compile fine to native code with `-o`.
 
 **For comprehensive opcode status, see [OPCODE_STATUS.md](OPCODE_STATUS.md)**
 
@@ -353,30 +359,33 @@ DA <dst> <src>        # PACKB - Pack bytes with saturation
 DB <dst> <src>        # UNPACKB - Unpack bytes
 ```
 
-## Planned But Not Yet Implemented
+## Defined But Not Dispatchable
 
-The following instruction categories are **defined** in the opcode table but **not yet implemented** in the VM dispatcher:
+The following instruction categories are **defined** and (for most) have
+registered handlers, but the VM dispatcher does not reach them — executing
+their bytecode raises "Invalid opcode". See
+[OPCODE_STATUS.md](OPCODE_STATUS.md) for the full list and rationale.
 
-### AVX Operations (0xC0-0xDF) - 20 opcodes ⚠️
+### AVX Operations ⚠️
 
 ```
 VADDPS, VSUBPS, VMULPS, VDIVPS, VSQRTPS, VMAXPS, VMINPS,
 VANDPS, VORPS, VXORPS,
 VADDPD, VSUBPD, VMULPD, VDIVPD, VSQRTPD, VMAXPD, VMINPD,
-VANDPD, VORPD, VXORPD
+VANDPD, VORPD, VXORPD (+ MOVQ and friends)
 ```
 
-**Status**: Opcodes defined, handlers not implemented
+**Status**: Handlers registered; not on the active dispatch path
 **Use Case**: 256-bit vector operations (AVX)
 
-### MMX Operations (0xE0-0xEF) - 11 opcodes ⚠️
+### MMX Operations ⚠️
 
 ```
-MOVQ, PADDB, PADDW, PADDD, PSUBB, PSUBW, PSUBD,
-PCMPEQB, PCMPEQW, PCMPEQD, EMMS
+MMX_ADD, MMX_SUB, MMX_MUL, MMX_AND, MMX_OR, MMX_XOR (0xE0-0xE5),
+PSUBD, PCMPEQB, PCMPEQW, PCMPEQD, EMMS (0xE6-0xEA, no handlers)
 ```
 
-**Status**: Opcodes defined, handlers not implemented
+**Status**: None dispatch
 **Use Case**: Multimedia/integer SIMD operations
 
 ### Extended Register Operations - 5 opcodes ⚠️
@@ -385,8 +394,15 @@ PCMPEQB, PCMPEQW, PCMPEQD, EMMS
 MULEX, DIVEX, CMPEX, PUSHEX, POPEX
 ```
 
-**Status**: Opcodes defined, handlers not implemented (MOVEX, ADDEX, SUBEX,
-LOADEX, STOREX are implemented)
+**Status**: Handlers registered; not dispatched (MOVEX, ADDEX, SUBEX,
+LOADEX, STOREX are dispatched)
+
+### x86 fill-ins ⚠️
+
+`BT/BTS/BTR/BTC`, `CMPXCHG`, `XADD`, `SAL/SAR`, `SBB`, `IDIV/IMUL`,
+`MOVSX/MOVZX`, `XCHG`, `BSWAP`, the `CMOV*` family, string ops
+(`MOVSB/W/D`, `STOS*`, `LODS*`), and `SETcc` — all assemble, all fail with
+"Invalid opcode" in VM mode. Use native compilation (`-o`) for these.
 
 ---
 

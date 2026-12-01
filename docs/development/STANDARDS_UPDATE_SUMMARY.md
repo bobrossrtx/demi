@@ -1,5 +1,9 @@
 # Standards Update and Hexdump Implementation Summary
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 ## Overview
 
 This document summarizes the comprehensive standards update and hexdump feature analysis completed on 2025-12-03.

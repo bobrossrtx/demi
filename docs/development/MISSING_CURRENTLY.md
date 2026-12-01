@@ -3,6 +3,11 @@
 **Last Updated:** December 2025  
 **Purpose:** Complete reference for all missing features, opcodes, and improvements needed in the Demi project.
 
+> **Snapshot note:** items in this list may have shipped since December 2025
+> (several have — 64-bit OR/XOR/NOT/SHL/SHR64, the exception framework, and
+> stack-frame locals among them). Cross-check `docs/reference/OPCODE_STATUS.md`
+> and `TODO.md` before picking up work from this file.
+
 ---
 
 ## Table of Contents

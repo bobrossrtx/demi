@@ -1,5 +1,9 @@
 # DemiEngine Register Architecture Implementation Notes
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 > **Project**: DemiEngine Extended Register System
 > **Goal**: Implement x64-style 64-bit register architecture with 50 total registers
 > **Status**: Foundation C### **Session 1 (July 17, 2025)**

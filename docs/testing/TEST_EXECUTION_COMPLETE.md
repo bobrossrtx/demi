@@ -1,5 +1,10 @@
 # Test Execution System - Implementation Complete
 
+> **Historical snapshot.** Counts and file references in this document are
+> from the date it was written and are not maintained. For current test
+> status run `./bin/demi-engine-debug -t` and `./bin/demi-engine-debug -at`,
+> or see `docs/testing/README.md`.
+
 ## Summary
 
 Successfully implemented a full test execution system for in-assembly tests in DemiEngine. The system now **executes** tests (not just validates structure) and evaluates assertions against actual CPU state.

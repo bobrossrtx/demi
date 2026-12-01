@@ -1,5 +1,9 @@
 # Demi Engine v1.0 — C Engine API + Native Compilation
 
+> **Release record** for v1.0 as shipped on 2026-06-09. Numbers below reflect
+> that release; see `docs/reference/OPCODE_STATUS.md` and `CHANGELOG.md` for
+> the current state.
+
 **Release:** 2026-06-09 | **Branch:** `C-Engine-API` → `main`  
 **Commits:** 273 | **Files changed:** 150 | **Delta:** +23,220 / -11,671
 

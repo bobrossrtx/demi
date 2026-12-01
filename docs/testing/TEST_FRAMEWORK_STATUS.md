@@ -53,8 +53,8 @@ Negative tests are covered by the C++ unit test suite (category: `negative_tests
 ## Running Tests
 
 ```bash
-# Run all tests
-./bin/demi-engine --test
+# Run all tests (unit + assembly in one process)
+./bin/demi-engine-debug -t -at
 
 # Unit tests only
 ./bin/demi-engine-debug -ut
@@ -92,4 +92,4 @@ Run the runners for live counts:
 
 1. Create or edit a `.test.asm` file under `tests/`
 2. Add a `.test "name" { ... }` block
-3. Run: `./bin/demi-engine -at`
+3. Run: `./bin/demi-engine-debug -at`

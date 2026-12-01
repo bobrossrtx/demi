@@ -1,5 +1,10 @@
 # Assembly Test Status Summary
 
+> **Historical snapshot.** Counts and file references in this document are
+> from the date it was written and are not maintained. For current test
+> status run `./bin/demi-engine-debug -t` and `./bin/demi-engine-debug -at`,
+> or see `docs/testing/README.md`.
+
 ## Overall Results
 
 **ALL TESTS PASSING! 🎉**

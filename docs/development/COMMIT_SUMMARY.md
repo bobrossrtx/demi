@@ -1,5 +1,9 @@
 # Commit Summary - CLI and Test Framework Enhancements
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 ## Overview
 
 This session focused on improving DemiEngine's command-line interface, enhancing test output, and improving documentation. All tasks completed successfully.

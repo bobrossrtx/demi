@@ -1,5 +1,10 @@
 # DemiEngine Implementation Status
 
+> **Historical snapshot (November 2025).** The opcode maps below reflect the
+> project as of Stage 1 and are superseded. The authoritative opcode status
+> is `docs/reference/OPCODE_STATUS.md`; run
+> `./bin/demi-engine-debug --version` for current counts.
+
 ## Opcode Implementation Overview
 
 This document provides the authoritative status of all implemented opcodes in DemiEngine, with correct opcode assignments as verified from the source code.

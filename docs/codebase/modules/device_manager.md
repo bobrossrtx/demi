@@ -66,35 +66,32 @@ public:
 
 ## Standard Devices
 
-### Console Output Device (ID: 1)
+The devices registered by default (see `src/engine/init.cpp`) are:
 
-**Purpose:** Character output to terminal/console
+| Port | Device | Implementation |
+|------|--------|----------------|
+| 1    | Console | `console_device.hpp` — text in/out |
+| 2    | Counter | `counter_device.hpp` — cycle counter |
+| 3    | Serial  | `serial_port_device.hpp` — Unix serial port |
+| 4    | File    | `file_device.hpp` — disk-backed (`virtual_storage/vhd.dat`) |
+| 5, 6 | RAM disk | `ramdisk_device.hpp` — 8 KB data + control ports |
+| 8    | Timer   | `timer_device.hpp` — wired to the interrupt controller |
 
-```cpp
-class ConsoleDevice : public Device {
-public:
-    bool write(uint32_t data) override {
-        char c = static_cast<char>(data & 0xFF);
-        std::cout << c << std::flush;
-        return true;
-    }
+### Console Device (Port 1)
 
-    uint32_t read() override {
-        // Console is write-only
-        return 0;
-    }
+**Purpose:** Character input/output to terminal/console.
 
-    std::string get_name() const override { return "Console"; }
-    bool is_writable() const override { return true; }
-    bool is_readable() const override { return false; }
-};
-```
+- `OUT reg, 1` writes the register's low byte as a character
+- `OUTSTR reg, 1` writes the NUL-terminated string at `[reg]`
+- `IN reg, 1` reads one character from the input buffer (0 if empty)
+- `INSTR reg, 1` reads a string (register holds max length on entry,
+  receives length on return)
 
 **Usage in Assembly:**
 
 ```assembly
 LOAD_IMM R0, 72        ; Load 'H' (ASCII 72)
-OUT 1, R0              ; Output to console device
+OUT R0, 1              ; Output to console port 1
 ```
 
 ### Future Device Types
@@ -102,7 +99,6 @@ OUT 1, R0              ; Output to console device
 The architecture supports expansion for:
 
 - **Input Devices:** Keyboard, mouse, sensors
-- **Storage Devices:** Disk drives, memory cards
 - **Network Devices:** Ethernet, wireless interfaces
 - **Graphics Devices:** Display controllers, GPU interfaces
 - **Audio Devices:** Sound cards, speakers, microphones
@@ -136,22 +132,12 @@ public:
 
 ### Initialization Process
 
-Device setup occurs during application startup:
+`src/engine/init.cpp` registers the default devices against the CPU's device
+manager at startup (console, counter, serial, file, RAM disk, timer):
 
 ```cpp
-void initialize_devices() {
-    using namespace vhw;
-
-    DeviceManager& dm = DeviceManager::get_instance();
-
-    // Register standard console output
-    auto console = DeviceFactory::create_console_device();
-    dm.register_device(1, std::move(console));
-
-    // Future: Register additional devices
-    // auto keyboard = DeviceFactory::create_keyboard_device();
-    // dm.register_device(2, std::move(keyboard));
-}
+auto file = DeviceFactory::createFileDevice("virtual_storage/vhd.dat", 0x04);
+// ... console/counter/serial/ramdisk/timer registered similarly
 ```
 
 ## CPU Integration
@@ -162,16 +148,18 @@ The CPU communicates with devices through dedicated instructions:
 
 #### OUT Instruction
 
+All I/O instructions encode as three bytes: `opcode, register, port`.
+
 ```cpp
 case Opcode::OUT: {
-    uint8_t device_id = program[pc + 1];
-    uint8_t reg = program[pc + 2];
+    uint8_t reg = program[pc + 1];
+    uint8_t port = program[pc + 2];
     uint32_t data = registers[reg].get_value();
 
-    if (device_manager && device_manager->device_exists(device_id)) {
-        device_manager->write_to_device(device_id, data);
+    if (device_manager && device_manager->device_exists(port)) {
+        device_manager->write_to_device(port, data);
     } else {
-        log_error("Device " + std::to_string(device_id) + " not found");
+        log_error("Device " + std::to_string(port) + " not found");
     }
 
     pc += 3;
@@ -183,14 +171,14 @@ case Opcode::OUT: {
 
 ```cpp
 case Opcode::IN: {
-    uint8_t device_id = program[pc + 1];
-    uint8_t reg = program[pc + 2];
+    uint8_t reg = program[pc + 1];
+    uint8_t port = program[pc + 2];
 
-    if (device_manager && device_manager->device_exists(device_id)) {
-        uint32_t data = device_manager->read_from_device(device_id);
+    if (device_manager && device_manager->device_exists(port)) {
+        uint32_t data = device_manager->read_from_device(port);
         registers[reg].set_value(data);
     } else {
-        log_error("Device " + std::to_string(device_id) + " not found");
+        log_error("Device " + std::to_string(port) + " not found");
     }
 
     pc += 3;
@@ -323,15 +311,15 @@ device_manager.set_device_enabled(2, false);  // Disable keyboard
 ```assembly
 ; Output "Hello" to console
 LOAD_IMM R0, 72        ; 'H'
-OUT 1, R0
+OUT R0, 1
 LOAD_IMM R0, 101       ; 'e'
-OUT 1, R0
+OUT R0, 1
 LOAD_IMM R0, 108       ; 'l'
-OUT 1, R0
+OUT R0, 1
 LOAD_IMM R0, 108       ; 'l'
-OUT 1, R0
+OUT R0, 1
 LOAD_IMM R0, 111       ; 'o'
-OUT 1, R0
+OUT R0, 1
 ```
 
 ### C++ Device Management
@@ -348,9 +336,9 @@ cpu.attach_device_manager(&dm);
 
 // Device access through CPU
 std::vector<uint8_t> program = {
-    0x01, 0x00, 72,     // LOAD_IMM R0, 72 ('H')
-    0x1B, 0x01, 0x00,   // OUT 1, R0
-    0xFF                // HALT
+    0x01, 0x00, 72, 0, 0, 0,  // LOAD_IMM R0, 72 ('H')
+    0x31, 0x00, 0x01,         // OUT R0, port 1
+    0xFF                      // HALT
 };
 
 cpu.run(program);

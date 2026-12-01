@@ -41,9 +41,9 @@ enum class TokenType {
 #### Key Features
 
 - **Tokenization:** Breaks source into meaningful units
-- **Comment Handling:** Strips ; comments automatically
-- **Number Parsing:** Supports decimal, hex (0x), binary (0b)
-- **Register Recognition:** Automatic R0-R49 register parsing
+- **Comment Handling:** Strips `;` and `#` comments automatically
+- **Number Parsing:** Supports decimal, hex (0x), binary (0b), octal, and char literals
+- **Register Recognition:** x86-style names (EAX/RAX, R8-R15, XMM0-15, ST0-7) and numeric R0-R7
 - **Error Recovery:** Continues parsing after lexical errors
 
 #### Usage Example
@@ -130,40 +130,25 @@ struct Symbol {
 
 #### Instruction Encoding
 
-The assembler maps assembly mnemonics to CPU opcodes:
-
-```cpp
-std::unordered_map<std::string, uint8_t> mnemonic_to_opcode = {
-    {"NOP",       0x00},    {"LOAD_IMM",  0x01},
-    {"ADD",       0x02},    {"SUB",       0x03},
-    {"MOV",       0x04},    {"JMP",       0x05},
-    {"LOAD",      0x06},    {"STORE",     0x07},
-    {"PUSH",      0x08},    {"POP",       0x09},
-    {"CMP",       0x0A},    {"JZ",        0x0B},
-    {"JNZ",       0x0C},    {"JS",        0x0D},
-    // ... complete instruction set
-};
-```
+The lexer's mnemonic table (`src/assembler/lexer.cpp`, ~259 mnemonics) maps
+names to token types; the lowering pass assigns opcode bytes and operand
+encodings. VM-bytecode encoding follows `docs/reference/QUICK_REFERENCE.md`
+(opcodes, register bytes, 32-bit little-endian immediates).
 
 #### Bytecode Generation
 
-- **Immediate Values:** 1-byte for LOAD_IMM, 4-byte for addresses
-- **Register Encoding:** R0-R49 mapped to 0x00-0x31
-- **Address Resolution:** Labels converted to memory addresses
+- **Immediate Values:** 4-byte little-endian for LOAD_IMM; 8-byte for LOAD_IMM64
+- **Register Encoding:** single byte, R0-R7 map to 0x00-0x07 in legacy encodings
+- **Address Resolution:** Labels converted to memory addresses (two-pass)
 - **Size Calculation:** Accurate instruction size for jumps
 
-### 4. DemiEngine Assembler Interface (`demi-engine_assembler.hpp`)
+### 4. Front-end Entry Points
 
-**Purpose:** High-level interface for assembly operations
-
-```cpp
-namespace DemiEngineAssembler {
-    std::vector<uint8_t> assemble_file(const std::string& filename);
-    std::vector<uint8_t> assemble_string(const std::string& source);
-    void save_bytecode(const std::vector<uint8_t>& bytecode,
-                       const std::string& filename);
-}
-```
+The CLI drives assembly through `DemiAssembler` (`src/assembler/demi_assembler.hpp/cpp`),
+which wraps the pipeline, applies preprocessor directives, and reports
+diagnostics. `-A file.asm` assembles and runs; `-ao out.hex` writes the
+bytecode; `--assembly-target x86-elf32|x86-elf64` selects a native backend
+instead of VM bytecode.
 
 ## Instruction Support
 
@@ -225,8 +210,10 @@ label_name:              ; Label definition
 
 ### Register Naming
 
-- Standard: `R0`, `R1`, `R2`, ..., `R7`
-- Extended: `R8`, `R9`, ..., `R49`
+- Numeric: `R0`-`R7` (legacy encodings)
+- x86 aliases: `EAX`/`RAX`, `ECX`/`RCX`, ..., `EDI`/`RDI` (R0-R7), `R8`-`R15`
+- Segment (x86 target): `ES`, `CS`, `SS`, `DS`, `FS`, `GS`
+- SIMD: `XMM0`-`XMM15`, FPU stack: `ST0`-`ST7`
 - Case sensitive (must be uppercase)
 
 ### Number Formats
@@ -240,20 +227,16 @@ label_name:              ; Label definition
 ```assembly
 ; Character output
 LOAD_IMM R0, 'H'        ; ASCII character
-OUT 1, R0               ; Output to console
+OUT R0, 1               ; Output to console port 1
 ```
 
 ## Integration Points
 
 ### Main Application
 
-```cpp
-// In main.cpp
-if (Config::assembly_mode) {
-    auto bytecode = DemiEngineAssembler::assemble_file(filename);
-    cpu.run(bytecode);
-}
-```
+`main.cpp` parses CLI flags, then either runs the assembled bytecode on the
+VM (`-A`), writes it to a file (`-ao`/`-hxo`), or hands it to the native
+codegen pipeline (`-o`).
 
 ### Build System
 
@@ -271,9 +254,9 @@ The assembler compiles into the main DemiEngine executable and is available via 
 ; hello_world.asm
 main:
     LOAD_IMM R0, 72     ; 'H'
-    OUT 1, R0
+    OUT R0, 1
     LOAD_IMM R0, 101    ; 'e'
-    OUT 1, R0
+    OUT R0, 1
     HALT
 ```
 
@@ -286,7 +269,7 @@ start:
     LOAD_IMM R1, 5      ; Limit
 
 loop:
-    OUT 1, R0           ; Output counter
+    OUT R0, 1           ; Output counter
     INC R0              ; Increment
     CMP R0, R1          ; Compare with limit
     JLE loop            ; Continue if less or equal

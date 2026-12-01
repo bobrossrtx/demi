@@ -119,7 +119,7 @@ Real Linux error codes are returned in R0 (EAX):
 - **Memory bounds**: All memory accesses are validated to stay within VM memory
 - **Unsupported syscalls**: Return -ENOSYS (-38)
 
-## Test Files
+## Example Files
 
 - `examples/x64/syscalls/hello_world.asm` - Basic sys_write example
 - `examples/x64/syscalls/file_write.asm` - File creation via syscalls

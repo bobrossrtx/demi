@@ -1,5 +1,9 @@
 # SIMD Vector Processing Implementation - COMPLETE ✅
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
 **Implementation Date:** November 3, 2025  
 **Status:** Successfully Completed  
 **Test Results:** 10/10 tests passed, 29/29 assertions passed

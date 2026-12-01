@@ -32,11 +32,11 @@ make test
 `--test-filter` affects *output*, not which tests are executed.
 
 ```bash
-./bin/demi-engine -ut --test-filter fails
-./bin/demi-engine -ut --test-filter success   # alias: pass
+./bin/demi-engine-debug -ut --test-filter fails
+./bin/demi-engine-debug -ut --test-filter success   # alias: pass
 
-./bin/demi-engine -at --test-filter fails
-./bin/demi-engine -at --test-filter success   # alias: pass
+./bin/demi-engine-debug -at --test-filter fails
+./bin/demi-engine-debug -at --test-filter success   # alias: pass
 ```
 
 ## Current Test Counts

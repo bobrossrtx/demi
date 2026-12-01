@@ -33,16 +33,19 @@ include.
 ```
 stdlib/                       ← library root (also installed to
 ├── library.conf                ~/.local/lib/demi/libraries/stdlib/)
-│     library_name="stdlib"  library_version="0.0.1-1"
+│     library_name="stdlib"  library_version="0.1.0"
 │     native="libdemi_stdlib.so"  ...
-├── io/console.demh           ← module io.console   (namespace console)
-├── numeric/math.demh         ← module numeric.math (namespace math)
-├── memory/mem.demh           ← module memory.mem   (namespace mem)
-├── text/str.demh             ← module text.str     (namespace str)
-├── src/
+├── io/console.demh           ← module io.console   (namespace io.console)
+├── io/file.demh              ← module io.file      (namespace io.file)
+├── math/math.demh            ← module math         (namespace math)
+├── memory/block.demh         ← module memory.block (namespace memory.block)
+├── memory/slice.demh         ← module memory.slice
+├── text/str.demh             ← module text.str     (namespace text.str)
+├── net/socket.demh           ← module net.socket
+├── crypto/hash.demh          ← module crypto.hash
+├── src/                      ← DASM sources mirroring the module tree
 │   ├── stdlib.asm            root: includes the modules, single build entry
 │   ├── common.asm            stdlib_emit plumbing + the calling ABI contract
-│   ├── console.asm  math.asm  mem.asm  str.asm
 └── build/libdemi_stdlib.so
 ```
 
@@ -91,7 +94,7 @@ declared namespace:
 
 ```demi
 #include Console = <stdlib.io.console>;
-#include Math = <stdlib.numeric.math>;
+#include Math = <stdlib.math>;
 
 pub fn main() -> i32 {
     Console.print("min(3,8) = ");
@@ -128,6 +131,9 @@ library.
 | `math.max(a,b)` → i32 | DASM lib | ✅ DONE | CMP select |
 | `math.clamp(x, lo, hi)` → i32 | DASM lib | ✅ DONE | min(max(x,lo),hi) |
 | `math.pow(base, exp)` → i64 | DASM lib | ✅ | exponentiation by squaring |
+| `math.sqrt_i(n)` → i32 | DASM lib | ✅ | integer square root |
+| `math.gcd(a,b)` / `math.lcm(a,b)` | DASM lib | ✅ | Euclid |
+| `math.srand(seed)` / `math.rand()` | DASM lib | ✅ | deterministic PRNG |
 | `math.sqrt_f(f)` → float | Intrinsic | 🔲 | FSQRT FPU opcode |
 | `math.sin_f(f)` / `cos_f(f)` | DASM lib | 🔲 | Taylor series or libm bridge |
 | `math.random()` → i32 | Intrinsic | ✅ | SYS_RANDOM (no include needed) |
@@ -141,7 +147,7 @@ library.
 | `str.copy(dst, src)` | DASM lib | ✅ | Byte copy loop |
 | `str.concat(dst, a, b)` → addr | DASM lib | ✅ | append into dst |
 | `str.to_int(addr)` → i64 | DASM lib | ✅ | Parse decimal digits |
-| `str.from_int(n, buf)` | DASM lib | 🔲 | Write decimal to buffer |
+| `str.from_int(n, buf)` | DASM lib | ✅ | Write decimal to buffer |
 
 ### 4. array — Priority: P2 (intrinsics, VM heap)
 
@@ -172,18 +178,20 @@ library.
 |----------|------|--------|-------|
 | `mem.copy(dst, src, n)` | DASM lib | ✅ DONE | Byte loop |
 | `mem.zero(addr, n)` | DASM lib | ✅ DONE | Byte loop |
-| `mem.set(addr, val, n)` | DASM lib | 🔲 | Byte loop |
-| `mem.compare(a, b, n)` → i32 | DASM lib | 🔲 | Byte-by-byte CMP |
+| `mem.set(addr, val, n)` | DASM lib | ✅ | Byte loop |
+| `mem.compare(a, b, n)` → i32 | DASM lib | ✅ | Byte-by-byte CMP |
 
-### 7. file — Priority: P2
+### 7. file — shipped 2026-11-30
 
 | Function | Tier | Status | Notes |
 |----------|------|--------|-------|
-| `file.open(path, mode)` → fd | Syscall | 🔲 | open() |
-| `file.read(fd, buf, n)` → i32 | Syscall | 🔲 | read() |
-| `file.write(fd, buf, n)` → i32 | Syscall | 🔲 | write() |
-| `file.close(fd)` | Syscall | 🔲 | close() |
-| `file.size(fd)` → i32 | Syscall | 🔲 | fstat |
+| `file.open(path, flags)` → fd | DASM lib (raw syscalls) | ✅ | open(2) |
+| `file.read(fd, buf, n)` → i32 | DASM lib | ✅ | read(2) |
+| `file.write(fd, buf, n)` → i32 | DASM lib | ✅ | write(2) |
+| `file.close(fd)` | DASM lib | ✅ | close(2) |
+| `file.delete(path)` → i32 | DASM lib | ✅ | unlink(2) |
+| `file.exists(path)` → i32 | DASM lib | ✅ | access(2) |
+| `file.size(path)` → i32 | DASM lib | ✅ | stat(2) |
 
 ## Roadmap
 
@@ -205,7 +213,7 @@ library.
 - [x] `mem.set` (as `Mem.block_set`), `mem.compare` (`Mem.block_compare`)
 
 ### Phase 3 — Later
-- [ ] `file.*` module (thin DASM wrappers over the INT 0x80 file syscalls)
+- [x] ✅ `file.*` module (raw-syscall DASM wrappers, shipped 2026-11-30)
 - [ ] `math.sqrt_f` / float support across the ABI (FPU stack in the shim)
 - [ ] `sys.argc` / `sys.argv`
 - [ ] `console.read_line`/`read_i32` honor the engine's `stdin_hook_`
@@ -237,5 +245,5 @@ library.
 
 ## Next Immediate Task
 
-Phase 2, starting with `str.compare` / `str.to_int` — the string module is
-the biggest gap for real programs.
+Phase 3: float support across the ABI (`math.sqrt_f`, FPU registers in the
+calling shim) and `sys.argc`/`sys.argv`.
