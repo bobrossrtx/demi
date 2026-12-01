@@ -137,11 +137,17 @@
 
 ## 5. SYSCALLS — MISSING 🟡 (`docs/codebase/SYSCALLS_IMPLEMENTATION.md:162`)
 
-- [ ] File creation/deletion (unlink, mkdir, rmdir)
-- [ ] File seeking (lseek)
-- [ ] File status (stat, fstat)
+- [ ] File creation (SYS_CREAT = 8 — enum'd, no handler)
+- [x] ✅ File deletion (SYS_UNLINK routed through vdisk when sandboxed)
+- [x] ✅ Directory ops (SYS_MKDIR 39 / SYS_RMDIR 40 — landed 2026-12-01,
+      commit 87bf112; vdisk mkdir/rmdir sandboxed, host otherwise)
+- [x] ✅ File seeking (SYS_LSEEK 19 — vdisk fds routed through
+      VirtualDisk::lseek 2026-12-01; mode-aware signed offsets; the real bug
+      was to_syscall() lacking cases 19/39/40, so guests got -EACCES)
+- [x] ✅ File status (SYS_STAT 106, SYS_FSTAT 108 — vdisk metadata path)
 - [ ] Socket operations (socket, connect, send, recv)
-- [ ] Process operations (fork, execve — complex)
+- [ ] Process operations (fork, execve — complex; SYS_FORK/SYS_EXECVE pass
+      through to the host, no VM-level model)
 - [ ] Signal handling
 
 ---
