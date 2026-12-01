@@ -1103,30 +1103,6 @@ void CPU::handle_syscall(bool& running) {
                     auto* vd = io_vfs_->get_virtual_disk();
                     int handle = virtual_fds_[arg1];
                     result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
                 } else if (arg1 <= 2 || is_vm_fd(arg1)) {
                     // Line-buffered read: read byte by byte until newline or limit reached
                     // This makes sys_read work correctly with piped input
@@ -1181,26 +1157,6 @@ void CPU::handle_syscall(bool& running) {
                     std::vector<uint8_t> data(&memory[arg2], &memory[static_cast<size_t>(arg2) + static_cast<size_t>(arg3)]);
                     stdout_hook_(arg1, data);
                     result = arg3;
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->write(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->write(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->write(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->write(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->write(handle, &memory[arg2], static_cast<int>(arg3));
                 } else if (is_virtual_fd(arg1)) {
                     auto* vd = io_vfs_->get_virtual_disk();
                     int handle = virtual_fds_[arg1];
@@ -1261,11 +1217,11 @@ void CPU::handle_syscall(bool& running) {
                         }
                         final_path = safe_path->string();
 
-                    // io_vfs_ is always non-null when sandbox is active (this code path
-                    // is only reached with sandbox enabled). The check is defensive —
-                    // intentional, not always-true dead code.
-                    if (io_vfs_ && io_vfs_->has_virtual_disk() &&
-                        sandbox_check == demi::sandbox::SyscallResult::HANDLED_INTERNALLY) {
+                    // VirtualDisk-backed sandbox I/O: route the open through
+                    // the container rather than the host filesystem. The
+                    // synthetic fd range (1000+) marks these for later
+                    // SYS_READ/WRITE/CLOSE dispatch.
+                    if (io_vfs_->has_virtual_disk()) {
                         auto* vd = io_vfs_->get_virtual_disk();
                         int handle = vd->open(std::string(pathname), static_cast<int>(arg2));
                         if (handle >= 0) {
@@ -1282,7 +1238,7 @@ void CPU::handle_syscall(bool& running) {
                         set_register_32(Register::RAX, static_cast<uint32_t>(result));
                         return;
                     }
-                    }
+                }
 
 #ifdef _WIN32
                     result = ::_open(final_path.c_str(), arg2, arg3);
@@ -1290,10 +1246,10 @@ void CPU::handle_syscall(bool& running) {
                     // SC-004: silent masking is the worst policy — guests pass
                     // O_CREAT/O_TRUNC/O_APPEND expecting creation/truncation
                     // and silently get read-only semantics on missing files.
-                    // Reject anything beyond the access-mode bits with -EINVAL
-                    // so the discrepancy is visible. (Implementing full flag
-                    // support requires path-translation-aware creat/trunc in
-                    // the VFS jail — tracked as follow-up work.)
+                    // Real-host opens reject anything beyond the access-mode
+                    // bits with -EINVAL so the discrepancy is visible. (The
+                    // sandboxed VirtualDisk path supports the full flag set —
+                    // see VirtualDisk::open.)
                     constexpr int KNOWN_ACCESS_FLAGS = O_RDONLY | O_WRONLY | O_RDWR;
                     if ((arg2 & ~KNOWN_ACCESS_FLAGS) != 0) {
                         Logging::ErrorHandler::instance().report_runtime(

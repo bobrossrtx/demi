@@ -11,6 +11,7 @@
 #include "../language/parser/parser.hpp"
 #include "../language/semantic/semantic.hpp"
 #include "../language/codegen/ir_generator.hpp"
+#include <demi/engine_c_api.h>
 
 // Example unit tests using the new framework
 
@@ -5490,4 +5491,20 @@ TEST_CASE(elf_emitter_one_phdr, "elf_emitter") {
                          (static_cast<uint16_t>(elf[55]) << 8);
     ctx.assert_eq(static_cast<uint16_t>(56), phentsize);
 }
+
+TEST_CASE(c_api_engine_is_valid, "c_api") {
+    // Live handle: create → valid.
+    demi_engine_t engine = demi_engine_create_default();
+    ctx.assert_eq(true, demi_engine_is_valid(engine), "fresh handle is valid");
+    ctx.assert_eq(true, demi_engine_is_valid(nullptr) == false, "null is invalid");
+    ctx.assert_eq(true, demi_engine_is_valid(&engine) == false,
+                  "foreign pointer (address of a local) is invalid");
+
+    // Destroyed handle: destroy() zeroes the magic; the dangling pointer
+    // must report invalid, not crash.
+    demi_engine_destroy(engine);
+    ctx.assert_eq(true, demi_engine_is_valid(engine) == false,
+                  "destroyed handle is invalid");
+}
+
 

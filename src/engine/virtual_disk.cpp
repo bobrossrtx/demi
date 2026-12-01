@@ -219,14 +219,18 @@ int VirtualDisk::open(const std::string& filename, int flags) {
     auto it = files_.find(resolved);
     if (it != files_.end() && (it->second.flags & kDirFlag)) return -1;
 
-    bool writing = (flags & 1) != 0;
+    // POSIX access mask: O_RDONLY=0, O_WRONLY=1, O_RDWR=2. "Writing" covers
+    // both write modes; O_RDONLY on a missing file must fail.
+    const int access_mode = flags & 3;
+    const bool writing = access_mode == 1 || access_mode == 2;
+    const bool truncate = (flags & 0x200) != 0;  // O_TRUNC
     if (!exists(resolved)) {
         if (!writing) return -1;
-        FileEntry fe;
-        files_[resolved] = fe;
-        } else if ((flags & 0x200) && writing) {
-            // O_TRUNC: truncate existing file
-            files_[resolved].data.clear();
+        files_[resolved] = FileEntry{};
+    } else if (truncate && writing) {
+        // O_TRUNC: truncate existing file. O_TRUNC without a write mode is
+        // ignored per POSIX (read-only opens keep their contents).
+        files_[resolved].data.clear();
     }
     int handle = next_handle_++;
     OpenFile of;

@@ -1863,7 +1863,7 @@ void handle_pop(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
         
         // Check for stack underflow (SP at or beyond initial position)
         // Stack starts at memory.size() - 4, so if SP >= memory.size(), stack is empty
-        if (cpu.get_sp() >= cpu.get_memory().size()) {
+        if (cpu.get_sp() + 4 > cpu.get_memory().size()) {
             std::string context = fmt::format("Stack pointer: 0x{:X}, memory size: 0x{:X}", cpu.get_sp(), cpu.get_memory().size());
             std::string message = "Stack underflow: not enough data to POP";
             ErrorHandler::instance().report_runtime(ErrorCode::CPU_STACK_UNDERFLOW, message, cpu.get_pc(), context);
@@ -1871,12 +1871,10 @@ void handle_pop(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
             throw CPUException(message);
         }
 
-#ifndef NDEBUG
         if (!cpu.validate_stack_pop(4)) {
             running = false;
             throw CPUException("Stack underflow during POP");
         }
-#endif
         
         uint32_t value = cpu.read_mem32(cpu.get_sp());
         if (!cpu.is_valid_register(static_cast<Register>(reg))) {
