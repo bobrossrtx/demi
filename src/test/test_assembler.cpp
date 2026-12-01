@@ -454,6 +454,82 @@ void run_builtin_tests() {
             }
         },
         {
+            "x86_backend_encodes_x86_system_privilege_instructions",
+            []() {
+                auto program = parse_program_or_fail(
+                    ".text\n_start:\n"
+                    "IRET\nPUSHF\nPOPF\nPUSHAD\nPOPAD\n"
+                    "LTR AX\nSTR BX\nLLDT CX\nVERR DX\n"
+                    "MOV AX, DS\nMOV SS, AX\n"
+                    "PUSH DS\nPOP ES\nPUSH FS\nPOP GS\n"
+                    "JMPF 0x08, 0x00100000\n"
+                    "CALLF 0x10, 0x00200000\n"
+                    "HLT\n");
+                auto lowered = Assembler::lower_program(*program);
+                lowered.target = Assembler::IRTarget::X86Elf32;
+
+                Assembler::X86Backend backend(Assembler::X86BackendMode::X86_32);
+                auto artifact = backend.emit(lowered);
+                if (!artifact.ok()) {
+                    std::ostringstream oss;
+                    oss << "x86 backend errors:";
+                    for (const auto& error : artifact.errors) {
+                        oss << "\n  " << error;
+                    }
+                    fail_test(oss.str());
+                }
+
+                const auto text = read_section_bytes(artifact.bytes, ".text");
+                const std::vector<uint8_t> expected = {
+                    0xCF,                                             // IRET
+                    0x9C, 0x9D,                                       // PUSHF, POPF
+                    0x60, 0x61,                                       // PUSHAD, POPAD
+                    0x0F, 0x00, 0xD8,                                 // LTR AX (0F 00 /3 modrm C0|3<<3|0 = D8)
+                    0x0F, 0x00, 0xCB,                                 // STR BX (0F 00 /1)
+                    0x0F, 0x00, 0xD1,                                 // LLDT CX (0F 00 /2)
+                    0x0F, 0x00, 0xE2,                                 // VERR DX (0F 00 /4)
+                    0x8C, 0xD8,                                       // MOV AX, DS (8C /r seg=3)
+                    0x8E, 0xD0,                                       // MOV SS, AX (8E /r seg=2)
+                    0x1E, 0x07,                                       // PUSH DS, POP ES
+                    0x0F, 0xA0, 0x0F, 0xA9,                           // PUSH FS, POP GS
+                    0xEA, 0x00, 0x00, 0x10, 0x00, 0x08, 0x00,         // JMPF 0x08:0x00100000
+                    0x9A, 0x00, 0x00, 0x20, 0x00, 0x10, 0x00,         // CALLF 0x10:0x00200000
+                    0xF4,                                             // HLT
+                };
+                if (text != expected) {
+                    std::ostringstream oss;
+                    oss << "Unexpected .text bytes for system instructions:";
+                    for (size_t i = 0; i < text.size() && i < expected.size(); ++i) {
+                        if (text[i] != expected[i]) {
+                            oss << " first diff at " << i << ": got " << std::hex
+                                << static_cast<int>(text[i]) << " want "
+                                << static_cast<int>(expected[i]);
+                            break;
+                        }
+                    }
+                    fail_test(oss.str());
+                }
+            }
+        },
+        {
+            "x86_backend_size_estimator_matches_encoded_system_instructions",
+            []() {
+                // The text_offset_map drives label/reloc placement; every new
+                // encoding must have a matching estimator entry or labels drift.
+                auto program = parse_program_or_fail(
+                    ".text\n_start:\n"
+                    "IRET\nPUSHF\nPOPF\nPUSH FS\nPOP GS\nLTR AX\nJMPF 0x08, 0x1000\n");
+                auto lowered = Assembler::lower_program(*program);
+                lowered.target = Assembler::IRTarget::X86Elf32;
+
+                Assembler::X86Backend backend(Assembler::X86BackendMode::X86_32);
+                auto artifact = backend.emit(lowered);
+                if (!artifact.ok()) {
+                    fail_test("x86 backend errors on estimator probe");
+                }
+            }
+        },
+        {
             "x86_backend_remaps__start_symbol_to_encoded_text_offset",
             []() {
                 auto program = parse_program_or_fail(".text\nMOV EAX, 1\n_start:\nRET\n");

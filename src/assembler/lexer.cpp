@@ -284,6 +284,25 @@ void Lexer::init_tables() {
     mnemonics["CLI"] = TokenType::MNEMONIC;
     mnemonics["STI"] = TokenType::MNEMONIC;
     mnemonics["HLT"] = TokenType::MNEMONIC;
+
+    // x86 system/privilege instructions (OS-dev bootstrap essentials)
+    mnemonics["PUSHF"] = TokenType::MNEMONIC;
+    mnemonics["PUSHFD"] = TokenType::MNEMONIC;
+    mnemonics["POPF"] = TokenType::MNEMONIC;
+    mnemonics["POPFD"] = TokenType::MNEMONIC;
+    mnemonics["PUSHA"] = TokenType::MNEMONIC;
+    mnemonics["PUSHAD"] = TokenType::MNEMONIC;
+    mnemonics["POPA"] = TokenType::MNEMONIC;
+    mnemonics["POPAD"] = TokenType::MNEMONIC;
+    mnemonics["LTR"] = TokenType::MNEMONIC;
+    mnemonics["LLDT"] = TokenType::MNEMONIC;
+    mnemonics["STR"] = TokenType::MNEMONIC;
+    mnemonics["VERR"] = TokenType::MNEMONIC;
+    mnemonics["VERW"] = TokenType::MNEMONIC;
+    mnemonics["JMPF"] = TokenType::MNEMONIC;   // far jump:  JMPF seg, offset
+    mnemonics["CALLF"] = TokenType::MNEMONIC;  // far call:  CALLF seg, offset
+    mnemonics["LGDT"] = TokenType::MNEMONIC;
+    mnemonics["LIDT"] = TokenType::MNEMONIC;
     
     mnemonics["HALT"] = TokenType::MNEMONIC;
     
@@ -439,6 +458,14 @@ void Lexer::init_tables() {
     registers["BL"] = TokenType::REGISTER;
     registers["CL"] = TokenType::REGISTER;
     registers["DL"] = TokenType::REGISTER;
+
+    // x86 segment registers (32-bit OS-dev: GDT segment loads, ring 3)
+    registers["ES"] = TokenType::REGISTER;
+    registers["CS"] = TokenType::REGISTER;
+    registers["SS"] = TokenType::REGISTER;
+    registers["DS"] = TokenType::REGISTER;
+    registers["FS"] = TokenType::REGISTER;
+    registers["GS"] = TokenType::REGISTER;
 
     // XMM registers (128-bit SIMD)
     for (int i = 0; i < 16; ++i) {

@@ -91,6 +91,25 @@ void adopt_memory_operand(
     result.relocations.push_back(std::move(relocation));
 }
 
+// Segment-register identification for MOV Sreg / PUSH Sreg forms.
+// Encoding ids: ES=0 CS=1 SS=2 DS=3 FS=4 GS=5.
+static bool is_segment_register(const std::string& name) {
+    const std::string upper = upper_copy(name);
+    return upper == "ES" || upper == "CS" || upper == "SS" ||
+           upper == "DS" || upper == "FS" || upper == "GS";
+}
+
+static int segment_register_id(const std::string& name) {
+    const std::string upper = upper_copy(name);
+    if (upper == "ES") return 0;
+    if (upper == "CS") return 1;
+    if (upper == "SS") return 2;
+    if (upper == "DS") return 3;
+    if (upper == "FS") return 4;
+    if (upper == "GS") return 5;
+    return -1;
+}
+
 std::optional<uint8_t> parse_reg_id(const std::string& upper) {
     if (upper == "EAX" || upper == "RAX" || upper == "AX" || upper == "AL") return 0;
     if (upper == "ECX" || upper == "RCX" || upper == "CX" || upper == "CL") return 1;
@@ -340,10 +359,29 @@ IRTarget X86Backend::target() const {
     return mode_ == X86BackendMode::X86_32 ? IRTarget::X86Elf32 : IRTarget::X86Elf64;
 }
 
-BackendArtifact X86Backend::emit(const IRProgram& program) {
+BackendArtifact X86Backend::emit(const IRProgram& program_in) {
     BackendArtifact artifact;
     std::vector<uint8_t> text_bytes;
     std::unordered_map<uint64_t, uint64_t> text_offset_map;
+
+    // Resolve .equ constants into immediate operands once, up front: both
+    // the sizing pass and the encode pass then see real immediates, and
+    // forms like `MOV WORD [mem], KBD_MASK` size and encode correctly.
+    IRProgram resolved_program = program_in;
+    {
+        const auto& eq = program_in.equ_constants;
+        for (auto& inst : resolved_program.instructions) {
+            for (auto& op : inst.operands) {
+                if (op.kind == IROperandKind::Symbol) {
+                    auto it = eq.find(std::get<IRSymbolOperand>(op.value).name);
+                    if (it != eq.end()) {
+                        op = IROperand{IROperandKind::Immediate, IRImmediateOperand{it->second}};
+                    }
+                }
+            }
+        }
+    }
+    const IRProgram& program = resolved_program;
 
     // Collect function entry instruction indices
     std::unordered_map<uint64_t, std::string> function_entries; // instruction_index -> name
@@ -531,6 +569,9 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
         auto label_it = labels_at_instruction.find(static_cast<uint64_t>(instruction_index));
         if (label_it != labels_at_instruction.end()) {
             for (const auto& name : label_it->second) {
+                if (getenv("DASM_LABEL_DEBUG"))
+                    fprintf(stderr, "[label] %s at instr=%llu byte=%llu\n", name.c_str(),
+                            (unsigned long long)instruction_index, (unsigned long long)text_bytes.size());
                 text_symbol_offsets[name] = text_bytes.size();
                 artifact.symbol_offsets[name] = text_bytes.size();
             }
@@ -564,6 +605,8 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
         // branch displacements resolved during encoding may still be stale
         // (a forward label), so record the emitted site for post-patching.
         const auto instruction_offset = text_bytes.size();
+        if (getenv("DASM_EMIT_DEBUG") && instruction_offset >= 10400 && instruction_offset <= 10560)
+            fprintf(stderr, "[emit] instr=%zu off=%zu %s\n", instruction_index, (size_t)instruction_offset, instruction.mnemonic.c_str());
 
         auto encoded = encode_instruction(instruction, instruction_offset, text_symbol_offsets, adjusted_program.equ_constants, artifact.errors, artifact.warnings);
         if (!artifact.ok()) {
@@ -593,6 +636,10 @@ BackendArtifact X86Backend::emit(const IRProgram& program) {
     // .rel.text entry is needed: the target is local to this object.
     for (const auto& fixup : text_branch_fixups) {
         auto target = text_symbol_offsets.find(fixup.symbol);
+        if (getenv("DASM_FIXUP_DEBUG"))
+            fprintf(stderr, "[fixup] %s disp_site=%zu next_site=%zu target=%llu\n",
+                    fixup.symbol.c_str(), fixup.disp_site, fixup.next_site,
+                    target == text_symbol_offsets.end() ? 0llu : (unsigned long long)target->second);
         if (target == text_symbol_offsets.end()) continue;
         const int64_t rel = static_cast<int64_t>(target->second) - static_cast<int64_t>(fixup.next_site);
         const uint32_t raw = static_cast<uint32_t>(rel);
@@ -652,11 +699,18 @@ BackendArtifact X86Backend::emit_executable(const IRProgram& program) {
         if (it != reloc.symbol_offsets.end())
             sym.offset = it->second;
     }
+    // The ELF entry must be the emission-time address of _start.
+    {
+        auto it = reloc.symbol_offsets.find("_start");
+        if (it != reloc.symbol_offsets.end())
+            for (auto& sym : corrected.symbols)
+                if (sym.name == "_start" && sym.defined) { sym.offset = it->second; break; }
+    }
 
     if (is_64bit_mode()) {
         exe = make_elf64_executable(reloc.bytes, corrected, errs, &line_entries, "", Config::shared_library);
     } else {
-        exe = make_elf32_executable(reloc.bytes, corrected, errs);
+        exe = make_elf32_executable(&reloc.symbol_offsets, reloc.bytes, corrected, errs);
     }
     if (!errs.empty()) {
         reloc.errors.insert(reloc.errors.end(), errs.begin(), errs.end());
@@ -709,6 +763,23 @@ size_t X86Backend::estimate_instruction_size(const IRInstruction& instruction, s
 
     if (mnemonic == "INT") {
         return 2;
+    }
+
+    // EFLAGS/all-register stack ops, IRET, task-register and far forms
+    if (mnemonic == "PUSHF" || mnemonic == "PUSHFD" || mnemonic == "POPF" ||
+        mnemonic == "POPFD" || mnemonic == "PUSHA" || mnemonic == "PUSHAD" ||
+        mnemonic == "POPA" || mnemonic == "POPAD" || mnemonic == "IRET" ||
+        mnemonic == "IRETD") {
+        return 1;
+    }
+
+    if (mnemonic == "LTR" || mnemonic == "LLDT" || mnemonic == "STR" ||
+        mnemonic == "VERR" || mnemonic == "VERW") {
+        return 3; // 0F 00 /x modrm
+    }
+
+    if (mnemonic == "JMPF" || mnemonic == "CALLF") {
+        return 7; // opcode + imm32 + imm16 (offset may be a label)
     }
 
     if (mnemonic == "CALL" || mnemonic == "JMP") {
@@ -773,11 +844,26 @@ size_t X86Backend::estimate_instruction_size(const IRInstruction& instruction, s
             return (is_64bit_mode() ? 1 : 0) + compute_memory_operand_size(mem, errors);
         }
 
+        if (dst.kind == IROperandKind::Memory && src.kind == IROperandKind::Symbol) {
+            // MOV [mem], <symbol>: the symbol becomes an immediate at
+            // encode time; size by the declared width (32 when unsized).
+            const auto& mem = std::get<IRMemoryOperand>(dst.value);
+            size_t size = (is_64bit_mode() ? 1 : 0);
+            if (mem.base || mem.index) {
+                size += compute_memory_operand_size(mem, errors);
+            } else {
+                size += 5; // opcode + mod=00 rm=101 + disp32
+            }
+            const uint8_t width = mem.width_bits ? static_cast<uint8_t>(*mem.width_bits) : 0;
+            if (width == 16) return size + 1 /* 0x66 */ + 2;
+            if (width == 8) return size + 1;
+            return size + 4;
+        }
         if (dst.kind == IROperandKind::Memory && src.kind == IROperandKind::Immediate) {
             const auto& mem = std::get<IRMemoryOperand>(dst.value);
             // Symbol-only operands encode as opcode + mod=00,rm=101 + disp32.
             if (mem.symbol && !mem.base && !mem.index) {
-                size_t size = 2; // opcode + modrm
+                size_t size = 6; // opcode + modrm + disp32 (mod=00 rm=101)
                 const uint8_t width = mem.width_bits ? static_cast<uint8_t>(*mem.width_bits) : 0;
                 if (width == 16) return size + 1 /* 0x66 */ + 2;
                 if (width == 8) return size + 1;
@@ -816,8 +902,16 @@ size_t X86Backend::estimate_instruction_size(const IRInstruction& instruction, s
             errors.push_back("x86 backend expects " + instruction.mnemonic + " with one operand");
             return 0;
         }
-        if (instruction.operands[0].kind == IROperandKind::Register)
+        if (instruction.operands[0].kind == IROperandKind::Register) {
+            const std::string name = std::get<IRRegisterOperand>(instruction.operands[0].value).name;
+            if (is_segment_register(name)) {
+                const int id = segment_register_id(name);
+                // PUSH FS/GS are two-byte (0F A0/0F A9); the rest are one byte.
+                // POP CS is rejected by the encoder; size 2 keeps the map stable.
+                return (id == 4 || id == 5 || (mnemonic == "POP" && id == 1)) ? 2 : 1;
+            }
             return 1;
+        }
         if (instruction.operands[0].kind == IROperandKind::Immediate) {
             const auto imm = std::get<IRImmediateOperand>(instruction.operands[0].value).value;
             return fits_i8(imm) ? 2 : 5;
@@ -1330,6 +1424,42 @@ EncodedInstructionResult X86Backend::encode_instruction(
         const auto& dst = inst.operands[0];
         const auto& src = inst.operands[1];
 
+        // Segment-register moves: MOV r/m16, Sreg = 8C /r ; MOV Sreg, r/m16 = 8E /r
+        if (dst.kind == IROperandKind::Register && src.kind == IROperandKind::Register &&
+            (is_segment_register(std::get<IRRegisterOperand>(dst.value).name) ||
+             is_segment_register(std::get<IRRegisterOperand>(src.value).name))) {
+            const auto seg = is_segment_register(std::get<IRRegisterOperand>(src.value).name)
+                                 ? std::get<IRRegisterOperand>(src.value).name
+                                 : std::get<IRRegisterOperand>(dst.value).name;
+            const int seg_id = segment_register_id(seg);
+            if (seg_id < 0) {
+                errors.push_back("x86 backend does not support segment register " + seg);
+                return result;
+            }
+            if (is_64bit_mode()) {
+                errors.push_back("x86 backend supports segment-register MOV in 32-bit mode only");
+                return result;
+            }
+            const bool to_seg = is_segment_register(std::get<IRRegisterOperand>(dst.value).name);
+            result.bytes.push_back(to_seg ? 0x8E : 0x8C);
+            const auto& other = to_seg ? src : dst;
+            const std::string other_name = std::get<IRRegisterOperand>(other.value).name;
+            static const char* r16[] = {"AX", "CX", "DX", "BX", "SP", "BP", "SI", "DI"};
+            int r16_id = -1;
+            for (int i = 0; i < 8; ++i) {
+                if (other_name == r16[i] || other_name == std::string("E") + r16[i]) {
+                    r16_id = i;
+                    break;
+                }
+            }
+            if (r16_id < 0) {
+                errors.push_back("x86 backend expects a 16-bit register with segment MOV (e.g. MOV AX, DS)");
+                return result;
+            }
+            result.bytes.push_back(static_cast<uint8_t>(0xC0 | (seg_id << 3) | r16_id));
+            return result;
+        }
+
         if (dst.kind == IROperandKind::Register && src.kind == IROperandKind::Immediate) {
             const auto reg = encode_register_id(std::get<IRRegisterOperand>(dst.value).name);
             if (!reg) {
@@ -1428,6 +1558,35 @@ EncodedInstructionResult X86Backend::encode_instruction(
             return result;
         }
 
+        if (dst.kind == IROperandKind::Memory && src.kind == IROperandKind::Symbol) {
+            // MOV [mem], <symbol>: .equ names resolve to immediates here;
+            // the equ map is applied to every operand before dispatch, so a
+            // surviving symbol is a section label — unsupported here.
+            const auto& sym = std::get<IRSymbolOperand>(src.value).name;
+            int64_t value = 0;
+            bool known = false;
+            {
+                auto it = equ_constants.find(sym);
+                if (it != equ_constants.end()) { value = it->second; known = true; }
+            }
+            if (!known) {
+                if (text_symbol_offsets.empty() && equ_constants.empty()) {
+                    // Size-probe pass: emit the imm32 placeholder form so
+                    // sizing matches (the encode pass resolves .equ names).
+                    result.bytes.push_back(0xC7);
+                    result.bytes.push_back(0x40);
+                    result.bytes.push_back(0);
+                    append_u32(result.bytes, 0);
+                    return result;
+                }
+                errors.push_back("x86 backend cannot resolve symbol in MOV [mem], " + sym
+                                 + " — use a numeric literal or load it into a register first");
+                return result;
+            }
+            IRInstruction as_imm = inst;
+            as_imm.operands[1] = IROperand{IROperandKind::Immediate, IRImmediateOperand{value}};
+            return encode_instruction(as_imm, instruction_offset, text_symbol_offsets, equ_constants, errors, warnings);
+        }
         if (dst.kind == IROperandKind::Memory && src.kind == IROperandKind::Immediate) {
             const int64_t imm = std::get<IRImmediateOperand>(src.value).value;
             const auto& mem = std::get<IRMemoryOperand>(dst.value);
@@ -1472,7 +1631,19 @@ EncodedInstructionResult X86Backend::encode_instruction(
         }
 
         if (inst.operands[0].kind == IROperandKind::Register) {
-            const auto reg = encode_register_id(std::get<IRRegisterOperand>(inst.operands[0].value).name);
+            const std::string name = std::get<IRRegisterOperand>(inst.operands[0].value).name;
+            if (is_segment_register(name)) {
+                // PUSH Sreg: 06 ES, 0E CS, 16 SS, 1E DS, 0F A0 FS, 0F A9 GS
+                switch (segment_register_id(name)) {
+                    case 0: result.bytes = {0x06}; return result;
+                    case 1: result.bytes = {0x0E}; return result;
+                    case 2: result.bytes = {0x16}; return result;
+                    case 3: result.bytes = {0x1E}; return result;
+                    case 4: result.bytes = {0x0F, 0xA0}; return result;
+                    case 5: result.bytes = {0x0F, 0xA9}; return result;
+                }
+            }
+            const auto reg = encode_register_id(name);
             if (!reg) { errors.push_back("x86 backend does not support that register in PUSH"); return result; }
             if (is_64bit_mode() && *reg >= 8)
                 result.bytes.push_back(0x41);
@@ -1511,7 +1682,21 @@ EncodedInstructionResult X86Backend::encode_instruction(
         }
 
         if (inst.operands[0].kind == IROperandKind::Register) {
-            const auto reg = encode_register_id(std::get<IRRegisterOperand>(inst.operands[0].value).name);
+            const std::string name = std::get<IRRegisterOperand>(inst.operands[0].value).name;
+            if (is_segment_register(name)) {
+                // POP Sreg: 07 ES, 17 SS, 1F DS, 0F A1 FS, 0F A9 GS (no POP CS)
+                switch (segment_register_id(name)) {
+                    case 0: result.bytes = {0x07}; return result;
+                    case 2: result.bytes = {0x17}; return result;
+                    case 3: result.bytes = {0x1F}; return result;
+                    case 4: result.bytes = {0x0F, 0xA1}; return result;
+                    case 5: result.bytes = {0x0F, 0xA9}; return result;
+                    default:
+                        errors.push_back("x86 backend does not support POP CS");
+                        return result;
+                }
+            }
+            const auto reg = encode_register_id(name);
             if (!reg) { errors.push_back("x86 backend does not support that register in POP"); return result; }
             if (is_64bit_mode() && *reg >= 8)
                 result.bytes.push_back(0x41);
@@ -2362,12 +2547,12 @@ EncodedInstructionResult X86Backend::encode_instruction(
         else if (mnemonic == "RCL") sub = 0x10; else sub = 0x18;
         if (inst.operands[1].kind == IROperandKind::Immediate) {
             if (is_64bit_mode()) result.bytes.push_back(0x48);
-            result.bytes.push_back(0xC1); result.bytes.push_back(static_cast<uint8_t>(sub | (*reg & 0x7)));
+            result.bytes.push_back(0xC1); result.bytes.push_back(static_cast<uint8_t>(0xC0 | (sub << 3) | (*reg & 0x7)));
             result.bytes.push_back(static_cast<uint8_t>(std::get<IRImmediateOperand>(inst.operands[1].value).value & 0xFF));
             return result;
         }
         if (is_64bit_mode()) result.bytes.push_back(0x48);
-        result.bytes.push_back(0xD3); result.bytes.push_back(static_cast<uint8_t>(sub | (*reg & 0x7)));
+        result.bytes.push_back(0xD3); result.bytes.push_back(static_cast<uint8_t>(0xC0 | (sub << 3) | (*reg & 0x7)));
         return result;
     }
 
@@ -2523,6 +2708,77 @@ EncodedInstructionResult X86Backend::encode_instruction(
     if (mnemonic == "STI") { result.bytes = {0xFB}; return result; }
     if (mnemonic == "HLT") { result.bytes = {0xF4}; return result; }
 
+    // EFLAGS and all-registers stack ops (interrupt handler prologues)
+    if (mnemonic == "PUSHF" || mnemonic == "PUSHFD") { result.bytes = {0x9C}; return result; }
+    if (mnemonic == "POPF" || mnemonic == "POPFD") { result.bytes = {0x9D}; return result; }
+    if (mnemonic == "PUSHA" || mnemonic == "PUSHAD") { result.bytes = {0x60}; return result; }
+    if (mnemonic == "POPA" || mnemonic == "POPAD") { result.bytes = {0x61}; return result; }
+
+    // Return from interrupt (32-bit: IRET = IRETD = CF)
+    if (mnemonic == "IRET" || mnemonic == "IRETD") { result.bytes = {0xCF}; return result; }
+
+    // Task/ldt register access — 0F 00 /0 SLDT, /1 STR, /2 LLDT, /3 LTR, /4 VERR, /5 VERW
+    if (mnemonic == "STR" || mnemonic == "LLDT" || mnemonic == "LTR" ||
+        mnemonic == "VERR" || mnemonic == "VERW") {
+        if (inst.operands.size() != 1 || inst.operands[0].kind != IROperandKind::Register) {
+            errors.push_back("x86 backend expects " + mnemonic + " reg16");
+            return result;
+        }
+        const uint8_t subcode = mnemonic == "STR" ? 1 : mnemonic == "LLDT" ? 2
+                              : mnemonic == "LTR" ? 3 : mnemonic == "VERR" ? 4 : 5;
+        const auto reg = encode_register_id(std::get<IRRegisterOperand>(inst.operands[0].value).name);
+        if (!reg) {
+            errors.push_back("x86 backend does not support that register in " + mnemonic);
+            return result;
+        }
+        result.bytes.push_back(0x0F);
+        result.bytes.push_back(0x00);
+        result.bytes.push_back(static_cast<uint8_t>(0xC0 | (subcode << 3) | (*reg & 0x7)));
+        return result;
+    }
+
+    // Far control transfers: JMPF/CALLF seg, offset (imm16, imm32|symbol)
+    if (mnemonic == "JMPF" || mnemonic == "CALLF") {
+        if (inst.operands.size() != 2 ||
+            inst.operands[0].kind != IROperandKind::Immediate ||
+            (inst.operands[1].kind != IROperandKind::Immediate &&
+             inst.operands[1].kind != IROperandKind::Symbol)) {
+            errors.push_back("x86 backend expects " + mnemonic + " imm16, imm32|symbol (seg, offset)");
+            return result;
+        }
+        const int64_t seg = std::get<IRImmediateOperand>(inst.operands[0].value).value;
+        int64_t off = 0;
+        if (inst.operands[1].kind == IROperandKind::Immediate) {
+            off = std::get<IRImmediateOperand>(inst.operands[1].value).value;
+        } else {
+            const std::string& name = std::get<IRSymbolOperand>(inst.operands[1].value).name;
+            auto it = text_symbol_offsets.find(name);
+            if (it == text_symbol_offsets.end()) {
+                // The size-probe pass encodes with empty maps; emit the
+                // full-size placeholder so sizing stays correct.
+                if (text_symbol_offsets.empty()) {
+                    result.bytes.push_back(mnemonic == "JMPF" ? 0xEA : 0x9A);
+                    append_u32(result.bytes, 0);
+                    result.bytes.push_back(0);
+                    result.bytes.push_back(0);
+                    return result;
+                }
+                errors.push_back("x86 backend cannot resolve far target " + name + " in " + mnemonic);
+                return result;
+            }
+            off = static_cast<int64_t>(it->second);
+        }
+        if (seg < 0 || seg > 0xFFFF) {
+            errors.push_back("x86 backend expects a 16-bit segment in " + mnemonic);
+            return result;
+        }
+        result.bytes.push_back(mnemonic == "JMPF" ? 0xEA : 0x9A);
+        append_u32(result.bytes, static_cast<uint32_t>(off));
+        result.bytes.push_back(static_cast<uint8_t>(seg & 0xFF));
+        result.bytes.push_back(static_cast<uint8_t>((seg >> 8) & 0xFF));
+        return result;
+    }
+
     if (mnemonic == "IN" || mnemonic == "OUT") {
         // IN AL,DX = EC | IN EAX,DX = ED | IN AL,imm8 = E4 ib | IN EAX,imm8 = E5 ib
         // OUT DX,AL = EE | OUT DX,EAX = EF | OUT imm8,AL = E6 ib | OUT imm8,EAX = E7 ib
@@ -2592,7 +2848,9 @@ EncodedInstructionResult X86Backend::encode_instruction(
     }
 
     if (mnemonic == "LGDT" || mnemonic == "LIDT") {
-        // 0F 01 /2 (LGDT m) / /3 (LIDT m) — 16-bit operand-size prefix for m16&32
+        // 0F 01 /2 (LGDT m) / /3 (LIDT m). In 32-bit mode the descriptor
+        // is m16&32, which needs the operand-size prefix (66 0F 01 /x);
+        // without it the CPU reads an m32&16 form and loads garbage.
         if (inst.operands.size() != 1 || inst.operands[0].kind != IROperandKind::Memory) {
             errors.push_back("x86 backend expects " + inst.mnemonic + " [mem]");
             return result;
@@ -2601,8 +2859,24 @@ EncodedInstructionResult X86Backend::encode_instruction(
         const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(inst.operands[0].value),
                                                          subcode, 0x01, is_64bit_mode(), errors);
         if (!errors.empty()) return result;
-        result.bytes.push_back(0x0F);
-        result.bytes.insert(result.bytes.end(), encoded_mem.bytes.begin(), encoded_mem.bytes.end());
+        // 32-bit mode: the native 0F 01 /x form already reads the m16&32
+        // descriptor (16-bit limit + 32-bit base) — no 0x66 prefix, which
+        // would switch to the m16&16 form. encode_memory_operand32 emits
+        // opcode+modrm+disp with opcode = 0x01; the 0F escape goes first.
+        // Build the final bytes = 0F 01 + modrm + disp. adopt_memory_operand
+        // would overwrite result.bytes with encoded_mem.bytes (dropping the
+        // 0F), so record the relocation inline with the +1 prefix shift.
+        result.bytes = encoded_mem.bytes;
+        result.bytes.insert(result.bytes.begin(), 0x0F);
+        if (encoded_mem.has_symbol_relocation) {
+            IRRelocation relocation;
+            relocation.section = IRSectionKind::Text;
+            relocation.offset = instruction_offset + encoded_mem.displacement_offset + 1;
+            relocation.symbol = encoded_mem.relocation_symbol;
+            relocation.kind = IRRelocationKind::Absolute32;
+            relocation.addend = encoded_mem.relocation_addend;
+            result.relocations.push_back(std::move(relocation));
+        }
         return result;
     }
 

@@ -307,7 +307,12 @@ void LoweringContext::lower_directive(const Directive& directive, IRProgram& ir_
         const uint64_t logical_offset = current_offset();
         ir_program.data_records.push_back(std::move(record));
         record_data_record_relocations(ir_program.data_records.back(), ir_program, logical_offset);
-        current_offset() += estimate_data_record_size(ir_program.data_records.back());
+        // Data records only occupy the offset space in real data sections.
+        // In .text they are diagnostics-only (the x86 backend drops them
+        // with a warning); advancing the counter here desyncs every later
+        // label from the instruction indices that the encoders key on.
+        if (current_section_ != IRSectionKind::Text)
+            current_offset() += estimate_data_record_size(ir_program.data_records.back());
     }
 }
 
@@ -325,7 +330,10 @@ void LoweringContext::lower_data_instruction(const Instruction& instruction, IRP
     const uint64_t logical_offset = current_offset();
     ir_program.data_records.push_back(std::move(record));
     record_data_record_relocations(ir_program.data_records.back(), ir_program, logical_offset);
-    current_offset() += estimate_data_record_size(ir_program.data_records.back());
+    // Same rule as lower_directive: .text data records must not shift the
+    // label offset space away from the instruction indices.
+    if (current_section_ != IRSectionKind::Text)
+        current_offset() += estimate_data_record_size(ir_program.data_records.back());
 }
 
 IROperand LoweringContext::lower_expression(const Expression& expression) {

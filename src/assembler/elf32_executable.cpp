@@ -20,6 +20,7 @@ static uint16_t r16(const std::vector<uint8_t>& v, size_t off) {
 
 // Convert relocatable ELF32 .o to standalone executable
 std::vector<uint8_t> make_elf32_executable(
+    const std::unordered_map<std::string, uint64_t>* emission_offsets,
     const std::vector<uint8_t>& rel,
     const IRProgram& program,
     std::vector<std::string>& errors) {
@@ -92,10 +93,21 @@ std::vector<uint8_t> make_elf32_executable(
     uint32_t rodata_vaddr = rodata_sec.empty() ? text_vaddr : data_vaddr;
     uint32_t entry = text_vaddr + static_cast<uint32_t>(entry_off);
 
-    // Build symbol vaddr map from program symbols
+    // Build symbol vaddr map from program symbols. Text labels prefer the
+    // emission-time byte offsets (the encoded layout is the ground truth);
+    // the program's logical offsets can desync when data records interleave
+    // with code in the source stream.
     std::unordered_map<std::string, uint32_t> sym_vaddrs;
     for (auto& sym : program.symbols) {
         if (!sym.defined) continue;
+        if (emission_offsets && sym.section == IRSectionKind::Text) {
+            auto e = emission_offsets->find(sym.name);
+            if (e != emission_offsets->end()) {
+                uint32_t v = BASE + static_cast<uint32_t>(e->second);
+                sym_vaddrs[sym.name] = v;
+                continue;
+            }
+        }
         uint32_t base = 0;
         switch (sym.section) {
             case IRSectionKind::Text: base = text_vaddr; break;
