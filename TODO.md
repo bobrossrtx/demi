@@ -8,11 +8,10 @@
 
 ---
 
-## 0. IMMEDIATE: Uncommitted work + hygiene ⚠️ WORKING TREE IS DIRTY (78 files)
+## 0. Hygiene
 
-- [ ] 🔴 **Commit or stash the stdlib conversion work** — 78 modified/untracked files from
-      session 0024 (stdlib DASM multi-module, .demh headers, stdlib_loader, benchmark
-      executor, all examples converted). Nothing is committed yet.
+- [x] ✅ **Stdlib conversion work committed** (sessions 0024 follow-ups landed
+      through bd1c4bd, 2026-11-30)
 - [ ] 🔴 **Debug leftovers before release** (from session 0024 notes):
   - [ ] Temp .o retention for `--shared` still uncommented in `src/main.cpp` (debug)
   - [ ] `DEMI_EXT_DEBUG` eprintln traces still in `src/engine/cpu.cpp` — remove both
@@ -56,9 +55,9 @@
 
 ## 2. SECURITY HARDENING 🟠 (P0–P3 mostly fixed; follow-ups documented)
 
-- [ ] 🟠 **C API: enable watchdog by default** — `config.max_execution_ticks = 0`
-      (unlimited) at `src/engine/engine_c_api.cpp:94`; pentest P1 fix: default 5M ticks
-      (source: `notes/demi/pentest-c-engine-api.md`)
+- [x] ✅ **C API: enable watchdog by default** — `demi_engine_default_config()`
+      sets `max_execution_ticks = 5'000'000` (engine_c_api.cpp); documented in
+      `docs/usage/EMBEDDING_API.md`
 - [ ] 🟠 **C API: make debug-only bounds check unconditional** — `validate_memory_write`
       is `#ifndef NDEBUG` in cpu.cpp; make it release (cheap, defense-in-depth)
 - [ ] 🟠 **C API: add `demi_engine_is_valid()` query** for host handle verification
@@ -78,9 +77,13 @@
 
 ## 3. VM OPCODES — UNIMPLEMENTED 🟠 (from docs/reference/OPCODE_STATUS.md — authoritative)
 
-### 3a. Phase 3 — Core completion (High, ~1–2 weeks, target was Q1 2026)
-- [ ] OR64 (0x57), XOR64 (0x58), NOT64 (0x59), SHL64 (0x5A), SHR64 (0x5B)
+### 3a. Phase 3 — Core completion
+- [x] ✅ OR64 (0x57), XOR64 (0x58), NOT64 (0x59), SHL64 (0x5A), SHR64 (0x5B)
+  — verified dispatched and correct (2026-12-01; note OR64/XOR64/NOT64/SHL64/
+  SHR64 use the 4-byte `op dst src1 src2` encoding)
 - [ ] MULEX (0x63), DIVEX (0x64), CMPEX (0x65), PUSHEX (0x68), POPEX (0x69)
+  — handlers registered; inlined dispatcher lacks cases for 0x63-0x65/0x68-0x69
+  (2026-12-01: verified MULEX raises "Invalid opcode 0x63")
 
 ### 3b. Phase 4 — Defined but not dispatched (Low)
 - [ ] AVX: VORPD (0xD2), VXORPD (0xD3) — enum'd, no handler
@@ -168,10 +171,11 @@
 
 ## 7. TESTING INFRASTRUCTURE 🟡 (MISSING_CURRENTLY §6.1)
 
-- [ ] **Fix doc inconsistencies**: README claims 59/78/101 unit tests in different
-      places; OPCODE_STATUS says 947 tests, roadmap says 811, IMPLEMENTATION_STATUS
-      says 68+41 — audit actual suite, align ALL docs. Remove integration-test
-      references (suite was removed).
+- [x] ✅ **Doc inconsistencies fixed** (2026-12-01 documentation pass): register
+      count unified to 138, dispatchable opcode count measured (158/256) and
+      aligned across README/config.hpp/OPCODE_STATUS, memory max corrected to
+      4 GB, stale test-count claims removed in favor of "run the runner".
+      Historical session docs carry banners instead of counts.
 - [ ] P1 test gaps: conditional jumps (all flag combos), FPU (NaN/Inf/denormals/
       stack over-underflow), SIMD (float, edge values), memory ops (boundaries/
       unaligned), assembler codegen (all addressing modes, byte-accurate)
