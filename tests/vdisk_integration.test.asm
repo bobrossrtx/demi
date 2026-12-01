@@ -407,8 +407,31 @@
     LOAD_IMM EBX, 0x80
     INT 0x80
 
-    ; Sandbox policy DENIES mkdir without --allow-write -> -EACCES = 0xFFFFFFF3
+    ; Vdisk is attached, so the directory lands in the container regardless
+    ; of --allow-write (the host FS is never touched); returns 0
     HALT
 
-    .assert_reg EAX, 0xFFFFFFF3
+    .assert_reg EAX, 0
+}
+
+.test "vdisk_rmdir_removes_dir" {
+    .description "SYS_RMDIR (40) removes a vdisk directory created earlier"
+    .category "Sandbox"
+
+    LOAD_IMM EAX, 100         ; 'd'
+    STORE EAX, 0x80
+    LOAD_IMM EAX, 101         ; 'e'
+    STORE EAX, 0x81
+    LOAD_IMM EAX, 109         ; 'm'
+    STORE EAX, 0x82
+    LOAD_IMM EAX, 111         ; 'o'
+    STORE EAX, 0x83
+
+    LOAD_IMM EAX, 40          ; SYS_RMDIR("demo") — created by the prior test
+    LOAD_IMM EBX, 0x80
+    INT 0x80
+
+    HALT
+
+    .assert_reg EAX, 0
 }

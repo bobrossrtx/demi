@@ -38,7 +38,7 @@ The DASM assembler now supports three backends from the same source:
 
 ## Project Overview
 
-DemiEngine is the backend for **Demi**, a programmable language with customizable syntax and execution models. The core infrastructure is complete (138 registers, 163 dispatchable opcodes of 256 defined including 8 custom SIMD operations, 26 SSE operations, and 23 FPU operations; 415 unit + 582 assembly tests with 0 failures), and the project has delivered **SIMD vector processing**, **FPU floating-point arithmetic**, **structured error handling**, **mode-aware architecture support (x86/x64)**, **native code generation**, **a sandboxed embedding C API**, and a **working Demi language frontend**.
+DemiEngine is the backend for **Demi**, a programmable language with customizable syntax and execution models. The core infrastructure is complete (138 registers, 163 dispatchable opcodes of 256 defined including 8 custom SIMD operations, 26 SSE operations, and 23 FPU operations; 415 unit + 583 assembly tests with 0 failures), and the project has delivered **SIMD vector processing**, **FPU floating-point arithmetic**, **structured error handling**, **mode-aware architecture support (x86/x64)**, **native code generation**, **a sandboxed embedding C API**, and a **working Demi language frontend**.
 
 ### Current Status
 
@@ -460,7 +460,7 @@ deepening the surface (demi.toml customization, richer stdlib) — see
 - 163 dispatchable opcodes for language implementation
 - Assembler: lexer, parser, assembler toolchain
 - Structured error system for language error reporting
-- 415 unit + 582 assembly tests validating the backend
+- 415 unit + 583 assembly tests validating the backend
 
 **Design Principles:**
 

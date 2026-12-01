@@ -58,7 +58,11 @@ public:
             case DemiEngine::Syscall::SYS_UNLINK:
             case DemiEngine::Syscall::SYS_MKDIR:
             case DemiEngine::Syscall::SYS_RMDIR:
-                return allow_write_ ? SyscallResult::ALLOWED : SyscallResult::DENIED;
+                // Same posture as WRITE: with --allow-write the host
+                // filesystem is reachable; without it these are handled
+                // internally against the VirtualDisk container (when one is
+                // attached), which is itself the jail.
+                return allow_write_ ? SyscallResult::ALLOWED : SyscallResult::HANDLED_INTERNALLY;
             case DemiEngine::Syscall::SYS_LSEEK:
                 // Same posture as READ/WRITE: with host access flags granted
                 // the guest talks to the host kernel directly; without them

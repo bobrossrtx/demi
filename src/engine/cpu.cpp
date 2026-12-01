@@ -1203,25 +1203,14 @@ void CPU::handle_syscall(bool& running) {
                 
                 if (path_len < max_len) {
                     std::string final_path = pathname;
-                    if (io_vfs_ && sandbox_check == demi::sandbox::SyscallResult::HANDLED_INTERNALLY) {
-                        auto safe_path = io_vfs_->resolve_safe_path(pathname);
-                        if (!safe_path) {
-                            Logging::ErrorHandler::instance().report_runtime(
-                                Logging::ErrorCode::IO_GENERIC,
-                                fmt::format("[SECURITY FAULT] Path traversal denied: '{}'", pathname),
-                                get_pc(),
-                                "Sandbox VFS bounds exceeded");
-                            result = -EACCES;
-                            set_register_32(Register::RAX, static_cast<uint32_t>(result));
-                            return;
-                        }
-                        final_path = safe_path->string();
 
-                    // VirtualDisk-backed sandbox I/O: route the open through
-                    // the container rather than the host filesystem. The
-                    // synthetic fd range (1000+) marks these for later
-                    // SYS_READ/WRITE/CLOSE dispatch.
-                    if (io_vfs_->has_virtual_disk()) {
+                    // VirtualDisk-backed sandbox I/O: when a container is
+                    // attached it is the jail — all opens go through it
+                    // regardless of --allow-read/--allow-write (those flags
+                    // govern the *host* filesystem path below). Synthetic
+                    // fds (1000+) mark vdisk files for the is_virtual_fd()
+                    // dispatch in SYS_READ/WRITE/LSEEK/CLOSE.
+                    if (io_vfs_ && io_vfs_->has_virtual_disk()) {
                         auto* vd = io_vfs_->get_virtual_disk();
                         int handle = vd->open(std::string(pathname), static_cast<int>(arg2));
                         if (handle >= 0) {
@@ -1238,7 +1227,21 @@ void CPU::handle_syscall(bool& running) {
                         set_register_32(Register::RAX, static_cast<uint32_t>(result));
                         return;
                     }
-                }
+
+                    if (io_vfs_ && sandbox_check == demi::sandbox::SyscallResult::HANDLED_INTERNALLY) {
+                        auto safe_path = io_vfs_->resolve_safe_path(pathname);
+                        if (!safe_path) {
+                            Logging::ErrorHandler::instance().report_runtime(
+                                Logging::ErrorCode::IO_GENERIC,
+                                fmt::format("[SECURITY FAULT] Path traversal denied: '{}'", pathname),
+                                get_pc(),
+                                "Sandbox VFS bounds exceeded");
+                            result = -EACCES;
+                            set_register_32(Register::RAX, static_cast<uint32_t>(result));
+                            return;
+                        }
+                        final_path = safe_path->string();
+                    }
 
 #ifdef _WIN32
                     result = ::_open(final_path.c_str(), arg2, arg3);
@@ -1386,9 +1389,27 @@ void CPU::handle_syscall(bool& running) {
             return;
         }
         case Syscall::SYS_UNLINK: {
-            long result_ul = unlink(reinterpret_cast<const char*>(&memory[arg1]));
-            if (result_ul == -1) result_ul = -errno;
-            set_register_32(Register::RAX, static_cast<uint32_t>(result_ul));
+            // Vdisk attached: route through the container (it is the jail —
+            // mutating it never touches the host FS). Host path otherwise.
+            if (io_vfs_ && io_vfs_->has_virtual_disk()) {
+                auto* vd = io_vfs_->get_virtual_disk();
+                if (arg1 >= memory.size()) {
+                    set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
+                    return;
+                }
+                const char* path = reinterpret_cast<const char*>(&memory[arg1]);
+                if (strnlen(path, memory.size() - arg1) == memory.size() - arg1) {
+                    set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
+                    return;
+                }
+                const int rc = vd->remove(std::string(path));
+                result = (rc == 0) ? 0 : -ENOENT;
+            } else {
+                long result_ul = unlink(reinterpret_cast<const char*>(&memory[arg1]));
+                if (result_ul == -1) result_ul = -errno;
+                result = result_ul;
+            }
+            set_register_32(Register::RAX, static_cast<uint32_t>(result));
             return;
         }
         case Syscall::SYS_MKDIR:
@@ -1403,8 +1424,11 @@ void CPU::handle_syscall(bool& running) {
                 set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
                 return;
             }
-            if (io_vfs_ && io_vfs_->has_virtual_disk() &&
-                sandbox_check == demi::sandbox::SyscallResult::HANDLED_INTERNALLY) {
+            if (io_vfs_ && io_vfs_->has_virtual_disk()) {
+                // Vdisk present: directory ops always target the container.
+                // (Policy gates reach here in two states: HANDLED_INTERNALLY
+                // when write access is jailed, ALLOWED when --allow-write is
+                // set — either way the guest must not touch the host FS.)
                 auto* vd = io_vfs_->get_virtual_disk();
                 const bool ok = (syscall_num == static_cast<uint32_t>(Syscall::SYS_MKDIR))
                     ? vd->mkdir(std::string(path))

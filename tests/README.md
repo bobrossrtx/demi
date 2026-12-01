@@ -76,7 +76,7 @@ as regular tests under `-at`.
 
 ## Test Coverage
 
-- **Total Tests**: 582 assembly tests (579 passed, 3 intentionally skipped as
+- **Total Tests**: 583 assembly tests (580 passed, 3 intentionally skipped as
   of December 2026 — sandbox/vdisk tests skip without `--sandbox`; run the
   runner for live counts)
 - **Core Instructions**: Coverage of fundamental operations
