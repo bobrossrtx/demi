@@ -45,7 +45,12 @@ constexpr size_t OPCODES_RESERVED = 0;  // no unassigned byte values remain
 
 // Opcodes with an executable dispatch path somewhere in the engine
 // (opcode registry, consolidated dispatcher, or inlined dispatch table).
-constexpr size_t OPCODES_DISPATCHABLE = 249;
+// Measured by executing every byte value 0x00-0xFF and counting the ones
+// that do not raise "Invalid opcode" (2026-12-01). The registry alone
+// registers 221 handlers, but many registered handlers (AVX, MMX, string
+// ops, SETcc, BT family, extended-register mul/div/cmp/push/pop) are not
+// reachable through the active inlined dispatcher chain.
+constexpr size_t OPCODES_DISPATCHABLE = 158;
 
 // FPU operations registered (0xA0-0xB6: FLD..FUCOMPP)
 constexpr size_t FPU_OPERATIONS = 23;

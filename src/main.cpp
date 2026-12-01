@@ -24,6 +24,7 @@ namespace fs = std::experimental::filesystem;
 #include "config.hpp"
 #include "engine/sandbox_policy.hpp"
 #include "engine/vfs.hpp"
+#include "engine/virtual_disk.hpp"
 #include "engine/cpu.hpp"
 #include "engine/device_factory.hpp"
 #include "engine/system_info.hpp"
@@ -1704,10 +1705,23 @@ public:
         // ── Sandbox setup ──
         std::unique_ptr<demi::sandbox::SyscallDispatcher> _sandbox_disp;
         std::unique_ptr<demi::sandbox::VirtualFileSystem> _sandbox_vfs;
+        std::unique_ptr<demi::sandbox::VirtualDisk> _sandbox_vdisk;
         if (Config::sandbox_enabled) {
             _sandbox_disp = std::make_unique<demi::sandbox::SyscallDispatcher>(true); _sandbox_disp->set_allow_read(Config::allow_read); _sandbox_disp->set_allow_write(Config::allow_write); _sandbox_disp->set_allow_exec(Config::allow_exec); _sandbox_disp->set_allow_ioctl(Config::allow_ioctl);
             _sandbox_vfs = std::make_unique<demi::sandbox::VirtualFileSystem>(
                 "/tmp/demi_vfs", !(false));
+            // VirtualDisk-backed storage for sandboxed SYS_OPEN/READ/WRITE/CLOSE
+            // (synthetic fds 1000+). Honors --vfs-container.
+            _sandbox_vdisk = std::make_unique<demi::sandbox::VirtualDisk>();
+            if (_sandbox_vdisk->mount(Config::vfs_container)) {
+                if (_sandbox_vdisk->needs_init()) _sandbox_vdisk->init_filesystem();
+                _sandbox_vfs->set_virtual_disk(std::move(_sandbox_vdisk));
+            } else {
+                Logging::ErrorHandler::instance().report_runtime(
+                    Logging::ErrorCode::IO_GENERIC,
+                    fmt::format("Failed to mount VFS container: {}", Config::vfs_container),
+                    0, "Sandbox VirtualDisk mount failed");
+            }
             cpu.set_sandbox_environment(_sandbox_disp.get(), _sandbox_vfs.get());
             cpu.set_allow_ioctl(Config::allow_ioctl);
             // Config::quiet is a runtime toggle (--quiet flag). When set,
@@ -2383,10 +2397,23 @@ public:
         // ── Sandbox setup ──
         std::unique_ptr<demi::sandbox::SyscallDispatcher> _sandbox_disp;
         std::unique_ptr<demi::sandbox::VirtualFileSystem> _sandbox_vfs;
+        std::unique_ptr<demi::sandbox::VirtualDisk> _sandbox_vdisk;
         if (Config::sandbox_enabled) {
             _sandbox_disp = std::make_unique<demi::sandbox::SyscallDispatcher>(true); _sandbox_disp->set_allow_read(Config::allow_read); _sandbox_disp->set_allow_write(Config::allow_write); _sandbox_disp->set_allow_exec(Config::allow_exec); _sandbox_disp->set_allow_ioctl(Config::allow_ioctl);
             _sandbox_vfs = std::make_unique<demi::sandbox::VirtualFileSystem>(
                 "/tmp/demi_vfs", !(false));
+            // VirtualDisk-backed storage for sandboxed SYS_OPEN/READ/WRITE/CLOSE
+            // (synthetic fds 1000+). Honors --vfs-container.
+            _sandbox_vdisk = std::make_unique<demi::sandbox::VirtualDisk>();
+            if (_sandbox_vdisk->mount(Config::vfs_container)) {
+                if (_sandbox_vdisk->needs_init()) _sandbox_vdisk->init_filesystem();
+                _sandbox_vfs->set_virtual_disk(std::move(_sandbox_vdisk));
+            } else {
+                Logging::ErrorHandler::instance().report_runtime(
+                    Logging::ErrorCode::IO_GENERIC,
+                    fmt::format("Failed to mount VFS container: {}", Config::vfs_container),
+                    0, "Sandbox VirtualDisk mount failed");
+            }
             cpu.set_sandbox_environment(_sandbox_disp.get(), _sandbox_vfs.get());
             cpu.set_allow_ioctl(Config::allow_ioctl);
             // Config::quiet is a runtime toggle (--quiet flag). When set,

@@ -23,7 +23,7 @@ static std::vector<uint8_t> read_file(const std::string& path) {
 }
 
 int main(int argc, char** argv) {
-    constexpr uint32_t kLineCalculatorEntryPc = 0x200;
+    constexpr uint32_t kLineCalculatorEntryPc = 0x100;
 
     bool debug = false;
     std::string program_path = "line_calculator.hex";

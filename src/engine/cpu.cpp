@@ -1273,7 +1273,11 @@ void CPU::handle_syscall(bool& running) {
                             virtual_fds_[synth_fd] = handle;
                             result = synth_fd;
                         } else {
-                            result = -EACCES;
+                            // VirtualDisk open failed: POSIX reports ENOENT for
+                            // O_RDONLY on a missing file (EACCES is for real
+                            // permission denials, which the policy layer
+                            // already handles).
+                            result = -ENOENT;
                         }
                         set_register_32(Register::RAX, static_cast<uint32_t>(result));
                         return;

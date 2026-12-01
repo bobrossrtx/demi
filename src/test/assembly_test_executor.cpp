@@ -2,6 +2,18 @@
 #include "assembly_test_executor.hpp"
 #include "../assembler/lexer.hpp"
 #include "../engine/sandbox_policy.hpp"
+#include "../engine/virtual_disk.hpp"
+// Attach a VirtualDisk (mounted on Config::vfs_container) to a sandbox VFS so
+// SYS_OPEN/READ/WRITE/CLOSE can route through the persistent container with
+// synthetic fds (1000+). Mirrors the CLI sandbox wiring in main.cpp.
+static void attach_sandbox_vdisk(demi::sandbox::VirtualFileSystem& vfs) {
+    auto vd = std::make_unique<demi::sandbox::VirtualDisk>();
+    if (vd->mount(Config::vfs_container)) {
+        if (vd->needs_init()) vd->init_filesystem();
+        vfs.set_virtual_disk(std::move(vd));
+    }
+}
+
 #include "../engine/vfs.hpp"
 #include "../assembler/parser.hpp"
 #include "../debug/error_handler.hpp"
@@ -333,6 +345,7 @@ TestResult TestExecutor::execute_test(const Assembler::TestCase& test_case,
                     sd->set_allow_ioctl(Config::allow_ioctl);
                     vfs = std::make_unique<demi::sandbox::VirtualFileSystem>(
                         "/tmp/demi_vfs", true);
+                    attach_sandbox_vdisk(*vfs);
                     cpu.set_sandbox_environment(sd.get(), vfs.get());
                 }
             };
@@ -478,6 +491,7 @@ TestResult TestExecutor::execute_test(const Assembler::TestCase& test_case,
             _test_sd = std::make_unique<demi::sandbox::SyscallDispatcher>(true); _test_sd->set_allow_read(Config::allow_read); _test_sd->set_allow_write(Config::allow_write); _test_sd->set_allow_exec(Config::allow_exec); _test_sd->set_allow_ioctl(Config::allow_ioctl);
             _test_vfs = std::make_unique<demi::sandbox::VirtualFileSystem>(
                 "/tmp/demi_vfs", true);
+            attach_sandbox_vdisk(*_test_vfs);
             cpu.set_sandbox_environment(_test_sd.get(), _test_vfs.get());
         }
 
