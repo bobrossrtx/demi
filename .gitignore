@@ -51,6 +51,7 @@ test_minimal
 build/
 build-*
 bin/
+virtual_storage/*.dat
 lib/
 lib64/
 libexec/
