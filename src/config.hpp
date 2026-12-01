@@ -95,6 +95,7 @@ public:
     inline static bool memdump = false; // Print memory dump after execution if true
     inline static bool interactive = false; // Interactive REPL mode
     inline static bool debug_step = false; // Step-through debugger mode
+    inline static bool debug_cli = false;  // GDB-style interactive CLI debugger (--debug-cli / -dc)
     inline static bool quiet_assembly_test = false;  // Quiet mode for assembly tests
     inline static bool grouped_assembly_output = false;  // Unit-test style grouped output for assembly tests
     inline static bool quiet = false;  // Global quiet mode - suppress logs and only show results

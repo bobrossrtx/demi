@@ -32,6 +32,7 @@ namespace fs = std::experimental::filesystem;
 // Include the debug framework
 #include "debug/debug_handler.hpp"
 #include "debug/hexdumper.hpp"
+#include "debug/cli_debugger.hpp"
 
 // Include the test framework
 #include "test/test.hpp"
@@ -1091,6 +1092,7 @@ public:
         parser.add_bool_arg("memdump", "--memdump", "-m", "Print memory dump after execution", "Debugging", [this](bool value) { Config::memdump = value; });
         parser.add_bool_arg("interactive", "--interactive", "-i", "Start interactive REPL (Demi language)", "Execution", [this](bool value) { Config::interactive = value; });
         parser.add_bool_arg("debug_step", "--debug-step", "-ds", "Run with step-through debugger", "Debugging", [this](bool value) { Config::debug_step = value; });
+        parser.add_bool_arg("debug_cli", "--debug-cli", "-dc", "Run with interactive GDB-style CLI debugger (breakpoints, step, inspect)", "Debugging", [this](bool value) { Config::debug_cli = value; });
 
         // Entry point argument
         parser.add_value_arg("entry_point", "--entry-point", "-e", "Specify entry point symbol (default: _start)", "Execution",
@@ -1767,7 +1769,18 @@ public:
         // Initialize the device system
         initialize_devices(&cpu);
 
-    if (Config::debug_step) {
+    if (Config::debug_cli) {
+        DemiDebug::DebuggerOptions dbg_options;
+        dbg_options.entry_address = 0;
+        if (Config::sandbox_enabled) {
+            dbg_options.sandbox = true;
+            dbg_options.allow_read = Config::allow_read;
+            dbg_options.allow_write = Config::allow_write;
+            dbg_options.allow_exec = Config::allow_exec;
+            dbg_options.allow_ioctl = Config::allow_ioctl;
+        }
+        DemiDebug::run_cli_debugger(program, dbg_options);
+    } else if (Config::debug_step) {
         run_step_debug(program, 0);
     } else {
         cpu.execute(program, 0, static_cast<size_t>(Config::max_steps));
@@ -2458,7 +2471,23 @@ public:
             
             std::cout.flush();
             // Execute the assembled bytecode, starting at entry address
-            if (Config::debug_step) {
+            if (Config::debug_cli) {
+                DemiDebug::DebuggerOptions dbg_options;
+                dbg_options.entry_address = entry_addr;
+                for (const auto& [name, symbol] : symbols) {
+                    if (symbol.defined && symbol.section == ".text") {
+                        dbg_options.symbols.emplace_back(name, symbol.address);
+                    }
+                }
+                if (Config::sandbox_enabled) {
+                    dbg_options.sandbox = true;
+                    dbg_options.allow_read = Config::allow_read;
+                    dbg_options.allow_write = Config::allow_write;
+                    dbg_options.allow_exec = Config::allow_exec;
+                    dbg_options.allow_ioctl = Config::allow_ioctl;
+                }
+                DemiDebug::run_cli_debugger(bytecode, dbg_options);
+            } else if (Config::debug_step) {
                 run_step_debug(bytecode, entry_addr);
             } else {
                 cpu.execute(bytecode, entry_addr, static_cast<size_t>(Config::max_steps));
