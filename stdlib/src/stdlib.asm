@@ -13,4 +13,5 @@
 .include "text/text.asm"
 .include "net/net.asm"
 .include "crypto/crypto.asm"
+.include "gfx/gfx.asm"
 

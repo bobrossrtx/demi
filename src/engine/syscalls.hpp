@@ -36,6 +36,10 @@ enum class Syscall : uint32_t {
     SYS_ARRAY_LEN   = 216,   // Demi: array.len(arr) → element count
     SYS_FORMAT_F32  = 217,   // Demi: format an f32 (bit pattern in arg1)
                              //  as decimal text into the buffer at arg2
+    SYS_GFX_OPEN    = 218,   // Demi: gfx.open(w, h) → framebuffer handle
+    SYS_GFX_PRESENT = 219,   // Demi: gfx.present(fb) → 0 or -1
+    SYS_GFX_POLL    = 220,   // Demi: gfx.poll() → 0 none / 1 quit / keysym
+    SYS_GFX_CLOSE   = 221,   // Demi: gfx.close(fb) → 0 or -1
     SYS_FORK        = 2,
     SYS_ACCESS       = 33,
     SYS_WAITPID     = 7,
@@ -131,6 +135,10 @@ inline Syscall to_syscall(uint32_t num) {
         case 215: return Syscall::SYS_SQRT_F;
         case 216: return Syscall::SYS_ARRAY_LEN;
         case 217: return Syscall::SYS_FORMAT_F32;
+        case 218: return Syscall::SYS_GFX_OPEN;
+        case 219: return Syscall::SYS_GFX_PRESENT;
+        case 220: return Syscall::SYS_GFX_POLL;
+        case 221: return Syscall::SYS_GFX_CLOSE;
         case 7: return Syscall::SYS_WAITPID;
         case 2: return Syscall::SYS_FORK;
         case 33: return Syscall::SYS_ACCESS;
@@ -177,6 +185,10 @@ inline const char* syscall_name(Syscall sc) {
         case Syscall::SYS_FILE_CLOSE: return "sys_file_close";
         case Syscall::SYS_SQRT_F: return "sys_sqrt_f";
         case Syscall::SYS_ARRAY_LEN: return "sys_array_len";
+        case Syscall::SYS_GFX_OPEN: return "sys_gfx_open";
+        case Syscall::SYS_GFX_PRESENT: return "sys_gfx_present";
+        case Syscall::SYS_GFX_POLL: return "sys_gfx_poll";
+        case Syscall::SYS_GFX_CLOSE: return "sys_gfx_close";
             case Syscall::SYS_ACCESS: return "sys_access";
             case Syscall::SYS_GETDENTS: return "sys_getdents";
             case Syscall::SYS_GETCWD: return "sys_getcwd";

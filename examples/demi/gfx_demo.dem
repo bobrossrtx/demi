@@ -1,0 +1,91 @@
+// gfx_demo.dem — DemiEngine virtual display demo
+//
+// Opens a 320x240 window, paints a color gradient, draws rectangles and
+// centered text with the stdlib.gfx 8x8 font, then waits for the window
+// to be closed (or reports headless quit).
+//
+// Expected Output (console):
+//   gfx: 320x240 window
+//   gfx: closed (quit)
+//
+// Requires an X11 display (use xvfb-run -a for headless runs). The gfx.*
+// window calls are compiler intrinsics — VM mode only; native builds
+// (demi-engine -A gfx_demo.dem -o gfx_demo) return -1 from gfx.open and
+// exit with the "no window" message.
+
+#include Gfx = <stdlib.gfx>;
+#include Console = <stdlib.io>;
+#include Mem = <stdlib.memory>;
+
+// fb = 20-byte state block at fb+0, pixel data at fb+20 (one alloc)
+fn fill_gradient(fb: i32) {
+    let W = 320;
+    let H = 240;
+    // one hline per row: the same gradient at 240 extern calls instead of
+    // 76800 px calls (each extern call costs an INT 0x81 round trip)
+    let mut y = 0;
+    while y < H {
+        Gfx.set_fg(fb, Gfx.color(255, y * 255 / H, 128));
+        Gfx.hline(fb, 0, y, W);
+        y = y + 1;
+    }
+}
+
+fn draw_frame(fb: i32) {
+    let W = 320;
+    let H = 240;
+    // white foreground for the frame and title
+    Gfx.set_fg(fb, 0xFFFFFF);
+    // border: two hlines + two vlines
+    Gfx.hline(fb, 0, 0, W);
+    Gfx.hline(fb, 0, H - 1, W);
+    Gfx.vline(fb, 0, 0, H);
+    Gfx.vline(fb, W - 1, 0, H);
+
+    // dark bar behind the title: rows 108..124
+    Gfx.set_fg(fb, 0x202040);
+    let mut y = 108;
+    while y < 124 {
+        Gfx.hline(fb, 24, y, W - 48);
+        y = y + 1;
+    }
+
+    // centered title, 8px per char
+    Gfx.set_fg(fb, 0xFFFFFF);
+    Gfx.font_str(fb, 24, 112, "DemiEngine GFX");
+}
+
+pub fn main() -> i32 {
+    let W = 320;
+    let H = 240;
+    let fb = sys.alloc(20 + W * H * 4);
+    if fb == -1 {
+        Console.println("gfx: alloc failed");
+        return 1;
+    }
+    Gfx.state_init(fb, fb + 20, W, H);
+
+    if gfx.open(W, H) == -1 {
+        Console.println("gfx: no window (headless or native build)");
+        return 1;
+    }
+    Console.print("gfx: ");
+    Console.print_int(W);
+    Console.print("x");
+    Console.print_int(H);
+    Console.println(" window");
+
+    Gfx.clear(fb);
+    fill_gradient(fb);
+    draw_frame(fb);
+    gfx.present(fb);
+
+    // block until the window is closed; key presses could be handled here
+    // via gfx.poll() == key codes (keysym << 8 | 2)
+    while gfx.poll() == 0 {
+    }
+
+    gfx.close();
+    Console.println("gfx: closed (quit)");
+    return 0;
+}

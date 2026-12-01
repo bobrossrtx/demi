@@ -242,7 +242,7 @@ DB, `.dw`, `.dd`, `.dq`, `.string`/`.asciz`, `.resb`/`.zero`/`.bss`, `.align`
 - **FPU Arithmetic Operations**: 23 floating-point instructions (FADD, FSIN, FSQRT, etc.) with full mathematical support
 - **64-bit Extensions**: 16 extended-width ALU and logic operations (ADD64-MOD64)
 - **Dynamic Memory System**: 1MB default in the VM, up to 4GB per process (64-bit addressing); configurable via `--memory`
-- **Device I/O System**: Modular devices (console, counter, serial port, file storage, RAM disk, timer) with port-based communication
+- **Device I/O System**: Modular devices (console, counter, serial port, file storage, RAM disk, timer, virtual display) with port-based communication
 - **Step Debugger**: Interactive instruction-level stepping with register inspection
 
 ### 🔧 **Development Tools**
@@ -321,7 +321,7 @@ DB, `.dw`, `.dd`, `.dq`, `.string`/`.asciz`, `.resb`/`.zero`/`.bss`, `.align`
 | ------------------- | ----------- | ------------------------------------------------ |
 | **CPU Engine**      | ✅ Complete | 138 registers, 256 defined opcodes (163 dispatchable) |
 | **Memory System**   | ✅ Complete | 1MB default, up to 4GB per process (64-bit addressing) |
-| **Device Manager**  | ✅ Complete | Console, Counter, Serial, File, RAM Disk, Timer  |
+| **Device Manager**  | ✅ Complete | Console, Counter, Serial, File, RAM Disk, Timer, Gfx Display |
 | **Assembly Tools**  | ✅ Complete | Full lexer → parser → assembler pipeline         |
 | **Native Codegen**  | ✅ Working  | x86/x64 ELF output through DASM                  |
 | **Demi Frontend**   | ✅ Working  | REPL (`-i`), native compilation (`-o`), stdlib, exceptions |
@@ -415,6 +415,7 @@ benchmarks/      # 132 .asm benchmarks + 24 .dem benchmarks
 - ✅ Memory: LOAD, STORE, LEA, SWAP, MOV, LOADR, STORER
 - ✅ Stack: PUSH, POP, PUSH_FLAG, POP_FLAG, PUSH_ARG, POP_ARG, CALL, RET
 - ✅ I/O: IN, OUT, INB, OUTB, INW, OUTW, INL, OUTL, INSTR, OUTSTR
+- ✅ GFX syscalls: 218-221 (virtual display; see `docs/usage/GFX.md`)
 - ✅ 64-bit ALU: ADD64, SUB64, MOV64, LOAD_IMM64, MUL64, DIV64, AND64, OR64, XOR64, NOT64, SHL64, SHR64, CMP64, INC64, DEC64, MOD64
 - ✅ Extended Regs: MOVEX, ADDEX, SUBEX, LOADEX, STOREX, MULEX, DIVEX, CMPEX, PUSHEX, POPEX
 - ✅ Modes: MODE32, MODE64, MODECMP

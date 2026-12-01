@@ -1,0 +1,41 @@
+// gfx/draw.demh — module stdlib.gfx.draw
+// Implemented in stdlib/src/gfx/draw.asm, exported by libdemi_stdlib.so.
+//
+// 2D drawing over a 32-bit framebuffer in VM memory. The state block is
+// 20 bytes: [0] fb address, [4] width, [8] height, [12] fg, [16] bg.
+// Allocate it alongside the framebuffer (sys.alloc(20)) and hand it to
+// every routine; it saves the 4-argument ABI from five-arg signatures.
+//
+// Window control is NOT here: gfx.open/present/poll/close are compiler
+// intrinsics (GFX syscalls), available in VM mode without any include.
+// Draw routines below work in both VM and native modes.
+
+namespace gfx {
+    // Initialize a 20-byte state block: fb address, size, white fg, black bg.
+    fn state_init(state: i32, fb: i32, w: i32, h: i32) -> void;
+    // Set the foreground (draw) color, 0xRRGGBB.
+    fn set_fg(state: i32, color: i32) -> void;
+    // Set the background (clear) color, 0xRRGGBB.
+    fn set_bg(state: i32, color: i32) -> void;
+    // The current foreground color.
+    fn get_fg(state: i32) -> i32;
+    // Pack three 8-bit channels into 0xRRGGBB.
+    fn color(r: i32, g: i32, b: i32) -> i32;
+    // One pixel at (x, y). color < 0 means the state fg. Out-of-range
+    // pixels are skipped and return -1.
+    fn px(state: i32, x: i32, y: i32, color: i32) -> i32;
+    // Fill the whole framebuffer with the state bg.
+    fn clear(state: i32) -> void;
+    // Horizontal line of len pixels from (x, y) in the state fg, clipped
+    // to the row. Returns -1 when nothing is visible.
+    fn hline(state: i32, x: i32, y: i32, len: i32) -> i32;
+    // Vertical line of len pixels from (x, y) in the state fg, clipped to
+    // the column. Returns -1 when nothing is visible.
+    fn vline(state: i32, x: i32, y: i32, len: i32) -> i32;
+    // One 8x8 glyph at (x, y) in the state fg; zero bits are transparent.
+    // ch must be ASCII 32..126. The glyph must fit inside the fb.
+    fn font_char(state: i32, x: i32, y: i32, ch: i32) -> i32;
+    // NUL-terminated string at 8px advance; returns the x after the last
+    // glyph. Glyphs past the right edge are skipped.
+    fn font_str(state: i32, x: i32, y: i32, s: i32) -> i32;
+}

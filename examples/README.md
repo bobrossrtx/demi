@@ -58,6 +58,8 @@ Run any example with:
 
 - **`demi/hello.dem`** - Minimal Demi program
 - **`demi/fib.dem`** - Fibonacci in Demi, compiled natively with `-o`
+- **`demi/gfx_demo.dem`** - Virtual display demo: gradient, border, and
+  8x8-font title in a 320x240 window (needs X11; see `docs/usage/GFX.md`)
 
 ## Instruction Set Coverage
 

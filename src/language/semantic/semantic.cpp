@@ -482,6 +482,12 @@ void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
         {"array.get", {{"arr", "i"}, "i32"}},
         {"array.set", {{"arr", "i", "val"}, "void"}},
         {"array.len", {{"arr"}, "i32"}},
+        // Virtual display (GFX syscalls 218-221; VM mode only — native
+        // builds return -1/quit and draw into a plain memory buffer).
+        {"gfx.open", {{"w", "h"}, "i32"}},
+        {"gfx.present", {{"fb"}, "i32"}},
+        {"gfx.poll", {{}, "i32"}},
+        {"gfx.close", {{}, "i32"}},
     };
     for (const auto& [name, sig] : intrinsics) {
         Symbol s;

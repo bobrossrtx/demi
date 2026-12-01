@@ -1526,8 +1526,19 @@ EncodedInstructionResult X86Backend::encode_instruction(
             }
 
             int opsize = operand_size_from_reg(std::get<IRRegisterOperand>(dst.value).name);
+            // An explicit size qualifier on the memory operand (dword/word/
+            // byte/qword) wins over the register width — MOV dword [X], ESI
+            // is a 32-bit store even though ESI names a 32-bit register in
+            // 64-bit mode. Unsized operands keep the register-width rule.
+            if (const auto& mem = std::get<IRMemoryOperand>(src.value);
+                mem.width_bits && *mem.width_bits != 0) {
+                opsize = *mem.width_bits;
+            }
             uint8_t opcode = (opsize == 8) ? 0x8A : 0x8B;
-            bool use_64 = (opsize == 64) || (is_64bit_mode() && opsize >= 32);
+            // REX.W only for true 64-bit operand size; a 32-bit op must not
+            // set it (REX.W 0x8B loads 8 bytes, truncating nothing but
+            // overwriting the upper register half and storing 8 bytes).
+            bool use_64 = (opsize == 64);
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(src.value), *dst_reg, opcode, use_64, errors);
             if (opsize == 16) result.bytes.push_back(0x66); // operand size override
             if (!errors.empty()) {
@@ -1547,8 +1558,14 @@ EncodedInstructionResult X86Backend::encode_instruction(
             warn_unsized_memory(std::get<IRMemoryOperand>(dst.value), "MOV [mem], reg");
 
             int opsize = operand_size_from_reg(std::get<IRRegisterOperand>(src.value).name);
+            // Explicit qualifier wins; see the MOV reg, [mem] branch above.
+            if (const auto& mem = std::get<IRMemoryOperand>(dst.value);
+                mem.width_bits && *mem.width_bits != 0) {
+                opsize = *mem.width_bits;
+            }
             uint8_t opcode = (opsize == 8) ? 0x88 : 0x89;
-            bool use_64 = (opsize == 64) || (is_64bit_mode() && opsize >= 32);
+            // REX.W only for true 64-bit operand size; see the mirror branch.
+            bool use_64 = (opsize == 64);
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), *src_reg, opcode, use_64, errors);
             if (opsize == 16) result.bytes.push_back(0x66);
             if (!errors.empty()) {

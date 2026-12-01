@@ -81,6 +81,13 @@ endif
 # Common linker flags
 LDFLAGS += -lstdc++fs -pthread
 
+# X11 — required by the GfxDevice virtual display (pkg-config resolves the
+# link path on non-standard prefixes; -lX11 alone covers the default case).
+ifneq ($(PLATFORM),windows)
+    X11_LIBS := $(shell pkg-config --libs x11 2>/dev/null || echo -lX11)
+    LDFLAGS += $(X11_LIBS)
+endif
+
 ifneq ($(PLATFORM),windows)
     CXXFLAGS += -fPIC
 else
@@ -196,6 +203,10 @@ $(TEST_TARGET): $(LIB_OBJS) $(TEST_OBJS) $(FMT_OBJS) | $(BIN_DIR)
 # Assembler test (lightweight)
 $(ASSEMBLER_TEST_TARGET): $(filter $(BUILD_DIR)/assembler/%,$(LIB_OBJS)) \
                           $(filter $(BUILD_DIR)/debug/%,$(LIB_OBJS)) \
+                          $(filter $(BUILD_DIR)/engine/%,$(LIB_OBJS)) \
+                          $(BUILD_DIR)/codegen/disa_compiler.o \
+                          $(BUILD_DIR)/codegen/x86_encoder.o \
+                          $(BUILD_DIR)/codegen/register_allocator.o \
                           $(BUILD_DIR)/language/diagnostics.o \
                           $(filter $(BUILD_DIR)/test/test_assembler%,$(TEST_OBJS)) \
                           $(FMT_OBJS) | $(BIN_DIR)
@@ -300,6 +311,7 @@ install-stdlib: stdlib
 	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/text
 	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/net
 	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/crypto
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/gfx
 	@cp stdlib/library.conf $(HOME)/.local/lib/demi/libraries/stdlib/
 	@cp stdlib/*.demh $(HOME)/.local/lib/demi/libraries/stdlib/
 	@cp stdlib/io/console.demh $(HOME)/.local/lib/demi/libraries/stdlib/io/
@@ -309,6 +321,7 @@ install-stdlib: stdlib
 	@cp stdlib/text/str.demh $(HOME)/.local/lib/demi/libraries/stdlib/text/
 	@cp stdlib/net/socket.demh $(HOME)/.local/lib/demi/libraries/stdlib/net/
 	@cp stdlib/crypto/hash.demh $(HOME)/.local/lib/demi/libraries/stdlib/crypto/
+	@cp stdlib/gfx/draw.demh $(HOME)/.local/lib/demi/libraries/stdlib/gfx/
 	@cp stdlib/build/libdemi_stdlib.so $(HOME)/.local/lib/demi/libraries/stdlib/
 	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/src
 	@cp stdlib/src/*.asm $(HOME)/.local/lib/demi/libraries/stdlib/src/
