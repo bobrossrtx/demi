@@ -26,7 +26,7 @@
 ## Overview
 
 This document catalogs the implemented opcodes of the DemiEngine virtual
-machine, organized by functional category (158 opcodes dispatch at runtime as
+machine, organized by functional category (163 opcodes dispatch at runtime as
 of December 2026; the per-opcode notes below were written against the earlier
 133-opcode core and remain valid for those opcodes). Each opcode entry includes:
 
@@ -1952,7 +1952,7 @@ All packed double operations (MOVAPD, MOVUPD, ADDPD, SUBPD, MULPD, DIVPD, SQRTPD
 
 ## Conclusion
 
-The DemiEngine has **158 dispatchable opcodes** (of 256 defined) with a current test coverage of:
+The DemiEngine has **163 dispatchable opcodes** (of 256 defined) with a current test coverage of:
 - ✅ 12% fully tested with comprehensive edge cases
 - ⚠️ 51% partially tested with basic functionality
 - ❌ 33% minimally tested

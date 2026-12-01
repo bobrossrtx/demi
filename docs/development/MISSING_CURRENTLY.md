@@ -743,6 +743,13 @@ Float support in basic SIMD - Priority P1
 
 Opcode Assignment Conflicts to Resolve: 
 
+**RESOLVED 2026-12-01:** the conflict was between FPU_REFERENCE.md (ground
+truth: FSIN=0xAA, FCOS=0xAB, FTAN=0xAC, FSQRT=0xAD — matching
+opcode_registry.cpp) and the historical plan FUTURE_OPCODES.md (which
+assigned 0xB0-0xB3 to the math functions). FUTURE_OPCODES.md is a bannered
+historical document; FPU_REFERENCE and the registry agree. No code change
+needed. FABS (0xAE) and FCHS (0xAF) verified implemented and documented.
+
 FSIN is assigned both 0xAA and 0xB1 in different documentation files
 Resolution: Audit implementation in fsin.cpp, pick correct value, update all docs
 

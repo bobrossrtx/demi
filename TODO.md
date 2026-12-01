@@ -12,13 +12,16 @@
 
 - [x] ✅ **Stdlib conversion work committed** (sessions 0024 follow-ups landed
       through bd1c4bd, 2026-11-30)
-- [ ] 🔴 **Debug leftovers before release** (from session 0024 notes):
-  - [ ] Temp .o retention for `--shared` still uncommented in `src/main.cpp` (debug)
-  - [ ] `DEMI_EXT_DEBUG` eprintln traces still in `src/engine/cpu.cpp` — remove both
-- [ ] 🟠 Root junk to gitignore or remove: `demi` (40MB binary), `stdlib.so`,
-      `stdlib.so.dasm.o`, `test` (ELF binary at root), `scratch/` trace files,
-      `graphify-out/`, `virtual_storage/`
-- [ ] 🟠 `scratch/` cleanup — diag/debug .dem files and trace txt left over
+- [x] ✅ **Debug leftovers before release** (verified 2026-12-01):
+  - [x] Temp `.dasm.o` for `--shared` is removed after linking
+        (`std::remove` in main.cpp) — the session-0024 note was stale
+  - [x] `DEMI_EXT_DEBUG` eprintln traces no longer exist in `src/engine/cpu.cpp`
+- [x] ✅ **Root junk cleaned** (2026-12-01): stray `test` ELF removed and
+      `/test` gitignored; `demi`/`stdlib.so`/`*.dasm.o`/`graphify-out/` were
+      already ignored; `scratch/` ignored with `FRAME_MODEL_NOTES.md` preserved
+      at `notes/archive/`
+- [x] ✅ `scratch/` cleanup — diag/debug files were already gitignored; the one
+      tracked note moved to `notes/archive/`
 
 ---
 
@@ -100,12 +103,15 @@
         8/16-bit element variants (VADDB/VADDW...)
 - [ ] P4: VHAVG
 
-### 3d. FPU — doc/impl conflicts to audit + fix (`MISSING_CURRENTLY.md`)
-- [ ] FSIN assigned both 0xAA and 0xB1 — audit fsin.cpp, pick one, fix docs
-- [ ] FCOS: 0xAB vs 0xB2 · FTAN: 0xAC vs 0xB3 · FSQRT: 0xAD vs 0xB0 — same
-- [ ] FABS (0xAE), FCHS (0xAF) — verify impl matches docs
+### 3d. FPU — doc/impl conflicts ✅ RESOLVED (2026-12-01)
+- [x] ✅ FSIN/FCOS/FTAN/FSQRT "dual assignment" was FPU_REFERENCE.md (correct:
+      0xAA/0xAB/0xAC/0xAD, matches opcode_registry.cpp) vs the historical
+      FUTURE_OPCODES.md plan (0xB1-0xB3/0xB0) — the latter is a bannered
+      historical doc; no code change needed
+- [x] ✅ FABS (0xAE), FCHS (0xAF) — verified implemented and documented
 - [ ] FPU constant loaders: FLDZ (0xB4), FLD1 (0xB5), FLDPI (0xB6) [P2];
         FLDL2E (0xB7), FLDL2T (0xB8), FLDLG2 (0xB9), FLDLN2 (0xBA) [P3]
+        — enum'd in docs, no handlers registered (real remaining gap)
 
 ### 3e. DASM Stage 2 (roadmap.md:19)
 - [ ] ~32 VM opcodes still unimplemented for the bytecode backend (81.7% → 100%)
@@ -174,7 +180,8 @@
 ## 7. TESTING INFRASTRUCTURE 🟡 (MISSING_CURRENTLY §6.1)
 
 - [x] ✅ **Doc inconsistencies fixed** (2026-12-01 documentation pass): register
-      count unified to 138, dispatchable opcode count measured (158/256) and
+      count unified to 138, dispatchable opcode count measured (158/256, re-measured 163/256 after the
+      extended-register ops landed 2026-12-01) and
       aligned across README/config.hpp/OPCODE_STATUS, memory max corrected to
       4 GB, stale test-count claims removed in favor of "run the runner".
       Historical session docs carry banners instead of counts.
@@ -289,13 +296,16 @@
       64-bit op counts (13/16 vs 7-partial vs 18-missing), test counts (947 vs 811),
       extended-register counts (7/10 vs 10) — pick OPCODE_STATUS as source of truth,
       align the rest
-- [ ] FPU_REFERENCE.md: fix the FSIN/FCOS/FTAN/FSQRT dual-assignment conflicts (→ 3d)
+- [x] ✅ FPU_REFERENCE.md FSIN/FCOS/FTAN/FSQRT dual-assignment conflicts — the
+      "conflicting" source was the bannered historical FUTURE_OPCODES.md;
+      FPU_REFERENCE matches the registry (2026-12-01, → §3d)
+- [x] ✅ README: test counts unified (415/578), no removed-feature references
+      (ImGui/GUI references removed in the 2026-12-01 README sanitise)
 - [ ] ROADMAP: "Recent Milestone" section stale (Stage 2/3 numbers, test counts 811);
       multiple "Current Status" sections contradict each other — prune to one
 - [ ] docs/development/*: many docs last updated 2025/early-2026 — add a status banner
       or archive dead ones (DEMI_LANGUAGE_PLAN boxes predate the working language;
-      NATIVE_COMPILER_PLAN predates native_compiler.cpp)
-- [ ] README: unify test counts; remove removed-feature references (ImGui debugger?)
+      NATIVE_COMPILER_PLAN already bannered)
 
 ---
 

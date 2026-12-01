@@ -2,7 +2,7 @@
 
 ## Overview
 
-**Currently dispatchable**: 158 opcodes of 256 defined
+**Currently dispatchable**: 163 opcodes of 256 defined
 (measured at runtime; `--version` prints the same number; see
 [OPCODE_STATUS.md](OPCODE_STATUS.md) for the categorized table)
 

@@ -3,7 +3,7 @@
 > **Last Updated:** December 1, 2026
 > **Project Status:** Demi language expansion — the language frontend (REPL +
 > native compilation), DASM cross-assembler (x86/x64 ELF), and sandboxed
-> embedding C API are functional. VM dispatches 158 of 256 defined opcodes
+> embedding C API are functional. VM dispatches 163 of 256 defined opcodes
 > (see `docs/reference/OPCODE_STATUS.md`); remaining AVX/MMX/x86-fill-in
 > handlers are registered but not yet on the dispatch path.
 
@@ -38,7 +38,7 @@ The DASM assembler now supports three backends from the same source:
 
 ## Project Overview
 
-DemiEngine is the backend for **Demi**, a programmable language with customizable syntax and execution models. The core infrastructure is complete (138 registers, 158 dispatchable opcodes of 256 defined including 8 custom SIMD operations, 26 SSE operations, and 23 FPU operations; 414 unit + 569 assembly tests with 0 failures), and the project has delivered **SIMD vector processing**, **FPU floating-point arithmetic**, **structured error handling**, **mode-aware architecture support (x86/x64)**, **native code generation**, **a sandboxed embedding C API**, and a **working Demi language frontend**.
+DemiEngine is the backend for **Demi**, a programmable language with customizable syntax and execution models. The core infrastructure is complete (138 registers, 163 dispatchable opcodes of 256 defined including 8 custom SIMD operations, 26 SSE operations, and 23 FPU operations; 415 unit + 578 assembly tests with 0 failures), and the project has delivered **SIMD vector processing**, **FPU floating-point arithmetic**, **structured error handling**, **mode-aware architecture support (x86/x64)**, **native code generation**, **a sandboxed embedding C API**, and a **working Demi language frontend**.
 
 ### Current Status
 
@@ -457,10 +457,10 @@ deepening the surface (demi.toml customization, richer stdlib) — see
 **🏗️ Backend Foundation:**
 
 - 138-register architecture with SIMD/FPU support
-- 158 dispatchable opcodes for language implementation
+- 163 dispatchable opcodes for language implementation
 - Assembler: lexer, parser, assembler toolchain
 - Structured error system for language error reporting
-- 414 unit + 569 assembly tests validating the backend
+- 415 unit + 578 assembly tests validating the backend
 
 **Design Principles:**
 

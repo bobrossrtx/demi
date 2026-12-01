@@ -90,7 +90,7 @@ docs/
 **Phase**: Native code generation and language frontend
 **Test results**: Run `./bin/demi-engine-debug -t` (unit) and `./bin/demi-engine-debug -at` (assembly) for current counts; both report 0 failures
 
-- Backend: 138 registers, 158 dispatchable opcodes (256 defined), SIMD, FPU, MMX/AVX opcodes defined
+- Backend: 138 registers, 163 dispatchable opcodes (256 defined), SIMD, FPU, MMX/AVX opcodes defined
 - Native codegen: x86/x64 ELF output functional for arithmetic, control flow, memory, INT 0x80 I/O bridging, and x87 FPU operations
 - Demi language: Frontend working (REPL and native compilation), under active development
 

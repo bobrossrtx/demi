@@ -152,3 +152,6 @@ webpwn.md
 /demi
 .kdev4/
 *.kdev4
+
+# Stray native test binary at repo root (debug leftover)
+/test

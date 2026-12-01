@@ -185,7 +185,7 @@ docs/
 
 ### Key Metrics
 
-- **Opcodes**: 158 dispatchable / 256 defined (see `docs/reference/OPCODE_STATUS.md`)
+- **Opcodes**: 163 dispatchable / 256 defined (see `docs/reference/OPCODE_STATUS.md`)
 - **Registers**: 138 (x86-64 style architecture)
 - **Tests**: Run `./bin/demi-engine-debug -t` (unit) and `./bin/demi-engine-debug -at` (assembly) for current counts; both target 0 failures
 

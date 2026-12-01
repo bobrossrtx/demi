@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <cstddef>
 #include <cstring>
+#include <algorithm>
+#include <numeric>
 #include "assembler.hpp"
 #include "lowering.hpp"
 #include "opcodes.hpp"
@@ -708,8 +710,7 @@ std::vector<uint8_t> AssemblerEngine::assemble(const Program& program) {
 
 void AssemblerEngine::first_pass(const Program& program) {
     current_address = base_address_;
-    use_simple_db_format = false; // Reset flag
-    
+
     // Detect DB format: count DB instructions and check for .org
     size_t db_count = 0;
     bool has_org = false;
@@ -821,18 +822,21 @@ void AssemblerEngine::first_pass(const Program& program) {
                 if (current_address > highest_address) highest_address = current_address;
             } else if (directive.name == ".byte") {
                 // Byte list: each non-string operand is one byte.
-                for (const auto& arg : directive.arguments) {
-                    if (!dynamic_cast<const StringLiteralExpression*>(arg.get())) {
-                        current_address += 1;
-                    }
-                }
+                current_address += static_cast<uint32_t>(std::count_if(
+                    directive.arguments.begin(), directive.arguments.end(),
+                    [](const auto& arg) {
+                        return dynamic_cast<const StringLiteralExpression*>(arg.get()) == nullptr;
+                    }));
                 if (current_address > highest_address) highest_address = current_address;
             } else if (directive.name == ".string") {
-                for (const auto& arg : directive.arguments) {
-                    if (auto str_lit = dynamic_cast<const StringLiteralExpression*>(arg.get())) {
-                        current_address += str_lit->value.length() + 1;
-                    }
-                }
+                current_address += static_cast<uint32_t>(std::accumulate(
+                    directive.arguments.begin(), directive.arguments.end(), size_t{0},
+                    [](size_t sum, const auto& arg) {
+                        if (auto str_lit = dynamic_cast<const StringLiteralExpression*>(arg.get())) {
+                            return sum + str_lit->value.length() + 1;
+                        }
+                        return sum;
+                    }));
                 if (current_address > highest_address) highest_address = current_address;
             } else if (directive.name == ".align") {
                 if (directive.arguments.size() == 1) {
@@ -929,7 +933,6 @@ void Assembler::AssemblerEngine::second_pass(const Assembler::Program& program) 
     current_address = base_address_;
     bytecode.clear();
     entry_address = 0;
-    std::string last_label_name; // Track the most recent label for DB assignment
 
     bool first_instruction_address_set = false;
     uint32_t first_instruction_address = 0;
@@ -1218,19 +1221,10 @@ void Assembler::AssemblerEngine::encode_instruction(const Assembler::Instruction
         uint8_t temp_reg;
         if (Config::architecture == Architecture::X64) {
             // In x64 mode, prefer R15 (extended register, rarely used)
-            // If R15 is already the dest_reg, find the closest unused extended register
+            // If R15 is already the dest_reg, use R14 (an extended register
+            // that can never equal the dest here by this branch's guard)
             if (dest_reg == 15) {
-                // Try R14, R13, R12, R11, R10, R9, R8, avoiding RSP(4) and RBP(5)
-                for (uint8_t reg = 14; reg >= 8; reg--) {
-                    if (reg != dest_reg) {
-                        temp_reg = reg;
-                        break;
-                    }
-                }
-                // If somehow all extended registers are used (unlikely), fallback to RDX
-                if (dest_reg == 15 && temp_reg == 15) {
-                    temp_reg = 2;  // RDX
-                }
+                temp_reg = 14;
             } else {
                 temp_reg = 15;  // R15 - default choice for x64
             }
@@ -1238,17 +1232,15 @@ void Assembler::AssemblerEngine::encode_instruction(const Assembler::Instruction
             // In x86 mode, only registers 0-7 are available (RAX-RDI)
             // Must avoid RSP(4) and RBP(5), and prefer not clobbering dest_reg
             // Strategy: prefer RDX(2), then RAX(0), then RCX(1), then RBX(3)
+            static constexpr uint8_t kPreferredTemps[] = {2, 0, 1, 3, 6, 7};  // RDX, RAX, RCX, RBX, RSI, RDI
             const uint8_t rsp_reg = 4;
             const uint8_t rbp_reg = 5;
-            const uint8_t preferred_temps[] = {2, 0, 1, 3, 6, 7};  // RDX, RAX, RCX, RBX, RSI, RDI
-            
-            temp_reg = 2;  // Default to RDX
-            for (uint8_t candidate : preferred_temps) {
-                if (candidate != dest_reg && candidate != rsp_reg && candidate != rbp_reg) {
-                    temp_reg = candidate;
-                    break;
-                }
-            }
+
+            const uint8_t* chosen = std::find_if(std::begin(kPreferredTemps), std::end(kPreferredTemps),
+                [&](uint8_t candidate) {
+                    return candidate != dest_reg && candidate != rsp_reg && candidate != rbp_reg;
+                });
+            temp_reg = (chosen != std::end(kPreferredTemps)) ? *chosen : 2;
         }
         
         // Evaluate the immediate value
@@ -1312,7 +1304,7 @@ void Assembler::AssemblerEngine::enc_debug(const Instruction& instr, uint8_t opc
          if (instr.operands.size() < 2) { add_error("DEBUG PRINT requires a second operand", instr.line, instr.column); return; }
          if (auto str_expr = dynamic_cast<const StringLiteralExpression*>(instr.operands[1].get())) {
              emit_byte(1); std::string s = str_expr->value;
-             if (s.length() > 255) s = s.substr(0, 255);
+             if (s.length() > 255) s.resize(255);
              emit_byte(static_cast<uint8_t>(s.length()));
              for (char c : s) emit_byte(c);
          } else if (auto reg_expr = dynamic_cast<const RegisterExpression*>(instr.operands[1].get())) {
@@ -1346,14 +1338,14 @@ void Assembler::AssemblerEngine::enc_debug(const Instruction& instr, uint8_t opc
     } else if (sub_opcode == 9) {
          if (instr.operands.size() < 2) { add_error("DEBUG CHECKPOINT requires label", instr.line, instr.column); return; }
          if (auto str_expr = dynamic_cast<const StringLiteralExpression*>(instr.operands[1].get())) {
-             std::string s = str_expr->value; if (s.length() > 255) s = s.substr(0, 255);
+             std::string s = str_expr->value; if (s.length() > 255) s.resize(255);
              emit_byte(static_cast<uint8_t>(s.length())); for (char c : s) emit_byte(c);
          } else { add_error("DEBUG CHECKPOINT label must be string", instr.line, instr.column); }
     } else if (sub_opcode == 10) {
          if (instr.operands.size() < 3) { add_error("DEBUG LOG requires level and message", instr.line, instr.column); return; }
          int64_t level = evaluate_expression(*instr.operands[1], is_symbol, symbol_name); emit_byte(static_cast<uint8_t>(level));
          if (auto str_expr = dynamic_cast<const StringLiteralExpression*>(instr.operands[2].get())) {
-             std::string s = str_expr->value; if (s.length() > 255) s = s.substr(0, 255);
+             std::string s = str_expr->value; if (s.length() > 255) s.resize(255);
              emit_byte(static_cast<uint8_t>(s.length())); for (char c : s) emit_byte(c);
          } else { add_error("DEBUG LOG message must be string", instr.line, instr.column); }
     } else if (sub_opcode == 11) {
@@ -2269,13 +2261,9 @@ void Assembler::AssemblerEngine::handle_db_directive(const std::vector<std::uniq
     }
 
     // Check if this is a simple byte list (like standard .db directive)
-    bool all_immediates = true;
-    for (const auto& arg : args) {
-        if (!dynamic_cast<const Assembler::ImmediateExpression*>(arg.get())) {
-            all_immediates = false;
-            break;
-        }
-    }
+    const bool all_immediates = std::all_of(args.begin(), args.end(), [](const auto& arg) {
+        return dynamic_cast<const Assembler::ImmediateExpression*>(arg.get()) != nullptr;
+    });
 
     if (all_immediates) {
         // Standard .db directive: emit bytes directly
