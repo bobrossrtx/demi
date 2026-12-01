@@ -1391,6 +1391,38 @@ void CPU::handle_syscall(bool& running) {
             set_register_32(Register::RAX, static_cast<uint32_t>(result_ul));
             return;
         }
+        case Syscall::SYS_MKDIR:
+        case Syscall::SYS_RMDIR: {
+            if (arg1 >= memory.size()) {
+                set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
+                return;
+            }
+            const char* path = reinterpret_cast<const char*>(&memory[arg1]);
+            if (strnlen(path, memory.size() - arg1) == memory.size() - arg1) {
+                // Unterminated path string — refuse rather than scan past memory
+                set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
+                return;
+            }
+            if (io_vfs_ && io_vfs_->has_virtual_disk() &&
+                sandbox_check == demi::sandbox::SyscallResult::HANDLED_INTERNALLY) {
+                auto* vd = io_vfs_->get_virtual_disk();
+                const bool ok = (syscall_num == static_cast<uint32_t>(Syscall::SYS_MKDIR))
+                    ? vd->mkdir(std::string(path))
+                    : vd->rmdir(std::string(path));
+                result = ok ? 0 : -ENOENT;
+            } else {
+                long r = (syscall_num == static_cast<uint32_t>(Syscall::SYS_MKDIR))
+                    ? ::mkdir(path, 0755)
+                    : ::rmdir(path);
+                if (r == -1) r = -errno;
+                result = r;
+            }
+            Logging::DebugHandler::instance().report(
+                Logging::DebugCategory::CPU_EXECUTION,
+                fmt::format("[SYSCALL] {}('{}') = {}", sc_name, path, result),
+                Logging::DebugLevel::INFO);
+            break;
+        }
         case Syscall::SYS_READLINK: {
             if (arg1 >= memory.size() || arg2 >= memory.size() || arg3 == 0) {
                 set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
@@ -1407,9 +1439,33 @@ void CPU::handle_syscall(bool& running) {
             return;
         }
         case Syscall::SYS_LSEEK: {
-            long result_lseek = lseek(arg1, static_cast<off_t>(arg2), static_cast<int>(arg3));
-            if (result_lseek == -1) result_lseek = -errno;
-            set_register_32(Register::RAX, static_cast<uint32_t>(result_lseek));
+            // Offset is mode-aware signed: 32-bit guests pass int32 in ECX
+            // (e.g. 0xFFFFFFFE = -2 for SEEK_CUR), 64-bit guests a full
+            // int64. Unsigned reinterpretation would turn -2 into ~4 GiB.
+            const int64_t offset = is_64bit_mode()
+                ? static_cast<int64_t>(arg2)
+                : static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(arg2)));
+            if (is_virtual_fd(arg1)) {
+                auto* vd = io_vfs_->get_virtual_disk();
+                const int64_t pos = vd->lseek(virtual_fds_[arg1], offset,
+                    static_cast<int>(arg3));
+                result = (pos >= 0) ? pos : -EINVAL;
+            } else if (sandbox_check == demi::sandbox::SyscallResult::HANDLED_INTERNALLY) {
+                // Sandboxed without host access: a non-vdisk fd is either a
+                // std stream (position managed by the fd itself — re-seeking
+                // 0/1/2 is meaningless) or unknown. -EBADF for unknowns;
+                // streams report ESPIPE like a POSIX pipe would.
+                if (arg1 <= 2) {
+                    result = -ESPIPE;
+                } else {
+                    result = -EBADF;
+                }
+            } else {
+                long result_lseek = lseek(arg1, static_cast<off_t>(offset), static_cast<int>(arg3));
+                if (result_lseek == -1) result_lseek = -errno;
+                result = result_lseek;
+            }
+            set_register_32(Register::RAX, static_cast<uint32_t>(result));
             return;
         }
         case Syscall::SYS_IOCTL: {

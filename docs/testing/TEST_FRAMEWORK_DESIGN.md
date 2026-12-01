@@ -4,7 +4,7 @@
 
 
 
-Run the runners for live counts (415 unit + 578 assembly at the time of
+Run the runners for live counts (415 unit + 582 assembly at the time of
 writing; the suite grows continuously):
 
 ## 🎯 Implementation Results

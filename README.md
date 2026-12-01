@@ -12,7 +12,7 @@ _Complete custom toolchain for the Demi programming language - the Vim of progra
 
 **Demi is the Vim of programming languages** - infinitely customizable, with every aspect configurable to match your exact needs. Just as Vim lets you tailor your editor to perfection, Demi lets you customize syntax, semantics, behavior, and tooling on a per-project basis.
 
-DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 138 registers, 256 defined opcodes (163 dispatchable at runtime — see `./bin/demi-engine-debug --version` and `docs/reference/OPCODE_STATUS.md`), and a combined suite of 415 unit tests and 578 assembly tests with 0 failures (12 intentionally skipped without `--sandbox`: 9 sandbox/vdisk tests + 3 `.skip` markers), DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
+DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 138 registers, 256 defined opcodes (163 dispatchable at runtime — see `./bin/demi-engine-debug --version` and `docs/reference/OPCODE_STATUS.md`), and a combined suite of 415 unit tests and 582 assembly tests with 0 failures (13 intentionally skipped without `--sandbox`: 10 sandbox/vdisk tests + 3 `.skip` markers), DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
 
 ---
 

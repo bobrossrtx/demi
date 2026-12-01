@@ -41,6 +41,10 @@ public:
     int read(int handle, void* buf, int count);
     int write(int handle, const void* buf, int count);
     int close(int handle);
+    // Repositions an open file (SEEK_SET=0 / SEEK_CUR=1 / SEEK_END=2).
+    // Returns the new absolute offset, or -1 on bad handle/whence/negative
+    // result. Clamps to [0, file size] — reading past EOF returns 0 bytes.
+    int64_t lseek(int handle, int64_t offset, int whence);
     int remove(const std::string& filename);
     bool exists(const std::string& filename) const;
     int size(const std::string& filename) const;

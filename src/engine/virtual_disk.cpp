@@ -285,6 +285,35 @@ int VirtualDisk::close(int handle) {
     return 0;
 }
 
+int64_t VirtualDisk::lseek(int handle, int64_t offset, int whence) {
+    if (!mounted_) return -1;
+    auto it = open_files_.find(handle);
+    if (it == open_files_.end()) return -1;
+
+    auto fe_it = files_.find(it->second.filename);
+    const int64_t file_size = (fe_it != files_.end())
+        ? static_cast<int64_t>(fe_it->second.data.size()) : 0;
+
+    int64_t base = 0;
+    if (whence == 0) {          // SEEK_SET
+        base = 0;
+    } else if (whence == 1) {   // SEEK_CUR
+        base = static_cast<int64_t>(it->second.position);
+    } else if (whence == 2) {   // SEEK_END
+        base = file_size;
+    } else {
+        return -1;              // invalid whence (EINVAL is the caller's job)
+    }
+
+    const int64_t target = base + offset;
+    // Clamp to [0, file_size]: the VM's read() treats position >= size as
+    // EOF, so a clamped result behaves like POSIX without negative offsets.
+    if (target < 0) return -1;
+    const int64_t clamped = target > file_size ? file_size : target;
+    it->second.position = static_cast<size_t>(clamped);
+    return clamped;
+}
+
 int VirtualDisk::remove(const std::string& filename) {
     if (!mounted_) return -1;
     std::string resolved = resolve_path(filename);

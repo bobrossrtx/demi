@@ -56,9 +56,14 @@ public:
             case DemiEngine::Syscall::SYS_FSTAT:
                 return allow_read_ ? SyscallResult::ALLOWED : SyscallResult::HANDLED_INTERNALLY;
             case DemiEngine::Syscall::SYS_UNLINK:
+            case DemiEngine::Syscall::SYS_MKDIR:
+            case DemiEngine::Syscall::SYS_RMDIR:
                 return allow_write_ ? SyscallResult::ALLOWED : SyscallResult::DENIED;
             case DemiEngine::Syscall::SYS_LSEEK:
-                return (allow_read_ || allow_write_) ? SyscallResult::ALLOWED : SyscallResult::DENIED;
+                // Same posture as READ/WRITE: with host access flags granted
+                // the guest talks to the host kernel directly; without them
+                // the vdisk path handles it internally (synthetic fds).
+                return (allow_read_ || allow_write_) ? SyscallResult::ALLOWED : SyscallResult::HANDLED_INTERNALLY;
             case DemiEngine::Syscall::SYS_IOCTL:
                 return allow_ioctl_ ? SyscallResult::ALLOWED : SyscallResult::DENIED;
 

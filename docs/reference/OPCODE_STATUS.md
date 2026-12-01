@@ -42,7 +42,7 @@
 ### Test Coverage
 
 - **Unit Tests:** 415 passing (`./bin/demi-engine-debug -t`)
-- **Assembly Tests:** 575 passing / 578 total (3 intentionally skipped; run the runner for live counts)
+- **Assembly Tests:** 579 passing / 582 total (3 intentionally skipped; run the runner for live counts)
 - **Coverage:** every dispatchable opcode category has test coverage
 
 ---
@@ -386,7 +386,7 @@ all need dispatcher wiring plus assembly tests.
    - String ops, SETcc, BT family, CMOV family, x86 fill-ins: ~65
    - MODEFLAG: 1
 
-📊 Test Coverage: 415 unit + 578 assembly (0 failing; 3 skipped by design)
+📊 Test Coverage: 415 unit + 582 assembly (0 failing; 3 skipped by design)
 ```
 
 To re-measure the dispatchable count, execute every byte value as

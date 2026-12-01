@@ -142,6 +142,9 @@ inline Syscall to_syscall(uint32_t num) {
         case 10: return Syscall::SYS_UNLINK;
         case 11: return Syscall::SYS_EXECVE;
         case 6: return Syscall::SYS_CLOSE;
+        case 19: return Syscall::SYS_LSEEK;
+        case 39: return Syscall::SYS_MKDIR;
+        case 40: return Syscall::SYS_RMDIR;
         case 45: return Syscall::SYS_BRK;
         case 106: return Syscall::SYS_STAT;
         case 108: return Syscall::SYS_FSTAT;
@@ -185,6 +188,9 @@ inline const char* syscall_name(Syscall sc) {
         case Syscall::SYS_WRITE: return "sys_write";
         case Syscall::SYS_OPEN: return "sys_open";
         case Syscall::SYS_CLOSE: return "sys_close";
+        case Syscall::SYS_LSEEK: return "sys_lseek";
+        case Syscall::SYS_MKDIR: return "sys_mkdir";
+        case Syscall::SYS_RMDIR: return "sys_rmdir";
         case Syscall::SYS_BRK: return "sys_brk";
             case Syscall::SYS_READLINK: return "sys_readlink";
         case Syscall::SYS_IOCTL: return "sys_ioctl";
