@@ -12,7 +12,7 @@ _Complete custom toolchain for the future Demi programming language - the Vim of
 
 **Demi will be the Vim of programming languages** - infinitely customizable, with every aspect configurable to match your exact needs. Just as Vim lets you tailor your editor to perfection, Demi will let you customize syntax, semantics, behavior, and tooling on a per-project basis.
 
-DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 138 registers, 256 defined opcodes (249 dispatchable — see `./bin/demi-engine-debug --version`), and a combined suite of 400+ unit tests and 500+ assembly tests with 0 failures, DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
+DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 138 registers, 256 defined opcodes (158 dispatchable at runtime — see `./bin/demi-engine-debug --version` and `docs/reference/OPCODE_STATUS.md`), and a combined suite of 414 unit tests and 569 assembly tests with 0 failures (9 intentionally skipped), DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
 
 ---
 
@@ -227,7 +227,7 @@ DB, `.dw`, `.dd`, `.dq`, `.string`/`.asciz`, `.resb`/`.zero`/`.bss`, `.align`
 ### 🖥️ **Advanced Virtual Machine**
 
 - **138-Register Architecture**: Comprehensive register set with x86-64 style registers
-- **Opcode Instruction Set**: Arithmetic, logic, memory, I/O, control flow, SIMD, SSE, FPU, and 64-bit extensions (256 defined, 249 dispatchable; see `--version`)
+- **Opcode Instruction Set**: Arithmetic, logic, memory, I/O, control flow, SIMD, SSE, FPU, and 64-bit extensions (256 defined, 158 dispatchable; see `--version`)
 - **Custom SIMD Operations**: 8 fundamental vector instructions for parallel computation (VADD, VMUL, VDOT, VMAX, etc.)
 - **SSE/SSE2 Operations**: 26 packed single/double floating-point operations (MOVAPS-CMPPD)
 - **FPU Arithmetic Operations**: 23 floating-point instructions (FADD, FSIN, FSQRT, etc.) with full mathematical support
@@ -310,7 +310,7 @@ DB, `.dw`, `.dd`, `.dq`, `.string`/`.asciz`, `.resb`/`.zero`/`.bss`, `.align`
 
 | Component           | Status      | Description                                      |
 | ------------------- | ----------- | ------------------------------------------------ |
-| **CPU Engine**      | ✅ Complete | 138 registers, 256 defined opcodes (249 dispatchable) |
+| **CPU Engine**      | ✅ Complete | 138 registers, 256 defined opcodes (158 dispatchable) |
 | **Memory System**   | ✅ Complete | 1MB default, up to 4GB per process (64-bit addressing) |
 | **Device Manager**  | ✅ Complete | Console, Counter, Serial, File, RAM Disk, Timer  |
 | **Assembly Tools**  | ✅ Complete | Full lexer → parser → assembler pipeline         |
@@ -391,7 +391,7 @@ benchmarks/      # Performance testing and stress tests
 
 ### Current Capabilities and Limitations
 
-**Fully Implemented** (249 dispatchable opcodes per `--version`):
+**Fully Implemented** (158 dispatchable opcodes per `--version`):
 
 - ✅ Core arithmetic: ADD, SUB, MUL, DIV, INC, DEC, MOD
 - ✅ Bitwise logic: AND, OR, XOR, NOT, SHL, SHR
@@ -408,10 +408,12 @@ benchmarks/      # Performance testing and stress tests
 - ✅ Interrupts: INT, IRET, CLI, STI
 - ✅ DB, HALT, NOP
 
-**Not Yet Implemented** (7 defined opcodes without VM handlers):
+**Not Yet Dispatchable** (98 defined opcodes the VM rejects at runtime):
 
-- ⚠️ VORPD, VXORPD (0xD2–0xD3) — defined, no VM handler
-- ⚠️ MMX compare/state ops (PSUBD, PCMPEQB/W/D, EMMS): Defined but no VM handler
+- ⚠️ All AVX (0xC0-0xDF range) and MMX (0xE0-0xEA) ops — handlers registered, dispatcher unreachable
+- ⚠️ Extended register MULEX, DIVEX, CMPEX, PUSHEX, POPEX
+- ⚠️ MODEFLAG (0x73)
+- ⚠️ x86 fill-ins the assembler accepts but the VM rejects: BT family, CMPXCHG, XADD, SAL/SAR, SBB, IDIV/IMUL, MOVSX/MOVZX, XCHG, BSWAP, CMOV family, string ops, SETcc — native compilation (`-o`) supports these
 
 ---
 
@@ -590,13 +592,13 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 | Metric                 | Current Status       | Target                |
 | ---------------------- | -------------------- | --------------------- |
 | **Core Backend**       | ✅ Complete          | ✅ Complete           |
-| **Opcode Implementation** | 🚧 249/256 (97%)  | 256/256               |
+| **Opcode Implementation** | 🚧 158/256 (62%)  | 256/256               |
 | **Tests**              | ✅ 0 failing         | Full coverage         |
 | **Native Codegen**     | ✅ Working (x86/x64 ELF) | Broader coverage  |
 | **Demi Language**      | 🚧 Frontend working  | Full language         |
-| **AVX/MMX Ops**        | 🔜 Defined, no handlers | VM dispatch        |
+| **AVX/MMX Ops**        | 🔜 Registered, not dispatched | VM dispatch        |
 
-**Current Focus**: Remaining AVX/MMX VM handlers + Demi language expansion (stdlib, more native codegen coverage)
+**Current Focus**: Wiring registered-but-unreachable opcode handlers (AVX/MMX/x86 fill-ins) onto the active dispatch path + Demi language expansion (stdlib, more native codegen coverage)
 
 ---
 

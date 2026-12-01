@@ -13,14 +13,16 @@ files, and consumed with the `#include` preprocessor directive.
 ```
 stdlib/                          ← library root (dev tree)
 ├── library.conf                 ← manifest: name, version, native, ...
-├── io/console.demh              ← module io.console   (namespace console)
-├── numeric/math.demh            ← module numeric.math (namespace math)
-├── memory/mem.demh              ← module memory.mem   (namespace mem)
-├── text/str.demh                ← module text.str     (namespace str)
-├── src/
+├── io.demh / io/console.demh    ← module io (umbrella) / io.console
+├── io/file.demh                 ← module io.file (raw-syscall file I/O)
+├── math.demh / math/math.demh   ← module math
+├── memory.demh / memory/*.demh  ← module memory (block, slice)
+├── text.demh / text/str.demh    ← module text (str)
+├── net.demh / net/socket.demh   ← module net (socket)
+├── crypto.demh / crypto/hash.demh ← module crypto (hash)
+├── src/                         ← DASM sources mirroring the module tree
 │   ├── stdlib.asm               root — includes the modules, single entry
 │   ├── common.asm               stdlib_emit plumbing + the calling ABI
-│   ├── console.asm  math.asm  mem.asm  str.asm
 └── build/libdemi_stdlib.so      the native library (make stdlib)
 ```
 
@@ -39,9 +41,9 @@ directory name; `native` names the shared object the engine loads.
 
 ```ini
 library_name="stdlib"
-library_version="0.0.1-1"
+library_version="0.1.0"
 author="DemiEngine"
-description="Core standard library: console I/O, math, memory, strings"
+description="Core standard library: console I/O, math, memory, strings, system intrinsics"
 license="MIT"
 native="libdemi_stdlib.so"
 ```
@@ -74,7 +76,7 @@ native="libdemi_stdlib.so"
 
 ```demi
 #include Console = <stdlib.io.console>;
-#include Math = <stdlib.numeric.math>;
+#include Math = <stdlib.math>;
 
 pub fn main() -> i32 {
     Console.print("min(3,8) = ");
@@ -84,7 +86,7 @@ pub fn main() -> i32 {
 }
 ```
 
-Run with `./bin/demi-engine -A program.dem`, or compile natively with
+Run with `./bin/demi-engine-debug -A program.dem`, or compile natively with
 `-o program` — the engine links the library blob into the executable and
 calls the exports directly.
 
@@ -156,9 +158,11 @@ The type is spelled `string`; `str` is an accepted alias for the same type
 
 | Module | Functions |
 |--------|-----------|
-| `io.console` | `print`, `println`, `print_int`, `print_i32`, `print_hex`, `print_bool` |
-| `math.basic` | `abs`, `min`, `max`, `clamp`, `pow`, `is_even`, `is_odd`, `digit_count` |
-| `memory.block` | `copy`, `zero`, `set`, `compare` |
-| `text.str` | `len`, `cmp`, `eq`, `copy`, `concat`, `char_at`, `to_int` |
+| `io.console` | `print`, `println`, `print_int`, `print_i32`, `print_char`, `print_hex`, `print_bool`, `print_u32`, `print_i64`, `read_line`, `read_i32`, `read_char` |
+| `io.file` | `open`, `read`, `write`, `close`, `delete`, `exists`, `size` |
+| `math` | `abs`, `min`, `max`, `clamp`, `pow`, `is_even`, `is_odd`, `digit_count`, `random_range`, `sqrt_i`, `gcd`, `lcm`, `srand`, `rand` |
+| `memory.block` | `copy`, `zero`, `set`, `compare`, `find_byte`, `move`, `read_u32/u64/u8`, `write_u32/u64/u8` |
+| `memory.slice` | `init`, `len`, `get`, `set`, `push`, `fill`, `reverse`, `find`, `sort` |
+| `text.str` | `len`, `cmp`, `eq`, `copy`, `concat`, `char_at`, `to_int`, `from_int`, `index_of`, `starts_with`, `ends_with`, `to_upper`, `to_lower`, `reverse`, `substring`, `trim`, `contains`, `count`, `repeat`, `pad_left`, `pad_right`, `split`, `join`, `replace` |
 | `net.socket` | `socket`, `bind`, `listen`, `accept`, `connect`, `send`, `recv`, `close` |
-| `crypto.hash` | `crc32`, `xor_inplace`, `fnv1a` |
+| `crypto.hash` | `crc32`, `xor_inplace`, `fnv1a`, `xor_to` |

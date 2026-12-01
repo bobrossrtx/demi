@@ -86,11 +86,8 @@ Small interactive programs:
 ## Running Examples
 
 ```bash
-# Assemble only
-./bin/demi-engine-debug -A examples/x64/basic/simple_addition.asm
-
 # Assemble and run
-./bin/demi-engine-debug examples/x64/basic/simple_addition.asm
+./bin/demi-engine-debug -A examples/x64/basic/simple_addition.asm
 
 # With hexdump
 ./bin/demi-engine-debug --hexdump -A examples/x64/basic/simple_addition.asm

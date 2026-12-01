@@ -287,7 +287,7 @@ The implemented testing framework provides:
    - Arithmetic instructions (ADD, SUB, MUL, DIV, bitwise)
    - Memory operations (load/store, stack, bounds checking)
    - Control flow (jumps, conditionals, flags)
-   - Extended registers (134-register system architecture)
+   - Extended registers (138-register system architecture)
    - Assembler (DB directives, .org, labels)
    - Sandbox policy and VFS integration
 
@@ -424,10 +424,13 @@ Breaking Changes:
 ### High Priority
 
 1. **Remaining VM Opcode Handlers**
-   - AVX operations (20 defined opcodes without VM dispatch)
-   - MMX operations (11 defined opcodes without VM dispatch)
+   - AVX and MMX operations (handlers registered but unreachable from the
+     active dispatcher — see `docs/reference/OPCODE_STATUS.md`)
    - Extended register ops: MULEX, DIVEX, CMPEX, PUSHEX, POPEX
-   - DEBUG (0x42) VM integration for the debug directives
+   - x86 fill-ins the assembler accepts but the VM rejects: BT family,
+     CMOV family, string ops, SETcc, SAL/SAR/SBB/IDIV/IMUL
+   - A new opcode for the assembler debug directives (0x42 is now the
+     exception family)
 
 2. **Advanced Debugging Features**
    - Breakpoints and watchpoints

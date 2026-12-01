@@ -22,6 +22,8 @@ All test files follow the naming convention: `testname.test.asm`
 | `algorithms.test.asm`   | Complex algorithmic operations   | 5     | Fibonacci, factorial, max finding, binary search   |
 | `benchmarks.test.asm`   | Performance benchmarks           | 4     | Algorithm performance testing                      |
 | `loadr.test.asm`        | LOADR indirect addressing        | 2     | Specialized LOADR instruction tests                |
+| `structure.test.asm`    | Assembler structure              | 3     | Sections, `.org`, entry points, interleaving       |
+| `exceptions.test.asm`   | Exception framework              | 2     | THROW/TRY landing pads (Demi language runtime)     |
 
 Counts above reflect the `.test` blocks in each file; the runner prints
 authoritative totals when executed.
@@ -66,14 +68,16 @@ authoritative totals when executed.
 - **Algorithms**: Complex algorithmic implementations
 - **Benchmarks**: Performance measurement and optimization testing
 
-Performance benchmarks live in `benchmarks/suite/` (50 benchmarks, 5 category
+Performance benchmarks live in `benchmarks/suite/` (132 benchmarks, 13 category
 files) and run with `./bin/demi-engine-debug -b` — see `benchmarks/README.md`.
 The `benchmarks.test.asm` file here contains algorithm benchmarks that also run
 as regular tests under `-at`.
 
 ## Test Coverage
 
-- **Total Tests**: 560 assembly tests (544 passed, 16 skipped as of November 2026)
+- **Total Tests**: 569 assembly tests (560 passed, 9 intentionally skipped as
+  of December 2026 — sandbox/vdisk tests skip without `--sandbox`; run the
+  runner for live counts)
 - **Core Instructions**: Coverage of fundamental operations
 - **SIMD**: Vector operations with validation
 - **FPU Operations**: Floating-point instructions tested

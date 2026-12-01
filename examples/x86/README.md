@@ -39,13 +39,11 @@ All x86 examples must be assembled with the `--assembly-target x86-elf32` flag:
 
 ```bash
 # Assemble to ELF32 object
-./bin/demi-engine-debug --assembly-target x86-elf32 -A examples/x86/ground-up/hello.asm
+./bin/demi-engine-debug -A examples/x86/ground-up/hello.asm --assembly-target x86-elf32
 
-# Assemble and run
-./bin/demi-engine-debug --assembly-target x86-elf32 examples/x86/ground-up/hello.asm
-
-# To produce a standalone executable (ELF32):
-./bin/demi-engine-debug --assembly-target x86-elf32 -o hello examples/x86/ground-up/hello.asm
+# To produce a standalone ELF32 executable:
+./bin/demi-engine-debug -A examples/x86/ground-up/hello.asm --assembly-target x86-elf32 -o hello
+chmod +x hello && ./hello
 ```
 
 ## Running the Executables

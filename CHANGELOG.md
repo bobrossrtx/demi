@@ -2,6 +2,44 @@
 
 All notable changes to DemiEngine will be documented in this file.
 
+## [Unreleased] — Documentation accuracy pass + sandbox VirtualDisk fix
+
+### 🐛 Engine fixes
+- **Sandbox VirtualDisk wired** — `--sandbox` now mounts the `.vfs` container
+  (`--vfs-container`, default `/tmp/demi_sandbox.vfs`) into the VFS, so
+  sandboxed `SYS_OPEN`/`SYS_READ`/`SYS_WRITE`/`SYS_CLOSE` route through the
+  persistent VirtualDisk with synthetic fds (1000+). Previously the disk was
+  never attached in the CLI or test-executor paths despite the syscall routing
+  existing, so `tests/vdisk_integration.test.asm` failed under `--sandbox`.
+  `tests/sandbox_e2e.test.asm`'s "missing file" case now returns `-ENOENT`
+  (POSIX-correct for `O_RDONLY` on a nonexistent file) instead of `-EACCES`.
+- **Embedding examples fixed** — the four C++ embedding example Makefiles
+  linked against `libdemi` with `_GLIBCXX_DEBUG` while the library was built
+  without it (undefined-reference link errors); example 07 also jumped to a
+  stale entry point (0x200 instead of the guest's 0x100).
+- **Opcode dispatch count corrected** — `--version` and `src/config.hpp` now
+  report 158 dispatchable opcodes (measured by executing every byte value),
+  not 249. The opcode registry registers 221 handlers, but the active
+  computed-goto dispatcher chain never reaches the AVX/MMX/string-op/SETcc/
+  BT-family/CMOV/MULEX-class handlers.
+
+### 🧪 Tests
+- `tests/structure.test.asm`: removed the stale FIXME workaround — the
+  interleaved-section load bug was fixed by the frame-model work, so the
+  assertion now expects the correct value (30). Assembly suite: 560 passed,
+  0 failed, 9 skipped (sandbox/vdisk tests skip without `--sandbox`).
+
+### 📚 Documentation
+- Alpha-release accuracy pass across README, docs/, stdlib, examples:
+  register count unified to 138, dispatchable opcode counts corrected,
+  OPCODE_STATUS rewritten against a runtime census, max memory corrected
+  to 4 GB, removed ImGui/GUI-debugger references, replaced fictional API
+  snippets (`DebugGUI`, `ExecutionProfiler`, `Logger::getInstance`,
+  `DemiEngineAssembler`, word/dword device I/O) with the real interfaces,
+  device docs updated to the actual port map and byte encoding, CLI flag
+  tables synced with `--help`, stdlib module tables matched to the shipped
+  `.demh` headers, stale session/status docs marked with Historical banners.
+
 ## [Unreleased] — DASM x86/x64 Cross-Assembler
 
 ### 🧪 Unified Test Output & Combined Suites
