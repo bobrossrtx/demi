@@ -80,9 +80,12 @@ pub fn main() -> i32 {
     draw_frame(fb);
     gfx.present(fb);
 
-    // block until the window is closed; key presses could be handled here
-    // via gfx.poll() == key codes (keysym << 8 | 2)
-    while gfx.poll() == 0 {
+    // Run until the window is closed. poll() returns 0 = no event,
+    // 1 = quit (window closed), (keysym << 8) | 2 = key press — only
+    // quit (1) ends the loop; keys could be handled here.
+    let ev = gfx.poll();
+    while ev == 0 {
+        ev = gfx.poll();
     }
 
     gfx.close();

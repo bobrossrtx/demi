@@ -19,6 +19,12 @@ GfxDevice::~GfxDevice() {
     }
 }
 
+static int g_x11_error = 0;
+static int x11_error_handler(Display*, XErrorEvent*) {
+    g_x11_error = 1;
+    return 0;
+}
+
 bool GfxDevice::ensure_display() {
     if (display_ != nullptr) return true;
     display_ = XOpenDisplay(nullptr);
@@ -28,6 +34,7 @@ bool GfxDevice::ensure_display() {
         return false;
     }
     owns_display_ = true;
+    XSetErrorHandler(x11_error_handler);
     return true;
 }
 
@@ -62,9 +69,12 @@ uint64_t GfxDevice::open(uint32_t width, uint32_t height) {
     if (!ensure_display()) return 0;
 
     const int screen = DefaultScreen(display_);
+    // Background = BlackPixel: a fresh window matches the demo's cleared
+    // framebuffer (bg black). WhitePixel made an unpainted window glare
+    // white whenever the first present landed before the window was mapped.
     window_ = XCreateSimpleWindow(display_, RootWindow(display_, screen),
         0, 0, width, height, 1,
-        BlackPixel(display_, screen), WhitePixel(display_, screen));
+        BlackPixel(display_, screen), BlackPixel(display_, screen));
     if (window_ == 0) return 0;
 
     // Backing store for ZPixmap blits; one memcpy away from the VM fb.
@@ -116,10 +126,11 @@ int GfxDevice::present(const std::vector<uint8_t>& fb_data) {
     XEvent ev;
     while (XPending(display_) > 0) {
         XNextEvent(display_, &ev);
+        if (ev.type == ClientMessage) {
+        }
         if (ev.type == ClientMessage &&
             static_cast<Atom>(ev.xclient.data.l[0]) == wm_delete_) {
-            teardown_window();
-            window_open_ = false;
+            teardown_window();            window_open_ = false;
             return -1;
         }
         if (ev.type == Expose && window_open_) {
@@ -127,9 +138,15 @@ int GfxDevice::present(const std::vector<uint8_t>& fb_data) {
                 static_cast<int>(width_), static_cast<int>(height_));
         }
     }
+    g_x11_error = 0;
     XPutImage(display_, window_, gc_, image_, 0, 0, 0, 0,
         static_cast<int>(width_), static_cast<int>(height_));
-    XFlush(display_);
+    XSync(display_, False);
+    if (g_x11_error != 0) {
+        DebugHandler::instance().report(DebugCategory::IO_DEVICE,
+            "GfxDevice: XPutImage failed (X error)", DebugLevel::IMPORTANT);
+        return -1;
+    }
     return 0;
 }
 
@@ -159,6 +176,15 @@ uint32_t GfxDevice::poll_event() {
             return EVENT_KEY | (static_cast<uint32_t>(sym & 0xFF) << 8);
         }
         default:
+            if (ev.type == Expose && window_open_ && image_ != nullptr) {
+                // The window was (re)exposed — blit the last frame again.
+                // Without this, a present() that ran before XMapWindow
+                // completed is lost and the window stays its white
+                // background forever (the demo presents only once).
+                XPutImage(display_, window_, gc_, image_, 0, 0, 0, 0,
+                    static_cast<int>(width_), static_cast<int>(height_));
+                XFlush(display_);
+            }
             break;
         }
     }
@@ -273,6 +299,12 @@ void GfxDevice::write(uint8_t value) {
 #else  // !DEMI_HAVE_X11 — headless stub, everything fails with -1/0
 
 GfxDevice::~GfxDevice() = default;
+
+static int g_x11_error = 0;
+static int x11_error_handler(Display*, XErrorEvent*) {
+    g_x11_error = 1;
+    return 0;
+}
 
 bool GfxDevice::ensure_display() { return false; }
 void GfxDevice::teardown_window() {}
