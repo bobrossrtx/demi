@@ -423,15 +423,14 @@ void AssemblerEngine::init_encoder_map(std::unordered_map<std::string, EncoderFu
     encoder_map_["ADDEX"] = &AssemblerEngine::enc_alu_2reg;
     encoder_map_["SUBEX"] = &AssemblerEngine::enc_alu_2reg;
     encoder_map_["CMPEX"] = &AssemblerEngine::enc_alu_2reg;
-
     encoder_map_["MUL64"] = &AssemblerEngine::enc_alu_3reg;
     encoder_map_["DIV64"] = &AssemblerEngine::enc_alu_3reg;
     encoder_map_["AND64"] = &AssemblerEngine::enc_alu_3reg;
     encoder_map_["OR64"] = &AssemblerEngine::enc_alu_3reg;
     encoder_map_["XOR64"] = &AssemblerEngine::enc_alu_3reg;
     encoder_map_["MOD64"] = &AssemblerEngine::enc_alu_3reg;
-    encoder_map_["MULEX"] = &AssemblerEngine::enc_alu_3reg;
-    encoder_map_["DIVEX"] = &AssemblerEngine::enc_alu_3reg;
+    encoder_map_["MULEX"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["DIVEX"] = &AssemblerEngine::enc_alu_2reg;
 
     encoder_map_["MODE32"] = &AssemblerEngine::enc_mode;
     encoder_map_["MODE64"] = &AssemblerEngine::enc_mode;
@@ -455,6 +454,8 @@ void AssemblerEngine::init_encoder_map(std::unordered_map<std::string, EncoderFu
 
     encoder_map_["PUSH"] = &AssemblerEngine::enc_single_reg;
     encoder_map_["POP"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["PUSHEX"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["POPEX"] = &AssemblerEngine::enc_single_reg;
     encoder_map_["INC"] = &AssemblerEngine::enc_single_reg;
     encoder_map_["DEC"] = &AssemblerEngine::enc_single_reg;
     encoder_map_["NOT"] = &AssemblerEngine::enc_single_reg;

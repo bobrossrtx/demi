@@ -23,6 +23,7 @@ All test files follow the naming convention: `testname.test.asm`
 | `benchmarks.test.asm`   | Performance benchmarks           | 4     | Algorithm performance testing                      |
 | `loadr.test.asm`        | LOADR indirect addressing        | 2     | Specialized LOADR instruction tests                |
 | `structure.test.asm`    | Assembler structure              | 3     | Sections, `.org`, entry points, interleaving       |
+| `extended_ops.test.asm` | Extended-register ops            | 6     | MULEX/DIVEX/CMPEX/PUSHEX/POPEX (R8-R15 class)      |
 | `exceptions.test.asm`   | Exception framework              | 2     | THROW/TRY landing pads (Demi language runtime)     |
 
 Counts above reflect the `.test` blocks in each file; the runner prints
@@ -75,7 +76,7 @@ as regular tests under `-at`.
 
 ## Test Coverage
 
-- **Total Tests**: 569 assembly tests (560 passed, 9 intentionally skipped as
+- **Total Tests**: 578 assembly tests (575 passed, 3 intentionally skipped as
   of December 2026 — sandbox/vdisk tests skip without `--sandbox`; run the
   runner for live counts)
 - **Core Instructions**: Coverage of fundamental operations

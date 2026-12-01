@@ -12,7 +12,7 @@ _Complete custom toolchain for the future Demi programming language - the Vim of
 
 **Demi will be the Vim of programming languages** - infinitely customizable, with every aspect configurable to match your exact needs. Just as Vim lets you tailor your editor to perfection, Demi will let you customize syntax, semantics, behavior, and tooling on a per-project basis.
 
-DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 138 registers, 256 defined opcodes (158 dispatchable at runtime — see `./bin/demi-engine-debug --version` and `docs/reference/OPCODE_STATUS.md`), and a combined suite of 414 unit tests and 569 assembly tests with 0 failures (9 intentionally skipped), DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
+DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 138 registers, 256 defined opcodes (163 dispatchable at runtime — see `./bin/demi-engine-debug --version` and `docs/reference/OPCODE_STATUS.md`), and a combined suite of 415 unit tests and 578 assembly tests with 0 failures (3 intentionally skipped), DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
 
 ---
 
@@ -227,7 +227,7 @@ DB, `.dw`, `.dd`, `.dq`, `.string`/`.asciz`, `.resb`/`.zero`/`.bss`, `.align`
 ### 🖥️ **Advanced Virtual Machine**
 
 - **138-Register Architecture**: Comprehensive register set with x86-64 style registers
-- **Opcode Instruction Set**: Arithmetic, logic, memory, I/O, control flow, SIMD, SSE, FPU, and 64-bit extensions (256 defined, 158 dispatchable; see `--version`)
+- **Opcode Instruction Set**: Arithmetic, logic, memory, I/O, control flow, SIMD, SSE, FPU, and 64-bit extensions (256 defined, 163 dispatchable; see `--version`)
 - **Custom SIMD Operations**: 8 fundamental vector instructions for parallel computation (VADD, VMUL, VDOT, VMAX, etc.)
 - **SSE/SSE2 Operations**: 26 packed single/double floating-point operations (MOVAPS-CMPPD)
 - **FPU Arithmetic Operations**: 23 floating-point instructions (FADD, FSIN, FSQRT, etc.) with full mathematical support
@@ -310,7 +310,7 @@ DB, `.dw`, `.dd`, `.dq`, `.string`/`.asciz`, `.resb`/`.zero`/`.bss`, `.align`
 
 | Component           | Status      | Description                                      |
 | ------------------- | ----------- | ------------------------------------------------ |
-| **CPU Engine**      | ✅ Complete | 138 registers, 256 defined opcodes (158 dispatchable) |
+| **CPU Engine**      | ✅ Complete | 138 registers, 256 defined opcodes (163 dispatchable) |
 | **Memory System**   | ✅ Complete | 1MB default, up to 4GB per process (64-bit addressing) |
 | **Device Manager**  | ✅ Complete | Console, Counter, Serial, File, RAM Disk, Timer  |
 | **Assembly Tools**  | ✅ Complete | Full lexer → parser → assembler pipeline         |
@@ -391,7 +391,7 @@ benchmarks/      # Performance testing and stress tests
 
 ### Current Capabilities and Limitations
 
-**Fully Implemented** (158 dispatchable opcodes per `--version`):
+**Fully Implemented** (163 dispatchable opcodes per `--version`):
 
 - ✅ Core arithmetic: ADD, SUB, MUL, DIV, INC, DEC, MOD
 - ✅ Bitwise logic: AND, OR, XOR, NOT, SHL, SHR
@@ -592,7 +592,7 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 | Metric                 | Current Status       | Target                |
 | ---------------------- | -------------------- | --------------------- |
 | **Core Backend**       | ✅ Complete          | ✅ Complete           |
-| **Opcode Implementation** | 🚧 158/256 (62%)  | 256/256               |
+| **Opcode Implementation** | 🚧 163/256 (64%)  | 256/256               |
 | **Tests**              | ✅ 0 failing         | Full coverage         |
 | **Native Codegen**     | ✅ Working (x86/x64 ELF) | Broader coverage  |
 | **Demi Language**      | 🚧 Frontend working  | Full language         |

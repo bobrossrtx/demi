@@ -200,6 +200,11 @@ void handle_mod64(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 #include "movex.hpp"
 #include "addex.hpp"
 #include "subex.hpp"
+#include "mulex.hpp"
+#include "divex.hpp"
+#include "cmpex.hpp"
+#include "pushex.hpp"
+#include "popex.hpp"
 #include "loadex.hpp"
 #include "storex.hpp"
 
@@ -3668,6 +3673,21 @@ void dispatch_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& runnin
             break;
         case Opcode::SUBEX:
             handle_subex(cpu, program, running);
+            break;
+        case Opcode::MULEX:
+            handle_mulex(cpu, program, running);
+            break;
+        case Opcode::DIVEX:
+            handle_divex(cpu, program, running);
+            break;
+        case Opcode::CMPEX:
+            handle_cmpex(cpu, program, running);
+            break;
+        case Opcode::PUSHEX:
+            handle_pushex(cpu, program, running);
+            break;
+        case Opcode::POPEX:
+            handle_popex(cpu, program, running);
             break;
         case Opcode::LOADEX:
             handle_loadex(cpu, program, running);

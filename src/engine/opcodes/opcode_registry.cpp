@@ -82,6 +82,11 @@ extern void handle_load_imm64(CPU& cpu, const std::vector<uint8_t>& program, boo
 extern void handle_movex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_addex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_subex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_mulex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_divex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_cmpex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_pushex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_popex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_loadex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_storex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 
@@ -432,8 +437,13 @@ void OpcodeRegistry::initialize_handlers() {
     REGISTER_OPCODE(0x60, handle_movex);      // MOVEX
     REGISTER_OPCODE(0x61, handle_addex);      // ADDEX
     REGISTER_OPCODE(0x62, handle_subex);      // SUBEX
+    REGISTER_OPCODE(0x63, handle_mulex);      // MULEX
+    REGISTER_OPCODE(0x64, handle_divex);      // DIVEX
+    REGISTER_OPCODE(0x65, handle_cmpex);      // CMPEX
     REGISTER_OPCODE(0x66, handle_loadex);     // LOADEX
     REGISTER_OPCODE(0x67, handle_storex);     // STOREX
+    REGISTER_OPCODE(0x68, handle_pushex);     // PUSHEX
+    REGISTER_OPCODE(0x69, handle_popex);      // POPEX
     
     // FPU Operations (0xA0-0xBF range - using existing implementations)
     REGISTER_OPCODE(0xA0, handle_FLD);       // FLD - Load floating-point value

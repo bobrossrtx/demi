@@ -81,9 +81,11 @@
 - [x] ✅ OR64 (0x57), XOR64 (0x58), NOT64 (0x59), SHL64 (0x5A), SHR64 (0x5B)
   — verified dispatched and correct (2026-12-01; note OR64/XOR64/NOT64/SHL64/
   SHR64 use the 4-byte `op dst src1 src2` encoding)
-- [ ] MULEX (0x63), DIVEX (0x64), CMPEX (0x65), PUSHEX (0x68), POPEX (0x69)
-  — handlers registered; inlined dispatcher lacks cases for 0x63-0x65/0x68-0x69
-  (2026-12-01: verified MULEX raises "Invalid opcode 0x63")
+- [x] ✅ MULEX (0x63), DIVEX (0x64), CMPEX (0x65), PUSHEX (0x68), POPEX (0x69)
+  — landed 2026-12-01: handlers in opcodes/{mulex,divex,cmpex,pushex,popex}.cpp,
+  wired into the inlined dispatcher, consolidated dispatcher, and registry;
+  assembler encoders mapped (enc_alu_2reg / enc_single_reg). Dispatchable
+  count re-measured: 158 → 163. Tests: tests/extended_ops.test.asm (6).
 
 ### 3b. Phase 4 — Defined but not dispatched (Low)
 - [ ] AVX: VORPD (0xD2), VXORPD (0xD3) — enum'd, no handler

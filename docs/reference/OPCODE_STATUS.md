@@ -2,8 +2,8 @@
 
 **Last Updated:** December 1, 2026  
 **Total Opcodes Defined:** 256  
-**Total Opcodes Dispatchable:** 158 (measured: every byte value executed; anything that raises "Invalid opcode" does not dispatch)  
-**Total Opcodes Registered:** 221 handlers in the opcode registry — 63 of them are unreachable through the active dispatcher chain (AVX, MMX, string ops, SETcc, BT family, MULEX/DIVEX/CMPEX/PUSHEX/POPEX)  
+**Total Opcodes Dispatchable:** 163 (measured: every byte value executed; anything that raises "Invalid opcode" does not dispatch)  
+**Total Opcodes Registered:** 226 handlers in the opcode registry — 58 of them are unreachable through the active dispatcher chain (AVX, MMX, string ops, SETcc, BT family, CMOV family)  
 **Total Opcodes Reserved:** 0 (all byte values assigned; 0xDE=LEA_RODATA, 0xDF=WIDE)  
 
 ---
@@ -26,7 +26,7 @@
 | **Basic Operations** | 48 (0x00-0x2F) | 48 | 0 | 100% |
 | **Memory/IO + Data** | 20 (0x30-0x44) | 20 | 0 | 100% |
 | **64-bit Operations** | 16 | 16 | 0 | 100% |
-| **Extended Register Ops** | 10 | 5 (MOVEX, ADDEX, SUBEX, LOADEX, STOREX) | 5 (MULEX, DIVEX, CMPEX, PUSHEX, POPEX) | 50% |
+| **Extended Register Ops** | 10 | 10 (MOVEX, ADDEX, SUBEX, MULEX, DIVEX, CMPEX, LOADEX, STOREX, PUSHEX, POPEX) | 0 | 100% |
 | **CMOV family** | 16 | 0 (handlers registered, not dispatched) | 16 | 0% |
 | **CPU Mode Control** | 4 | 3 (MODEFLAG raises Invalid opcode) | 1 | 75% |
 | **SSE Operations** | 26 | 26 | 0 | 100% |
@@ -37,12 +37,12 @@
 | **SIMD Vector Ops** | 8 | 8 | 0 | 100% |
 | **MMX Operations** | 11 | 0 (handlers registered, not dispatched) | 11 | 0% |
 | **System** | INT, IRET, SYSCALL, SYSENTER, CPUID, RDTSC, DEBUG(exception family), WIDE, LEA_RODATA | 9 | 0 | 100% |
-| **TOTAL** | **256** | **158** | **98** | **62%** |
+| **TOTAL** | **256** | **163** | **93** | **64%** |
 
 ### Test Coverage
 
-- **Unit Tests:** 414 passing (`./bin/demi-engine-debug -t`)
-- **Assembly Tests:** 560 passing / 569 total (9 intentionally skipped; run the runner for live counts)
+- **Unit Tests:** 415 passing (`./bin/demi-engine-debug -t`)
+- **Assembly Tests:** 575 passing / 578 total (3 intentionally skipped; run the runner for live counts)
 - **Coverage:** every dispatchable opcode category has test coverage
 
 ---
@@ -154,13 +154,13 @@ unlike the 3-byte form of the arithmetic 64-bit ops — see `src/engine/opcodes/
 | MOVEX | 0x60 | Move Extended | ✅ | Move between R8-R15 registers |
 | ADDEX | 0x61 | Add Extended | ✅ | Add with R8-R15 registers |
 | SUBEX | 0x62 | Subtract Extended | ✅ | Subtract with R8-R15 registers |
-| MULEX | 0x63 | Multiply Extended | ❌ Registered, not dispatched | Multiply with R8-R15 registers |
-| DIVEX | 0x64 | Divide Extended | ❌ Registered, not dispatched | Divide with R8-R15 registers |
-| CMPEX | 0x65 | Compare Extended | ❌ Registered, not dispatched | Compare R8-R15 registers |
+| MULEX | 0x63 | Multiply Extended | ✅ | Multiply with R8-R15 registers |
+| DIVEX | 0x64 | Divide Extended | ✅ | Divide with R8-R15 registers (remainder in RDX) |
+| CMPEX | 0x65 | Compare Extended | ✅ | Compare R8-R15 registers (flags only) |
 | LOADEX | 0x66 | Load Extended | ✅ | Load to R8-R15 from memory |
 | STOREX | 0x67 | Store Extended | ✅ | Store R8-R15 to memory |
-| PUSHEX | 0x68 | Push Extended | ❌ Registered, not dispatched | Push R8-R15 to stack |
-| POPEX | 0x69 | Pop Extended | ❌ Registered, not dispatched | Pop from stack to R8-R15 |
+| PUSHEX | 0x68 | Push Extended | ✅ | Push R8-R15 to stack |
+| POPEX | 0x69 | Pop Extended | ✅ | Pop from stack to R8-R15 |
 
 ### CPU Mode Control (3/4) - 75% Complete ⚠️
 
@@ -307,11 +307,10 @@ Handlers `handle_MMX_ADD/SUB/MUL/AND/OR/XOR` are registered for 0xE0-0xE5;
 **Status**: Registered (0xE0-0xE5) / no handler (0xE6-0xEA), none dispatched
 **Use Case**: Multimedia/integer SIMD operations (legacy)
 
-### Extended Register Missing (MULEX 0x63, DIVEX 0x64, CMPEX 0x65, PUSHEX 0x68, POPEX 0x69) 🎯
+### Extended Register Complete (MOVEX/ADDEX/SUBEX/MULEX/DIVEX/CMPEX/LOADEX/STOREX/PUSHEX/POPEX) ✅
 
-**Status**: Registered, not dispatched
-**Why**: The inlined dispatcher only routes 0x60-0x62 and 0x66-0x67 to
-handlers; the consolidated switch has no cases for the other five.
+**Status**: All 10 dispatch (MULEX/DIVEX/CMPEX/PUSHEX/POPEX landed 2026-12-01;
+MULEX/DIVEX/CMPEX use 3-byte `op reg1 reg2`, PUSHEX/POPEX 2-byte `op reg`).
 
 ### MODEFLAG (0x73) 🎯
 
@@ -370,7 +369,7 @@ all need dispatcher wiring plus assembly tests.
 ## Quick Statistics
 
 ```
-✅ Dispatchable: 158 opcodes (62%)
+✅ Dispatchable: 163 opcodes (64%)
    - Basic (0x00-0x2F): 48 (100%)
    - Memory/IO/Data (0x30-0x44): 20 (100%)
    - 64-bit: 16 (100%)
@@ -381,14 +380,13 @@ all need dispatcher wiring plus assembly tests.
    - Custom SIMD: 8 (100%)
    - System (INT/IRET/SYSCALL/.../WIDE/exceptions): 9
 
-❌ Not Dispatchable: 98 opcodes (38%)
+❌ Not Dispatchable: 93 opcodes (36%)
    - AVX: 17 registered handlers unreachable
    - MMX: 6 registered + 5 undefined, all unreachable
-   - Extended regs: 5 (MULEX/DIVEX/CMPEX/PUSHEX/POPEX)
-   - String ops, SETcc, BT family, CMOV family, x86 fill-ins: ~60
+   - String ops, SETcc, BT family, CMOV family, x86 fill-ins: ~65
    - MODEFLAG: 1
 
-📊 Test Coverage: 414 unit + 560 assembly (0 failing; 9 skipped by design)
+📊 Test Coverage: 415 unit + 578 assembly (0 failing; 3 skipped by design)
 ```
 
 To re-measure the dispatchable count, execute every byte value as

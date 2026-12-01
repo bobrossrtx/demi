@@ -159,6 +159,14 @@ extern void handle_dec64(CPU& cpu, const std::vector<uint8_t>& program, bool& ru
 extern void handle_load_imm64(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_loadex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 extern void handle_storex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_movex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_addex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_subex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_mulex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_divex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_cmpex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_pushex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+extern void handle_popex(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 
 extern void dispatch_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 
@@ -839,9 +847,17 @@ void dispatch_opcode_inlined(CPU& cpu, const std::vector<uint8_t>& program, bool
             case 0x5E: handle_dec64(cpu, program, running); break;  // DEC64
             case 0x5F: handle_mod64(cpu, program, running); break;  // MOD64
             
-            // Extended operations (0x60-0x6F range)  
+            // Extended operations (0x60-0x6F range)
+            case 0x60: handle_movex(cpu, program, running); break;  // MOVEX
+            case 0x61: handle_addex(cpu, program, running); break;  // ADDEX
+            case 0x62: handle_subex(cpu, program, running); break;  // SUBEX
+            case 0x63: handle_mulex(cpu, program, running); break;  // MULEX
+            case 0x64: handle_divex(cpu, program, running); break;  // DIVEX
+            case 0x65: handle_cmpex(cpu, program, running); break;  // CMPEX
             case 0x66: handle_loadex(cpu, program, running); break; // LOADEX
             case 0x67: handle_storex(cpu, program, running); break; // STOREX
+            case 0x68: handle_pushex(cpu, program, running); break; // PUSHEX
+            case 0x69: handle_popex(cpu, program, running); break;  // POPEX
             
             default:
                 DEBUG_TRACE(Logging::DebugCategory::CPU_DISPATCHER, "[OP_HANDLER] Falling back to consolidated dispatcher for opcode 0x{:02X}", opcode);
