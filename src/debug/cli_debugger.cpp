@@ -309,6 +309,18 @@ struct Breakpoint {
     std::string label;       // original label name, if created via label
 };
 
+// Watchpoint: stop when any byte in [address, address+length) changes.
+// Detected by shadow-snapshot comparison after each instruction (the VM has
+// no per-byte write trap; single-byte stores bypass last_modified_addr).
+struct Watchpoint {
+    int id;
+    uint32_t address;
+    uint32_t length;
+    bool enabled = true;
+    uint64_t hit_count = 0;
+    std::vector<uint8_t> shadow;   // last-seen bytes
+};
+
 // "RAX==5" / "R0 == 0x10" -> (register index, value); false if unparseable.
 bool parse_condition(const std::string& cond, int& reg, uint64_t& value) {
     const auto eq = cond.find("==");
@@ -371,6 +383,9 @@ private:
     int next_breakpoint_id_ = 1;
     bool stop_requested_ = false;
 
+    std::vector<Watchpoint> watchpoints_;
+    int next_watchpoint_id_ = 1;
+
     std::map<uint32_t, std::string> symbols_;          // addr -> name
     std::map<std::string, uint32_t> symbol_addresses_; // name -> addr
 
@@ -379,10 +394,13 @@ private:
 
     // --- core stepping -----------------------------------------------------
     bool step_once();
-    // Steps until a breakpoint, HALT, or max; returns stop reason.
-    enum class StopReason { Breakpoint, Halted, MaxSteps, Interrupted };
+    // Steps until a breakpoint/watchpoint, HALT, or max; returns stop reason.
+    enum class StopReason { Breakpoint, Watchpoint, Halted, MaxSteps, Interrupted };
     StopReason continue_running(uint64_t max_steps);
     bool hit_breakpoint(uint32_t pc) const;
+    // Refresh watchpoint shadows; returns the first id whose bytes changed.
+    int watch_check();
+    void watch_refresh(Watchpoint& wp);
 
     // --- command handlers --------------------------------------------------
     void cmd_help();
@@ -401,6 +419,7 @@ private:
     void cmd_set(const std::string& args);
     void cmd_backtrace();
     void cmd_symbols();
+    void cmd_watch(const std::string& args);
 
     // --- helpers -----------------------------------------------------------
     void print_registers() const;
@@ -441,8 +460,51 @@ CliDebugger::StopReason CliDebugger::continue_running(uint64_t max_steps) {
         }
         if (!step_once()) return StopReason::Halted;
         if (stop_requested_) return StopReason::Interrupted;
+        // Watchpoints fire after the instruction that touched their bytes.
+        if (!watchpoints_.empty()) {
+            const int hit_id = watch_check();
+            if (hit_id > 0) {
+                for (auto& wp : watchpoints_) {
+                    if (wp.id == hit_id) ++wp.hit_count;
+                }
+                return StopReason::Watchpoint;
+            }
+        }
     }
     return StopReason::MaxSteps;
+}
+
+// Refresh one watchpoint's shadow from live memory.
+void CliDebugger::watch_refresh(Watchpoint& wp) {
+    const auto& mem = cpu_.get_memory();
+    wp.shadow.assign(wp.length, 0);
+    for (uint32_t i = 0; i < wp.length; ++i) {
+        const uint64_t a = static_cast<uint64_t>(wp.address) + i;
+        wp.shadow[i] = (a < mem.size()) ? mem[a] : 0;
+    }
+}
+
+// Compare live memory against each enabled watchpoint's shadow.
+// Updates shadows while scanning; returns the first changed id (0 = none).
+int CliDebugger::watch_check() {
+    const auto& mem = cpu_.get_memory();
+    for (auto& wp : watchpoints_) {
+        if (!wp.enabled) continue;
+        bool changed = false;
+        for (uint32_t i = 0; i < wp.length; ++i) {
+            const uint64_t a = static_cast<uint64_t>(wp.address) + i;
+            const uint8_t live = (a < mem.size()) ? mem[a] : 0;
+            if (i < wp.shadow.size() && live != wp.shadow[i]) {
+                changed = true;
+            }
+        }
+        if (changed) {
+            watch_refresh(wp);
+            return wp.id;
+        }
+        watch_refresh(wp);
+    }
+    return 0;
 }
 
 bool CliDebugger::condition_met(const Breakpoint& bp) const {
@@ -617,6 +679,26 @@ void CliDebugger::cmd_continue() {
             print_context();
             print_registers();
             break;
+        case StopReason::Watchpoint: {
+            std::cout << "Watchpoint hit:\n";
+            print_context();
+            print_registers();
+            // Show the new bytes at the watched range.
+            const auto& mem = cpu_.get_memory();
+            for (const auto& wp : watchpoints_) {
+                if (wp.hit_count == 0) continue;
+                std::cout << "  wp" << wp.id << " @ 0x" << std::hex << wp.address
+                          << std::dec << " now:";
+                for (uint32_t b = 0; b < wp.length; ++b) {
+                    const uint64_t a = wp.address + b;
+                    std::cout << " " << std::hex << std::setw(2)
+                              << std::setfill('0')
+                              << (a < mem.size() ? static_cast<int>(mem[a]) : 0);
+                }
+                std::cout << std::dec << "\n";
+            }
+            break;
+        }
         case StopReason::Halted:
             running_ = false;
             std::cout << "Program halted at PC=0x" << std::hex << cpu_.get_pc()
@@ -650,15 +732,18 @@ void CliDebugger::cmd_next() {
 
 void CliDebugger::cmd_finish() {
     if (!running_) { std::cout << "Program halted. Use 'run' to restart.\n"; return; }
-    // Run until the RBP-chained frame count drops below the current depth.
-    // Simplest robust proxy: run until RET executes at or above the current
-    // RBP. We watch for the RET opcode byte at PC.
+    // Run until the RET that returns to the caller's stack level. CALL
+    // pushed 8 bytes (FP + return address), so "back to the caller" means
+    // SP restored to >= start_sp while executing a RET. (Strictly greater
+    // never happens — RET pops exactly back to the caller's level.)
     const uint32_t start_sp = cpu_.get_sp();
     while (running_) {
-        if (cpu_.get_pc() < program_.size() &&
-            program_[cpu_.get_pc()] ==
-                static_cast<uint8_t>(Opcode::RET) &&
-            cpu_.get_sp() > start_sp) {
+        const bool at_ret = cpu_.get_pc() < program_.size() &&
+            program_[cpu_.get_pc()] == static_cast<uint8_t>(Opcode::RET);
+        if (at_ret && cpu_.get_sp() >= start_sp) {
+            // Execute the RET itself so PC lands on the instruction after
+            // the CALL (the conventional 'finish' stop point).
+            step_once();
             break;
         }
         if (!step_once()) { running_ = false; }
@@ -761,7 +846,40 @@ void CliDebugger::cmd_info(const std::string& args) {
         }
         return;
     }
-    std::cout << "info: registers|flags|breakpoints\n";
+    if (args == "watchpoints" || args == "watch" || args == "w") {
+        if (watchpoints_.empty()) { std::cout << "No watchpoints.\n"; return; }
+        std::cout << "ID  Address   Len  Enabled  Hits\n";
+        for (const auto& wp : watchpoints_) {
+            std::cout << wp.id << "    0x" << std::hex << wp.address << std::dec
+                      << "  " << wp.length << "    "
+                      << (wp.enabled ? "yes" : "no ") << "      "
+                      << wp.hit_count << "\n";
+        }
+        return;
+    }
+    std::cout << "info: registers|flags|breakpoints|watchpoints\n";
+}
+
+void CliDebugger::cmd_watch(const std::string& args) {
+    std::istringstream iss(args);
+    std::string addr_token;
+    uint32_t length = 1;
+    iss >> addr_token >> length;
+    if (addr_token.empty() || length == 0) {
+        std::cout << "Usage: watch ADDR|LABEL [LEN]  (default LEN=1)\n";
+        return;
+    }
+    bool ok = false;
+    const uint32_t addr = resolve_address(addr_token, ok);
+    if (!ok) { std::cout << "Bad address '" << addr_token << "'\n"; return; }
+    Watchpoint wp;
+    wp.id = next_watchpoint_id_++;
+    wp.address = addr;
+    wp.length = length;
+    watch_refresh(wp);
+    watchpoints_.push_back(std::move(wp));
+    std::cout << "Watchpoint " << (next_watchpoint_id_ - 1) << " at 0x"
+              << std::hex << addr << std::dec << " len " << length << "\n";
 }
 
 void CliDebugger::cmd_print(const std::string& args) {
@@ -969,6 +1087,7 @@ bool CliDebugger::run() {
         else if (cmd == "fin" || cmd == "finish") cmd_finish();
         else if (cmd == "u" || cmd == "until") cmd_until(args);
         else if (cmd == "b" || cmd == "break") cmd_break(args);
+        else if (cmd == "watch") cmd_watch(args);
         else if (cmd == "d" || cmd == "delete") cmd_delete(args);
         else if (cmd == "enable") cmd_enable_disable(args, true);
         else if (cmd == "disable") cmd_enable_disable(args, false);
