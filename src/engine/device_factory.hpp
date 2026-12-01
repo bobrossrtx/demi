@@ -7,6 +7,7 @@
 #include "devices/file_device.hpp"
 #include "devices/ramdisk_device.hpp"
 #include "devices/timer_device.hpp"
+#include "devices/gfx_device.hpp"
 
 #include <memory>
 
@@ -110,6 +111,17 @@ public:
      */
     static std::shared_ptr<TimerDevice> createTimerDevice(uint8_t port = TimerDevice::DEFAULT_PORT) {
         auto device = std::make_shared<TimerDevice>();
+        DeviceManager::instance().registerDevice(port, device);
+        return device;
+    }
+
+    /**
+     * Create and register the virtual display device
+     * @param port The port to register the device at
+     * @return The created device
+     */
+    static std::shared_ptr<GfxDevice> createGfxDevice(uint8_t port = GfxDevice::DEFAULT_PORT) {
+        auto device = std::make_shared<GfxDevice>();
         DeviceManager::instance().registerDevice(port, device);
         return device;
     }

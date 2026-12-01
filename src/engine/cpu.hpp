@@ -13,6 +13,10 @@
 #include "branch_prediction.hpp"  // Branch prediction support
 #include "interrupt_controller.hpp"  // Interrupt system support
 #include "devices/timer_device.hpp"  // Timer device
+// GfxDevice is only held by pointer here — forward-declared to keep the
+// X11-polluting header (Bool/Status/None/CursorShape macros) out of every
+// TU that includes cpu.hpp. Full definition comes from device_factory.hpp.
+namespace vhw { class GfxDevice; }
 // #include "speculative_execution.hpp"  // Speculative execution support (temporarily disabled)
 
 #include "sandbox_policy.hpp"
@@ -599,6 +603,7 @@ public:
 
     void set_timer_device(std::shared_ptr<vhw::TimerDevice> td) { timer_device_ = std::move(td); }
     bool has_timer_device() const { return timer_device_ != nullptr; }
+    void set_gfx_device(vhw::GfxDevice* gd) { gfx_device_ = gd; }
 
     // Heap allocator
     uint64_t get_heap_ptr() const { return heap_ptr_; }
@@ -789,6 +794,7 @@ private:
 
     // Timer device for periodic interrupts
     std::shared_ptr<vhw::TimerDevice> timer_device_;
+    vhw::GfxDevice* gfx_device_ = nullptr;  // not owned; registered in init.cpp
     bool allow_ioctl_ = false;  // SC-005: raw ioctl gate (all modes)
 
     // Heap bump allocator pointer (64-bit; starts after code+stack at 0x10000)

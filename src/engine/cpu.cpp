@@ -24,6 +24,8 @@
 #include <errno.h>
 
 #include "cpu.hpp"
+#include "opcodes/opcode_dispatcher_threaded.hpp"  // pins USE_THREADED_CODE before X11: Xlib.h defines __has_feature(x) 0, which would disable the computed-goto dispatcher for this TU
+#include "devices/gfx_device.hpp"  // full type for the GFX syscall handlers (X11 — keep after threaded.hpp, see above)
 #include "syscalls.hpp"
 #include "cpu_flags.hpp"
 #include "../debug/debug_handler.hpp"
@@ -986,16 +988,21 @@ void CPU::restore_interrupt_state() {
 
 // Invoke a stdlib function with the stdlib native ABI:
 //   rdi/rsi/rdx/rcx = args, r14 = ABI block, r15 = VM memory base, rax = ret
-// The register-asm vars pin r14/r15; the callee preserves them (SysV).
+// The register-asm locals pin r14/r15 to those exact registers; GCC must not
+// also allocate the free "r" constraint on fn to either of them, so [fn] is
+// loaded immediately before the asm and the asm vars are true hard-register
+// bindings (a register-asm variable used as an operand reserves its register
+// from general allocation in the same statement).
 static uint64_t call_extern_shim(void* fn, void* abi_block, void* mem_base,
                                  uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
+    uint64_t ret;
     register void* r14_in __asm__("r14") = abi_block;
     register void* r15_in __asm__("r15") = mem_base;
-    uint64_t ret;
     __asm__ volatile(
         "call *%[fn]"
         : "=a"(ret)
-        : [fn] "r"(fn), "D"(a0), "S"(a1), "d"(a2), "c"(a3), "r"(r14_in), "r"(r15_in)
+        : [fn] "r"(fn), "D"(a0), "S"(a1), "d"(a2), "c"(a3),
+          "r"(r14_in), "r"(r15_in)
         : "r8", "r9", "r10", "r11", "memory");
     return ret;
 }
@@ -1865,6 +1872,40 @@ void CPU::handle_syscall(bool& running) {
             } else {
                 result = -1;
             }
+            break;
+        }
+
+        case Syscall::SYS_GFX_OPEN: {
+            // arg1 = width, arg2 = height → RAX = fb handle (1), or -1
+            // The framebuffer lives in VM memory: the device returns a
+            // handle and the caller allocates w*h*4 bytes from the heap.
+            if (!gfx_device_) { result = -1; break; }
+            const uint64_t handle = gfx_device_->open(
+                static_cast<uint32_t>(arg1), static_cast<uint32_t>(arg2));
+            result = handle != 0 ? static_cast<long>(handle) : -1L;
+            break;
+        }
+
+        case Syscall::SYS_GFX_PRESENT: {
+            // arg1 = framebuffer VM address; validate fully before the copy
+            const uint64_t fb = arg1;
+            if (!gfx_device_ || !gfx_device_->is_open()) { result = -1; break; }
+            const size_t fb_bytes = static_cast<size_t>(gfx_device_->width()) *
+                                    gfx_device_->height() * 4;
+            if (!validate_buffer(fb, fb_bytes, memory.size())) { result = -1; break; }
+            result = gfx_device_->present(
+                std::vector<uint8_t>(memory.begin() + fb, memory.begin() + fb + fb_bytes));
+            break;
+        }
+
+        case Syscall::SYS_GFX_POLL: {
+            // → 0 no event, 1 quit, (keysym << 8) | 2 key press
+            result = gfx_device_ ? static_cast<long>(gfx_device_->poll_event()) : 1L;
+            break;
+        }
+
+        case Syscall::SYS_GFX_CLOSE: {
+            result = gfx_device_ ? gfx_device_->close() : -1;
             break;
         }
 

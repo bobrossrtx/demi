@@ -193,6 +193,22 @@ library.
 | `file.exists(path)` → i32 | DASM lib | ✅ | access(2) |
 | `file.size(path)` → i32 | DASM lib | ✅ | stat(2) |
 
+### 8. gfx — shipped 2026-12-01
+
+Window control lives in the `gfx.*` compiler intrinsics (GFX syscalls
+218-221, VM mode only); the drawing primitives below only touch VM memory
+and work in VM and native builds. See `docs/usage/GFX.md`.
+
+| Function | Tier | Status | Notes |
+|----------|------|--------|-------|
+| `gfx.open(w, h)` → handle | VM syscall | ✅ | X11 window, lazy connect, -1 headless |
+| `gfx.present(fb)` → 0/-1 | VM syscall | ✅ | one XPutImage blit per call |
+| `gfx.poll()` → event | VM syscall | ✅ | 0 none, 1 quit, keysym<<8\|2 key |
+| `gfx.close()` → 0/-1 | VM syscall | ✅ | |
+| `gfx.state_init/set_fg/set_bg/get_fg/color` | DASM lib | ✅ | 20-byte state block |
+| `gfx.px/clear/hline/vline` | DASM lib | ✅ | bounds-clipped VM-memory writes |
+| `gfx.font_char/font_str` | DASM lib | ✅ | public-domain 8x8 font, ASCII 32..126 |
+
 ## Roadmap
 
 ### Phase 1 — Done
@@ -214,6 +230,9 @@ library.
 
 ### Phase 3 — Later
 - [x] ✅ `file.*` module (raw-syscall DASM wrappers, shipped 2026-11-30)
+- [x] ✅ `gfx` module + virtual display (GfxDevice on port 0x10, GFX syscalls
+      218-221, `gfx.*` compiler intrinsics, 2D drawing + 8x8 font — see
+      `docs/usage/GFX.md`, shipped 2026-12-01)
 - [ ] `math.sqrt_f` / float support across the ABI (FPU stack in the shim)
 - [ ] `sys.argc` / `sys.argv`
 - [ ] `console.read_line`/`read_i32` honor the engine's `stdin_hook_`

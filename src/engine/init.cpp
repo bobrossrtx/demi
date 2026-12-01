@@ -34,5 +34,11 @@ void initialize_devices(CPU* cpu) {
             "Timer device wired to CPU interrupt controller", Logging::DebugLevel::INFO);
     }
 
+    // Virtual display on port 0x10 — lazily connects to X11 on first open
+    auto gfx = DeviceFactory::createGfxDevice(0x10);
+    if (cpu) {
+        cpu->set_gfx_device(gfx.get());
+    }
+
     Logging::DebugHandler::instance().report(Logging::DebugCategory::IO_DEVICE, "Device system initialized with standard and storage devices", Logging::DebugLevel::INFO);
 }

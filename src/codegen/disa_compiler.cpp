@@ -2791,6 +2791,7 @@ void DISAToX86Compiler::emit_int80_runtime() {
     auto label_array_len = encoder.create_label();
     auto label_sys_alloc = encoder.create_label();
     auto label_format_f32 = encoder.create_label();
+    auto label_gfx_unsupported = encoder.create_label();
     encoder.emit_cmp_reg_imm32(X86Register::R11, 217);
     encoder.emit_jz_label(label_format_f32);
     encoder.emit_cmp_reg_imm32(X86Register::R11, 207);
@@ -2805,7 +2806,20 @@ void DISAToX86Compiler::emit_int80_runtime() {
     encoder.emit_jz_label(label_array_len);
     encoder.emit_cmp_reg_imm32(X86Register::R11, 200);
     encoder.emit_jz_label(label_sys_alloc);
+    // GFX syscalls (218-221): VM-only (the GfxDevice lives in the engine).
+    // A native build draws into the memory buffer but cannot open a
+    // window — return -1 so gfx.open/present report failure and poll
+    // reports quit instead of leaking -ENOSYS.
+    encoder.emit_cmp_reg_imm32(X86Register::R11, 221);
+    encoder.emit_jnc_label(label_gfx_unsupported);
+    encoder.emit_cmp_reg_imm32(X86Register::R11, 218);
+    encoder.emit_jnc_label(label_gfx_unsupported);
     encoder.emit_mov_reg_imm32(X86Register::RAX, -38); // -ENOSYS
+    encoder.emit_mov_mem_reg(X86Register::R10, arg_slot_offset(0), X86Register::RAX);
+    encoder.emit_jmp_label(label_done);
+
+    encoder.bind_label(label_gfx_unsupported);
+    encoder.emit_mov_reg_imm32(X86Register::RAX, -1);
     encoder.emit_mov_mem_reg(X86Register::R10, arg_slot_offset(0), X86Register::RAX);
     encoder.emit_jmp_label(label_done);
 
