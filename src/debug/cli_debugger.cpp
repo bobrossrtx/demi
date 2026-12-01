@@ -608,16 +608,17 @@ void CliDebugger::cmd_help() {
     std::cout <<
         "Execution:\n"
         "  run (r)            restart the program from the entry point\n"
-        "  continue (c)       run until breakpoint or HALT\n"
+        "  continue (c)       run until breakpoint/watchpoint or HALT\n"
         "  step (s) [N]       execute N instructions (default 1)\n"
         "  next (n)           step over CALL\n"
         "  finish (fin)       run until the current function returns\n"
         "  until ADDR         run until address ADDR\n"
         "Breakpoints:\n"
         "  break (b) A [if R==V]  breakpoint at address/label; optional condition\n"
-        "  delete (d) ID|all  delete one or all breakpoints\n"
-        "  enable|disable ID  toggle a breakpoint\n"
-        "  info breakpoints   list breakpoints\n"
+        "  watch A [LEN]      stop when bytes at ADDR (default 1 byte) change\n"
+        "  delete (d) ID|all  delete one or all breakpoints/watchpoints\n"
+        "  enable|disable ID  toggle a breakpoint or watchpoint\n"
+        "  info breakpoints|watchpoints\n"
         "Inspection:\n"
         "  info registers|flags\n"
         "  print (p) REG      read a register (RAX..R15, PC, SP, FLAGS)\n"
@@ -803,7 +804,8 @@ void CliDebugger::print_breakpoint_line(const Breakpoint& bp) const {
 void CliDebugger::cmd_delete(const std::string& args) {
     if (args == "all") {
         breakpoints_.clear();
-        std::cout << "All breakpoints deleted.\n";
+        watchpoints_.clear();
+        std::cout << "All breakpoints and watchpoints deleted.\n";
         return;
     }
     int id = -1;
@@ -815,7 +817,14 @@ void CliDebugger::cmd_delete(const std::string& args) {
             return;
         }
     }
-    std::cout << "No breakpoint " << args << ".\n";
+    for (auto it = watchpoints_.begin(); it != watchpoints_.end(); ++it) {
+        if (it->id == id) {
+            watchpoints_.erase(it);
+            std::cout << "Watchpoint " << id << " deleted.\n";
+            return;
+        }
+    }
+    std::cout << "No breakpoint or watchpoint " << args << ".\n";
 }
 
 void CliDebugger::cmd_enable_disable(const std::string& args, bool enable) {
@@ -828,7 +837,15 @@ void CliDebugger::cmd_enable_disable(const std::string& args, bool enable) {
             return;
         }
     }
-    std::cout << "No breakpoint " << args << ".\n";
+    for (auto& wp : watchpoints_) {
+        if (wp.id == id) {
+            wp.enabled = enable;
+            if (enable) watch_refresh(wp);  // resync shadow after re-enable
+            std::cout << "Watchpoint " << id << (enable ? " enabled" : " disabled") << ".\n";
+            return;
+        }
+    }
+    std::cout << "No breakpoint or watchpoint " << args << ".\n";
 }
 
 void CliDebugger::cmd_info(const std::string& args) {
