@@ -659,6 +659,18 @@ BackendArtifact X86Backend::emit(const IRProgram& program_in) {
     }
 
     if (mode_ == X86BackendMode::X86_32) {
+        // The emitted .text layout is the ground truth: every text
+        // symbol's offset must be its EMISSION byte offset before the
+        // object writer bakes it into the symtab. The estimate-based
+        // offsets desync once any instruction's emitted size differs
+        // from the sizing pass (e.g. auto frame prologues), and every
+        // later PC32 relocation then lands off by the drift.
+        for (auto& sym : adjusted_program.symbols) {
+            if (!sym.defined || sym.section != IRSectionKind::Text) continue;
+            auto it = artifact.symbol_offsets.find(sym.name);
+            if (it != artifact.symbol_offsets.end())
+                sym.offset = it->second;
+        }
         ELF32ObjectWriter writer;
         artifact.bytes = writer.write_object(adjusted_program, artifact.errors, &text_bytes, &text_relocations);
         return artifact;

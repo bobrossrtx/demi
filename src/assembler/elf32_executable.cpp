@@ -163,6 +163,11 @@ std::vector<uint8_t> make_elf32_executable(
 
                 auto it = sym_vaddrs.find(sname);
                 uint32_t S = (it != sym_vaddrs.end()) ? it->second : s_value;
+                if (getenv("DASM_RELOC_DEBUG"))
+                    fprintf(stderr, "[reloc] %s type=%u site=%#x S=%#x addend_inplace=%#x\n",
+                            sname.c_str(), rel_type, r_offset, S,
+                            (r_offset + 4 <= section.size())
+                                ? r32(section, r_offset) : 0);
 
                 // REL (not RELA) i386 relocations carry the addend in-place
                 // at the relocation site (e.g. the disp32 of `MOV EBX,
