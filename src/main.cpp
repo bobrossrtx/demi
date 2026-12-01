@@ -2130,7 +2130,23 @@ public:
             }
 
             flush_diagnostics();
-            cpu.execute(result.bytecode, 0, static_cast<size_t>(Config::max_steps));
+            if (Config::debug_cli) {
+                DemiDebug::DebuggerOptions dbg_options;
+                dbg_options.entry_address = 0;
+                for (const auto& [name, offset] : result.symbol_offsets) {
+                    dbg_options.symbols.emplace_back(name, offset);
+                }
+                if (Config::sandbox_enabled) {
+                    dbg_options.sandbox = true;
+                    dbg_options.allow_read = Config::allow_read;
+                    dbg_options.allow_write = Config::allow_write;
+                    dbg_options.allow_exec = Config::allow_exec;
+                    dbg_options.allow_ioctl = Config::allow_ioctl;
+                }
+                DemiDebug::run_cli_debugger(result.bytecode, dbg_options);
+            } else {
+                cpu.execute(result.bytecode, 0, static_cast<size_t>(Config::max_steps));
+            }
             return;
         }
 

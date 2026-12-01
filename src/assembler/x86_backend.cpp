@@ -2310,8 +2310,17 @@ EncodedInstructionResult X86Backend::encode_instruction(
         if (!reg) { errors.push_back("bad register in " + inst.mnemonic); return result; }
         const uint8_t subcode = mnemonic == "SHL" ? 0xE0 : 0xE8;
 
+        // Operand size follows the named register: R9D is a 32-bit shift,
+        // R9 a 64-bit one. The register NUMBER needs REX.B when >= 8 —
+        // masking it with & 0x7 silently encoded R9D as ECX.
+        const int opsize = operand_size_from_reg(
+            std::get<IRRegisterOperand>(inst.operands[0].value).name);
+        const bool is64 = (opsize == 64);
+        if (is64 || *reg >= 8) {
+            result.bytes.push_back(compute_rex(is64, std::nullopt, *reg));
+        }
+
         if (inst.operands[1].kind == IROperandKind::Immediate) {
-            if (is_64bit_mode()) result.bytes.push_back(0x48);
             result.bytes.push_back(0xC1);
             result.bytes.push_back(static_cast<uint8_t>(subcode | (*reg & 0x7)));
             result.bytes.push_back(static_cast<uint8_t>(std::get<IRImmediateOperand>(inst.operands[1].value).value & 0xFF));
@@ -2321,7 +2330,6 @@ EncodedInstructionResult X86Backend::encode_instruction(
         if (inst.operands[1].kind == IROperandKind::Register) {
             const auto cl = encode_register_id(std::get<IRRegisterOperand>(inst.operands[1].value).name);
             if (!cl || *cl != 1) { errors.push_back("x86 backend only supports ECX register for variable shift"); return result; }
-            if (is_64bit_mode()) result.bytes.push_back(0x48);
             result.bytes.push_back(0xD3);
             result.bytes.push_back(static_cast<uint8_t>(subcode | (*reg & 0x7)));
             return result;
@@ -2330,7 +2338,6 @@ EncodedInstructionResult X86Backend::encode_instruction(
         if (inst.operands[1].kind == IROperandKind::Symbol) {
             const auto& name = std::get<IRSymbolOperand>(inst.operands[1].value).name;
             if (upper_copy(name) != "CL") { errors.push_back("x86 backend only supports CL for variable shift"); return result; }
-            if (is_64bit_mode()) result.bytes.push_back(0x48);
             result.bytes.push_back(0xD3);
             result.bytes.push_back(static_cast<uint8_t>(subcode | (*reg & 0x7)));
             return result;
