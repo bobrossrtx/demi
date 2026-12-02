@@ -23,7 +23,7 @@ pub fn main() -> i32 {
     Gfx.state_init(st, fb, 320, 240);
 
     if gfx.open(320, 240) == -1 {
-        Console.println("no display (headless or native build)");
+        Console.println("no display (headless or libX11 unavailable)");
         return 1;
     }
 
@@ -88,11 +88,22 @@ clip rect.
 | `gfx.poll()` | 220 | 0 no event, 1 quit (window closed), `(keysym << 8) \| 2` key press |
 | `gfx.close()` | 221 | 0, or -1 if no window was open |
 
-These are compiler intrinsics (like `sys.*`) — no `#include` needed. They are
-**VM-mode only**: native builds (`-o`) emit a stub that returns -1/quit, so
-`gfx.open` failing is the documented signal to fall back (the demo does
-exactly that). Drawing routines still run natively — only the window is
-engine-side.
+These are compiler intrinsics (like `sys.*`) — no `#include` needed. The
+dispatch depends on the target:
+
+- **VM mode**: INT 0x80 vectors 218–221, serviced by the engine's virtual
+  display (the table above).
+- **Native builds** (`-o`): routed to the stdlib's `gfx_win_*` X11 bindings
+  (`stdlib/src/gfx/win.asm`), which `dlopen` libX11 at runtime. Requires the
+  program to `#include Gfx = <stdlib.gfx>;` — without it the native runtime
+  keeps the -1/quit stubs (the same "no display" signal as VM mode without
+  X). `gfx.present` takes `(fb, w, h)`; the VM handler reads only `fb`, the
+  native binding needs the dimensions. A native `gfx.open` returns -1 when
+  libX11 or the display is unavailable, so the same fallback pattern works
+  in both modes.
+
+Drawing routines run natively in both modes; only the window plumbing
+differs.
 
 The X11 connection is lazy: opening a display happens on the first
 `gfx.open`. There is no background thread; X11 events are pumped inside

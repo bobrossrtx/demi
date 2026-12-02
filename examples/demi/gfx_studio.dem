@@ -4,7 +4,7 @@
 // 2x-scaled view of the image plus console text into a 160x120
 // framebuffer and presents it in a window. Headless-safe: the image
 // round-trip runs before the window opens, and the window block is
-// skipped when gfx.open returns -1 (headless/native).
+// skipped when gfx.open returns -1 (no X11 display).
 //
 // Expected Output (console, any environment):
 //   info: 0
@@ -103,7 +103,7 @@ pub fn main() -> i32 {
     Gfx.con_putc(st, 105);  // i
 
     if gfx.open(W, H) != -1 {
-        gfx.present(fb);
+        gfx.present(fb, W, H);
         let ev = gfx.poll();
         while ev == 0 {
             ev = gfx.poll();

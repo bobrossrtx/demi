@@ -2186,6 +2186,39 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                         // register shape as sys.*: syscall number in R0,
                         // args in R1-R3 (RBX/RCX/RDX), INT 0x80.
                         if (obj == "gfx" && method == "open") {
+                            // Native target: route to the stdlib's
+                            // gfx_win_open X11 binding when the program
+                            // includes <stdlib.gfx> (the INT 0x80 GFX
+                            // vectors are VM-only — the engine owns the
+                            // virtual display there). Without the
+                            // include the extern doesn't exist; keep the
+                            // VM intrinsic, which the native runtime
+                            // answers with -1.
+                            const int win_open_id =
+                                is_native_target() ? find_extern_by_symbol("gfx_win_open") : -1;
+                            if (win_open_id >= 0) {
+                                std::vector<int> live_regs = collect_saved_regs();
+                                for (int reg : live_regs) {
+                                    emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
+                                }
+                                int w_reg = alloc_temp(), h_reg = alloc_temp();
+                                if (expr.args.size() >= 2) {
+                                    generate_expr(*expr.args[0], w_reg);
+                                    generate_expr(*expr.args[1], h_reg);
+                                } else {
+                                    emit_load_imm(w_reg, 0);
+                                    emit_load_imm(h_reg, 0);
+                                }
+                                emit_opcode(OP_MOV); emit_byte(0); emit_byte(static_cast<uint8_t>(w_reg));
+                                emit_opcode(OP_MOV); emit_byte(1); emit_byte(static_cast<uint8_t>(h_reg));
+                                emit_load_imm(6, static_cast<uint32_t>(win_open_id));  // R6 = id
+                                emit_opcode(0xCD); emit_byte(0x81);                    // INT 0x81
+                                for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
+                                    emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                                }
+                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                break;
+                            }
                             // gfx.open(w, h) — SYS_GFX_OPEN(218).
                             // INT 0x80 ABI: arg1 = RBX (VM R3),
                             // arg2 = RCX (VM R1), arg3 = RDX (VM R2).
@@ -2205,6 +2238,41 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             break;
                         }
                         if (obj == "gfx" && method == "present") {
+                            // Native: gfx_win_present(fb, w, h). The VM
+                            // intrinsic takes (fb) alone (the engine's
+                            // device knows the dimensions); the X11
+                            // binding needs them explicitly, so the
+                            // native route also accepts the 3-arg form.
+                            // A 1-arg native call keeps the VM shape and
+                            // passes the buffer unchecked only when the
+                            // window's recorded size is unknown — route
+                            // 1-arg calls to the binding with the
+                            // recorded window size? The binding validates
+                            // against it and fails closed, so keep 1-arg
+                            // native calls on the VM path (which the
+                            // native runtime answers with -ENOSYS).
+                            const int win_present_id =
+                                is_native_target() ? find_extern_by_symbol("gfx_win_present") : -1;
+                            if (win_present_id >= 0 && expr.args.size() >= 3) {
+                                std::vector<int> live_regs = collect_saved_regs();
+                                for (int reg : live_regs) {
+                                    emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
+                                }
+                                int fb_reg = alloc_temp(), w_reg = alloc_temp(), h_reg = alloc_temp();
+                                generate_expr(*expr.args[0], fb_reg);
+                                generate_expr(*expr.args[1], w_reg);
+                                generate_expr(*expr.args[2], h_reg);
+                                emit_opcode(OP_MOV); emit_byte(0); emit_byte(static_cast<uint8_t>(fb_reg));
+                                emit_opcode(OP_MOV); emit_byte(1); emit_byte(static_cast<uint8_t>(w_reg));
+                                emit_opcode(OP_MOV); emit_byte(2); emit_byte(static_cast<uint8_t>(h_reg));
+                                emit_load_imm(6, static_cast<uint32_t>(win_present_id));  // R6 = id
+                                emit_opcode(0xCD); emit_byte(0x81);                       // INT 0x81
+                                for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
+                                    emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                                }
+                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                break;
+                            }
                             // gfx.present(fb) — SYS_GFX_PRESENT(219)
                             int fb_reg = alloc_temp();
                             if (!expr.args.empty()) generate_expr(*expr.args[0], fb_reg);
@@ -2216,6 +2284,22 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             break;
                         }
                         if (obj == "gfx" && method == "poll") {
+                            // Native: gfx_win_poll() — X11 event pump.
+                            const int win_poll_id =
+                                is_native_target() ? find_extern_by_symbol("gfx_win_poll") : -1;
+                            if (win_poll_id >= 0) {
+                                std::vector<int> live_regs = collect_saved_regs();
+                                for (int reg : live_regs) {
+                                    emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
+                                }
+                                emit_load_imm(6, static_cast<uint32_t>(win_poll_id));  // R6 = id
+                                emit_opcode(0xCD); emit_byte(0x81);                    // INT 0x81
+                                for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
+                                    emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                                }
+                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                break;
+                            }
                             // gfx.poll() or gfx.poll(state_vm) —
                             // SYS_GFX_POLL(220). With the state arg:
                             // R3 (RBX) = state address; the handler
@@ -2231,6 +2315,22 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             break;
                         }
                         if (obj == "gfx" && method == "close") {
+                            // Native: gfx_win_close().
+                            const int win_close_id =
+                                is_native_target() ? find_extern_by_symbol("gfx_win_close") : -1;
+                            if (win_close_id >= 0) {
+                                std::vector<int> live_regs = collect_saved_regs();
+                                for (int reg : live_regs) {
+                                    emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
+                                }
+                                emit_load_imm(6, static_cast<uint32_t>(win_close_id));  // R6 = id
+                                emit_opcode(0xCD); emit_byte(0x81);                     // INT 0x81
+                                for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
+                                    emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                                }
+                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                break;
+                            }
                             // gfx.close() — SYS_GFX_CLOSE(221)
                             emit_load_imm(0, 221);
                             emit_opcode(0xCD); emit_byte(0x80);

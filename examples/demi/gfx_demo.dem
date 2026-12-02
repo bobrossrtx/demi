@@ -9,9 +9,9 @@
 //   gfx: closed (quit)
 //
 // Requires an X11 display (use xvfb-run -a for headless runs). The gfx.*
-// window calls are compiler intrinsics — VM mode only; native builds
-// (demi-engine -A gfx_demo.dem -o gfx_demo) return -1 from gfx.open and
-// exit with the "no window" message.
+// window calls are compiler intrinsics: VM mode drives the engine's
+// virtual display, native builds route to the stdlib's gfx_win_* X11
+// bindings (dlopen libX11) — both open a real window.
 
 #include Gfx = <stdlib.gfx>;
 #include Console = <stdlib.io>;
@@ -79,7 +79,7 @@ pub fn main() -> i32 {
     Gfx.clear(st);
     fill_gradient(st);
     draw_frame(st);
-    gfx.present(fb);
+    gfx.present(fb, W, H);
 
     // Run until the window is closed. poll() returns 0 = no event,
     // 1 = quit (window closed), (keysym << 8) | 2 = key press — only

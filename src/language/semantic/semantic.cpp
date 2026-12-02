@@ -483,9 +483,12 @@ void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
         {"array.set", {{"arr", "i", "val"}, "void"}},
         {"array.len", {{"arr"}, "i32"}},
         // Virtual display (GFX syscalls 218-221; VM mode only — native
-        // builds return -1/quit and draw into a plain memory buffer).
+        // builds route gfx.open/present/poll/close to the stdlib's
+        // gfx_win_* X11 bindings when <stdlib.gfx> is included).
+        // present takes (fb, w, h): the VM handler reads only fb, the
+        // X11 binding needs the dimensions.
         {"gfx.open", {{"w", "h"}, "i32"}},
-        {"gfx.present", {{"fb"}, "i32"}},
+        {"gfx.present", {{"fb", "w", "h"}, "i32"}},
         {"gfx.poll", {{}, "i32"}},
         {"gfx.close", {{}, "i32"}},
     };
