@@ -271,6 +271,11 @@ std::optional<ExternLibrary> build_extern_library(
             int32_t value = static_cast<int32_t>(
                 static_cast<int64_t>(*s_base) + static_cast<int64_t>(s.value) +
                 r_addend - static_cast<int64_t>(site));
+            if (std::getenv("DABI reloc_DEBUG")) {}
+            if (std::getenv("DEMI_LINK_DEBUG") && s.name.find("gfx_win_fn") != std::string::npos)
+                std::cerr << "[blob-reloc] " << s.name << " s_base=" << *s_base
+                          << " s.value=" << s.value << " addend=" << r_addend
+                          << " site=" << site << " value=" << value << std::endl;
             for (int b = 0; b < 4; ++b) {
                 lib.blob[site + b] = static_cast<uint8_t>((static_cast<uint32_t>(value) >> (b * 8)) & 0xFF);
             }
