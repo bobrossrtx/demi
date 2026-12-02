@@ -160,12 +160,14 @@ image_ii_type_ok:
     JZ image_ii_unsup
     MOV RBX, [RBP-8]         ; out_vm
     ADD RBX, R15             ; out host
-    ; header lives at [RBP-56]; fields at +8/+10/+12 of the header
-    MOVZX EAX, word [RBX-48] ; w
+    ; header lives at [RBP-56]; fields at +8/+10/+12 of the header.
+    ; RBX now = the out host; keep a header pointer in RDI.
+    LEA RDI, [RBP-56]
+    MOVZX EAX, word [RDI+8]  ; w
     MOV [RBX], EAX
-    MOVZX EAX, word [RBX-46] ; h
+    MOVZX EAX, word [RDI+10] ; h
     MOV [RBX+4], EAX
-    MOVZX EAX, word [RBX-44] ; bpp
+    MOVZX EAX, word [RDI+12] ; bpp
     SHR EAX, 3
     MOV [RBX+8], EAX
     XOR EAX, EAX
