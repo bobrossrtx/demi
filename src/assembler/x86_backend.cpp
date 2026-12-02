@@ -1578,7 +1578,6 @@ EncodedInstructionResult X86Backend::encode_instruction(
                 return result;
             }
 
-            warn_unsized_memory(std::get<IRMemoryOperand>(dst.value), "MOV [mem], reg");
 
             int opsize = operand_size_from_reg(std::get<IRRegisterOperand>(src.value).name);
             // Explicit qualifier wins; see the MOV reg, [mem] branch above.
@@ -1861,7 +1860,6 @@ EncodedInstructionResult X86Backend::encode_instruction(
                 errors.push_back("x86 backend does not support that register in ADD [mem], reg");
                 return result;
             }
-            warn_unsized_memory(std::get<IRMemoryOperand>(dst.value), "ADD [mem], reg");
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), *src_reg, 0x01, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
             adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
@@ -1890,7 +1888,6 @@ EncodedInstructionResult X86Backend::encode_instruction(
                 errors.push_back("x86 backend does not support that register in ADD reg, [mem]");
                 return result;
             }
-            warn_unsized_memory(std::get<IRMemoryOperand>(src.value), "ADD reg, [mem]");
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(src.value), *dst_reg, 0x03, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
             adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
@@ -1936,7 +1933,6 @@ EncodedInstructionResult X86Backend::encode_instruction(
         if (dst.kind == IROperandKind::Memory && src.kind == IROperandKind::Register) {
             const auto src_reg = encode_register_id(std::get<IRRegisterOperand>(src.value).name);
             if (!src_reg) { errors.push_back("bad src register in SUB [mem], reg"); return result; }
-            warn_unsized_memory(std::get<IRMemoryOperand>(dst.value), "SUB [mem], reg");
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(dst.value), *src_reg, 0x29, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
             adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
@@ -1965,7 +1961,6 @@ EncodedInstructionResult X86Backend::encode_instruction(
                 errors.push_back("x86 backend does not support that register in SUB reg, [mem]");
                 return result;
             }
-            warn_unsized_memory(std::get<IRMemoryOperand>(src.value), "SUB reg, [mem]");
             const auto encoded_mem = encode_memory_operand32(std::get<IRMemoryOperand>(src.value), *dst_reg, 0x2B, is_64bit_mode(), errors);
             if (!errors.empty()) return result;
             adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());

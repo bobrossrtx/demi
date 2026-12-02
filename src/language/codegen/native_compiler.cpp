@@ -183,16 +183,27 @@ std::optional<ExternLibrary> build_extern_library(
         syms[i].name = name_off ? read_str(strsec, name_off) : "";
     }
 
-    // --- Blob layout: PROGBITS sections in section order, 16-byte aligned ---
+    // --- Blob layout: loadable sections in section order, 16-byte aligned ---
     // Metadata tables (.symtab, .strtab, .shstrtab, .rela*) are skipped.
+    // .bss (NOBITS) is included as zero space: DASM puts library scratch
+    // (gfx_font_reg, stdlib_numbuf) there, and code references it, so
+    // symbols and relocations must resolve against it.
     struct BlobPart { uint16_t sec_idx; uint64_t blob_off; };
     std::vector<BlobPart> parts;
     uint64_t blob_size = 0;
     for (uint16_t i = 1; i < sections.size(); ++i) {
         const Section& s = sections[i];
-        if (s.type != 1 /* PROGBITS */ || s.size == 0 ||
-            s.name.rfind(".rela", 0) == 0 || s.name == ".symtab" ||
-            s.name == ".strtab" || s.name == ".shstrtab")
+        bool is_meta = s.name.rfind(".rela", 0) == 0 || s.name == ".symtab" ||
+                       s.name == ".strtab" || s.name == ".shstrtab";
+        if (is_meta) continue;
+        if (s.type == 8 /* NOBITS */) {
+            if (s.size == 0) continue;
+            uint64_t aligned = (blob_size + 15) & ~uint64_t{15};
+            parts.push_back({i, aligned});
+            blob_size = aligned + s.size;   // zero space, nothing to copy
+            continue;
+        }
+        if (s.type != 1 /* PROGBITS */ || s.size == 0)
             continue;
         uint64_t aligned = (blob_size + 15) & ~uint64_t{15};
         parts.push_back({i, aligned});

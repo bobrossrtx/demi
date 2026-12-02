@@ -139,6 +139,7 @@ gfx_vline_l1:
     SHL RAX, 2
     MOV [RBP-40], RAX        ; row stride
     MOV RCX, R10D
+    MOV RAX, [RBP-32]        ; pixel cursor (RAX was reused for the stride)
 gfx_vline_lp:
     MOV dword [RAX], ECX
     ADD RAX, [RBP-40]
