@@ -297,6 +297,11 @@ gfx_wo_syms_done:
     TEST RAX, RAX
     JZ gfx_wo_fail
     MOV [gfx_win_img], RAX
+    ; Byte order: the server reads ZPixmap rows in the opposite dword
+    ; byte order from our little-endian stores (verified empirically:
+    ; a 0x00FF0000-filled buffer rendered 0x000000FF on screen). The
+    ; present copy loop byteswaps each dword so the screen shows the
+    ; framebuffer's 0xRRGGBB colors exactly as the VM display does.
     ; XSelectInput(dpy, win, KeyPressMask|StructureNotifyMask = 0x20001)
     MOV RDI, RBX
     MOV RSI, [gfx_win_win]
@@ -359,6 +364,9 @@ gfx_win_present:
     JNE gfx_wp_fail
     ; copy fb (VM) -> mmap buffer, w*h dwords (w/h are dword globals —
     ; 32-bit loads; a 64-bit load folds the neighbouring field in)
+    ; src host: the fb lives in the mmap'd VM region — the .dem's
+    ; sys.alloc returns VM-space addresses (0x10000+) and the compiled
+    ; code resolves them as VM base + offset (R15 = the VM base).
     MOV RAX, RDI
     ADD RAX, R15             ; src host
     MOV RSI, [gfx_win_buf]   ; dst host
@@ -369,6 +377,7 @@ gfx_wp_copy:
     TEST RCX, RCX
     JZ gfx_wp_copied
     MOV EDI, [RAX]
+    BSWAP EDI                ; server reads ZPixmap dwords byte-swapped
     MOV [RSI], EDI
     ADD RAX, 4
     ADD RSI, 4
@@ -382,8 +391,11 @@ gfx_wp_copied:
     MOV RCX, [gfx_win_img]
     XOR R8, R8
     XOR R9, R9
-    PUSH dword [gfx_win_h]
-    PUSH dword [gfx_win_w]
+    ; Stack args are 8-byte slots per the SysV ABI — dword pushes would
+    ; leave the 4-arg block 16 bytes short and shift every slot XPutImage
+    ; reads (the earlier 'black rows' symptom).
+    PUSH qword [gfx_win_h]
+    PUSH qword [gfx_win_w]
     PUSH 0
     PUSH 0
     CALL [gfx_win_fn+64]

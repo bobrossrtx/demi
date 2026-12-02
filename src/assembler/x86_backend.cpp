@@ -2627,7 +2627,16 @@ EncodedInstructionResult X86Backend::encode_instruction(
         }
         const auto reg = encode_register_id(std::get<IRRegisterOperand>(inst.operands[0].value).name);
         if (!reg) { errors.push_back("bad register in BSWAP"); return result; }
-        if (is_64bit_mode()) result.bytes.push_back(0x48);
+        // BSWAP r32 = 0F C8+r with NO REX: a 64-bit BSWAP swaps all eight
+        // bytes, zeroing the upper four — a dword store of that result
+        // would write zeros (the black-window bug). REX.W only for true
+        // 64-bit names: RAX/RBX/RCX/RDX/RSI/RDI/RBP/RSP/R8-R15 (the
+        // 32-bit forms EAX..EDI and R8D..R15D get no REX).
+        {
+            const std::string n = std::get<IRRegisterOperand>(inst.operands[0].value).name;
+            const bool is64 = (n.rfind("E", 0) != 0) && (n.find('D') != n.size() - 1);
+            if (is_64bit_mode() && is64) result.bytes.push_back(0x48);
+        }
         result.bytes.push_back(0x0F); result.bytes.push_back(static_cast<uint8_t>(0xC8 | (*reg & 0x7)));
         return result;
     }
