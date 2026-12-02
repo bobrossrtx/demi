@@ -34,6 +34,8 @@ gfx_win_w:      .resb 4
 gfx_win_h:      .resb 4
 gfx_win_open_f: .resb 4
 gfx_win_pad:    .resb 4
+gfx_win_evt:    .resb 192  ; XEvent scratch for the expose wait
+gfx_win_exct:   .resb 4    ; expose-wait event budget counter
 gfx_win_fn:     .resb 128  ; resolved X11 function pointers (16 x 8B + spare)
 
 .data
@@ -316,6 +318,35 @@ gfx_wo_syms_done:
     MOV RDI, RBX
     MOV RSI, [gfx_win_win]
     CALL [gfx_win_fn+72]
+    ; Wait for the first Expose (max 64 events): mutter/Wayland
+    ; compositors redirect the window asynchronously and content drawn
+    ; between MapWindow and the compositor's first composite can be
+    ; lost. Expose = event type 12; other events are drained.
+    MOV RDI, RBX
+    CALL [gfx_win_fn+80]
+    MOV dword [gfx_win_exct], 64   ; event budget
+gfx_wo_expose:
+    MOV RDI, RBX
+    CALL [gfx_win_fn+88]     ; XPending
+    TEST RAX, RAX
+    JZ gfx_wo_expose_wait    ; none queued: block for one
+    MOV RDI, RBX
+    LEA RSI, [gfx_win_evt]
+    CALL [gfx_win_fn+96]     ; XNextEvent
+    CMP dword [gfx_win_evt], 12  ; event type == Expose?  (12)
+    JNE gfx_wo_expose_next
+    JMP gfx_wo_done
+gfx_wo_expose_next:
+    DEC dword [gfx_win_exct]
+    JNZ gfx_wo_expose
+    JMP gfx_wo_done
+gfx_wo_expose_wait:
+    MOV RDI, RBX
+    LEA RSI, [gfx_win_evt]
+    CALL [gfx_win_fn+96]     ; XNextEvent (blocks for the next event)
+    CMP dword [gfx_win_evt], 12
+    JNE gfx_wo_done
+gfx_wo_done:
     ; XFlush(dpy)
     MOV RDI, RBX
     CALL [gfx_win_fn+80]
