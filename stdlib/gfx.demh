@@ -76,4 +76,9 @@ namespace gfx {
     fn font_info(state: i32, slot: i32, out: i32) -> void;
     // Select the font used by font_char/font_str (0 = built-in 8x8).
     fn font_select(state: i32, slot: i32) -> i32;
+    // Copy a src_w x src_h region from the source framebuffer to this
+    // state's framebuffer at (0,0), clipped to the surface.
+    fn blit(state: i32, src_fb: i32, src_w: i32, src_h: i32) -> i32;
+    // Scroll the framebuffer contents by (dx, dy). Positive = right/down.
+    fn scroll(state: i32, dx: i32, dy: i32) -> void;
 }

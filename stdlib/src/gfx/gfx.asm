@@ -7,3 +7,4 @@
 .include "shapes.asm"
 .include "font.asm"
 .include "text.asm"
+.include "blit.asm"
