@@ -79,7 +79,7 @@ pub fn main() -> i32 {
     Gfx.clear(st);
     fill_gradient(st);
     draw_frame(st);
-    gfx.present(st);
+    gfx.present(fb);
 
     // Run until the window is closed. poll() returns 0 = no event,
     // 1 = quit (window closed), (keysym << 8) | 2 = key press — only

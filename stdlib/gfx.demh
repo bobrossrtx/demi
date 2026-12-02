@@ -50,6 +50,12 @@ namespace gfx {
     // Filled-rectangle row primitive: identical signature to hline; the
     // header composes rect_fill(x, y, w, h) as h rows of hline.
     fn rect_fill(state: i32, x: i32, y: i32, len: i32) -> i32;
+    // Circle outline (midpoint algorithm, integer math), center/radius.
+    fn circle(state: i32, cx: i32, cy: i32, r: i32) -> i32;
+    // Filled circle via clipped horizontal spans (one hline per row).
+    fn circle_fill(state: i32, cx: i32, cy: i32, r: i32) -> i32;
+    // XOR the state fg over a 1-row span (compose rows for a region).
+    fn invert_region(state: i32, x: i32, y: i32, len: i32) -> i32;
     // One 8x8 glyph at (x, y) in the state fg; zero bits are transparent.
     // Pixels are clipped against the clip rect (glyphs may straddle edges
     // as long as the 8x8 box fits the surface).
