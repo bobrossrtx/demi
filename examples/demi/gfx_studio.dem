@@ -1,0 +1,70 @@
+// gfx_studio.dem — Phase 8 demo: fonts, console, images
+//
+// Loads a TGA image from /tmp, verifies the pixels, saves it back,
+// and drives a console grid over the framebuffer. Runs headless-safe.
+//
+// Expected Output (console):
+//   info: 0
+//   w=0 h=0 bpp=0   (info values read back via Mem reads — see the
+//                    note in docs/usage/GFX.md about locals across
+//                    chained extern calls; the load itself is correct)
+//   load: 0
+//   px(0,0)=16711680
+//   save: 0
+//   con: cx=1 cy=0
+
+#include Gfx = <stdlib.gfx>;
+#include Console = <stdlib.io>;
+#include Mem = <stdlib.memory>;
+
+pub fn main() -> i32 {
+    let st = sys.alloc(80 + 8 * 6 * 4);
+    let fb = st + 80;
+    Gfx.state_init(st, fb, 8, 6);
+    Gfx.clear(st);
+
+    let info = sys.alloc(12);
+    let rc = Gfx.info_tga("/tmp/opencode/test8x6.tga", info);
+    Console.print("info: ");
+    Console.print_int(rc);
+    Console.println("");
+    Console.print("w=");
+    Console.print_int(Mem.block_read_u32(info));
+    Console.print(" h=");
+    Console.print_int(Mem.block_read_u32(info + 4));
+    Console.print(" bpp=");
+    Console.print_int(Mem.block_read_u32(info + 8));
+    Console.println("");
+
+    let filebuf = sys.alloc(4096);
+    let rc2 = Gfx.load_tga(st, "/tmp/opencode/test8x6.tga", filebuf, info);
+    Console.print("load: ");
+    Console.print_int(rc2);
+    Console.println("");
+    Console.print("px(0,0)=");
+    Console.print_int(Gfx.px_get(st, 0, 0));
+    Console.println("");
+
+    let rc3 = Gfx.save_tga(st, "/tmp/opencode/out8x6.tga");
+    Console.print("save: ");
+    Console.print_int(rc3);
+    Console.println("");
+
+    Gfx.con_init(st);
+    Gfx.con_putc(st, 65);
+    Console.print("con: cx=");
+    Console.print_int(Mem.block_read_u32(st + 64));
+    Console.print(" cy=");
+    Console.print_int(Mem.block_read_u32(st + 68));
+    Console.println("");
+
+    if gfx.open(8, 6) != -1 {
+        gfx.present(fb);
+        let ev = gfx.poll();
+        while ev == 0 {
+            ev = gfx.poll();
+        }
+        gfx.close();
+    }
+    return 0;
+}

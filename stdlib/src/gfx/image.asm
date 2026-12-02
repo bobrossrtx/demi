@@ -443,10 +443,10 @@ image_sv_hz_done:
     MOV RDI, 3
     IMUL RAX, RDI            ; w * 3
     ADD RAX, 15
-    MOV RDI, 16
-    ; align the scratch to 16
-    MOV R10, 0
-    AND RAX, 4294967280
+    ; align the scratch to 16 (shift-based: DASM misencodes AND with
+    ; a large imm32)
+    SHR RAX, 4
+    SHL RAX, 4
     SUB RSP, RAX             ; scratch at [RSP, RSP+w*3)
     MOV [RBP-128], RSP       ; scratch base (slot within the frame)
     MOV QWORD [RBP-56], 0    ; row = 0
@@ -499,13 +499,22 @@ image_sv_wdone:
     MOV RDI, 3
     IMUL RAX, RDI
     ADD RAX, 15
-    AND RAX, 4294967280
+    SHR RAX, 4
+    SHL RAX, 4
     ADD RSP, RAX
 image_sv_wdone:
     MOV RDI, [RBP-16]
     MOV RAX, 3
     SYSCALL
 image_sv_ok:
+    ; release the row scratch (w*3 rounded up to 16)
+    MOV RAX, [RBP-32]
+    MOV RDI, 3
+    IMUL RAX, RDI
+    ADD RAX, 15
+    SHR RAX, 4
+    SHL RAX, 4
+    ADD RSP, RAX
     XOR EAX, EAX
     ADD RSP, 256
     POP RBX
