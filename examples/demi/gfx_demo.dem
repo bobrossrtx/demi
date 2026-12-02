@@ -17,53 +17,54 @@
 #include Console = <stdlib.io>;
 #include Mem = <stdlib.memory>;
 
-// fb = 20-byte state block at fb+0, pixel data at fb+20 (one alloc)
-fn fill_gradient(fb: i32) {
+// st = 80-byte state block v2, pixel data at st+80 (one alloc)
+fn fill_gradient(st: i32) {
     let W = 320;
     let H = 240;
     // one hline per row: the same gradient at 240 extern calls instead of
     // 76800 px calls (each extern call costs an INT 0x81 round trip)
     let mut y = 0;
     while y < H {
-        Gfx.set_fg(fb, Gfx.color(255, y * 255 / H, 128));
-        Gfx.hline(fb, 0, y, W);
+        Gfx.set_fg(st, Gfx.color(255, y * 255 / H, 128));
+        Gfx.hline(st, 0, y, W);
         y = y + 1;
     }
 }
 
-fn draw_frame(fb: i32) {
+fn draw_frame(st: i32) {
     let W = 320;
     let H = 240;
     // white foreground for the frame and title
-    Gfx.set_fg(fb, 0xFFFFFF);
+    Gfx.set_fg(st, 0xFFFFFF);
     // border: two hlines + two vlines
-    Gfx.hline(fb, 0, 0, W);
-    Gfx.hline(fb, 0, H - 1, W);
-    Gfx.vline(fb, 0, 0, H);
-    Gfx.vline(fb, W - 1, 0, H);
+    Gfx.hline(st, 0, 0, W);
+    Gfx.hline(st, 0, H - 1, W);
+    Gfx.vline(st, 0, 0, H);
+    Gfx.vline(st, W - 1, 0, H);
 
     // dark bar behind the title: rows 108..124
-    Gfx.set_fg(fb, 0x202040);
+    Gfx.set_fg(st, 0x202040);
     let mut y = 108;
     while y < 124 {
-        Gfx.hline(fb, 24, y, W - 48);
+        Gfx.hline(st, 24, y, W - 48);
         y = y + 1;
     }
 
     // centered title, 8px per char
-    Gfx.set_fg(fb, 0xFFFFFF);
-    Gfx.font_str(fb, 24, 112, "DemiEngine GFX");
+    Gfx.set_fg(st, 0xFFFFFF);
+    Gfx.font_str(st, 24, 112, "DemiEngine GFX");
 }
 
 pub fn main() -> i32 {
     let W = 320;
     let H = 240;
-    let fb = sys.alloc(20 + W * H * 4);
-    if fb == -1 {
+    let st = sys.alloc(80 + W * H * 4);  // state block v2 = 80 bytes
+    let fb = st + 80;
+    if st == -1 {
         Console.println("gfx: alloc failed");
         return 1;
     }
-    Gfx.state_init(fb, fb + 20, W, H);
+    Gfx.state_init(st, fb, W, H);
 
     if gfx.open(W, H) == -1 {
         Console.println("gfx: no window (headless or native build)");
@@ -75,10 +76,10 @@ pub fn main() -> i32 {
     Console.print_int(H);
     Console.println(" window");
 
-    Gfx.clear(fb);
-    fill_gradient(fb);
-    draw_frame(fb);
-    gfx.present(fb);
+    Gfx.clear(st);
+    fill_gradient(st);
+    draw_frame(st);
+    gfx.present(st);
 
     // Run until the window is closed. poll() returns 0 = no event,
     // 1 = quit (window closed), (keysym << 8) | 2 = key press — only

@@ -1,17 +1,15 @@
-// gfx/draw.demh — module stdlib.gfx.draw
-// Implemented in stdlib/src/gfx/draw.asm, exported by libdemi_stdlib.so.
+// stdlib.gfx — 2D graphics engine
+// Including <stdlib.gfx> exposes the drawing API. Window control
+// (gfx.open/present/poll/close) is always available as compiler
+// intrinsics — no include needed.
 //
-// 2D drawing over a 32-bit framebuffer in VM memory. The state block is
-// 20 bytes: [0] fb address, [4] width, [8] height, [12] fg, [16] bg.
-// Allocate it alongside the framebuffer (sys.alloc(20)) and hand it to
-// every routine; it saves the 4-argument ABI from five-arg signatures.
-//
-// Window control is NOT here: gfx.open/present/poll/close are compiler
-// intrinsics (GFX syscalls), available in VM mode without any include.
-// Draw routines below work in both VM and native modes.
+// State block v2: 80 bytes (see docs/usage/GFX.md for the field map).
+// state_init fills magic, fb, size, colors, clip = full surface, and
+// zeroes the font/input/reserved fields.
 
 namespace gfx {
-    // Initialize a 20-byte state block: fb address, size, white fg, black bg.
+    // Initialize an 80-byte state block v2. The block must be zeroed or
+    // freshly allocated; state_init writes every field.
     fn state_init(state: i32, fb: i32, w: i32, h: i32) -> void;
     // Set the foreground (draw) color, 0xRRGGBB.
     fn set_fg(state: i32, color: i32) -> void;
@@ -19,23 +17,47 @@ namespace gfx {
     fn set_bg(state: i32, color: i32) -> void;
     // The current foreground color.
     fn get_fg(state: i32) -> i32;
+    // The current background color.
+    fn get_bg(state: i32) -> i32;
     // Pack three 8-bit channels into 0xRRGGBB.
     fn color(r: i32, g: i32, b: i32) -> i32;
-    // One pixel at (x, y). color < 0 means the state fg. Out-of-range
-    // pixels are skipped and return -1.
+    // Set the clip rect. All primitives draw only inside it. This entry
+    // sets x/y/w; the height rides in a second call (4-arg ABI limit):
+    // set_clip(state, x, y, w) then set_clip_h(state, h).
+    fn set_clip(state: i32, x: i32, y: i32, w: i32) -> void;
+    // The height half of set_clip.
+    fn set_clip_h(state: i32, h: i32) -> void;
+    // Reset the clip rect to the full surface.
+    fn reset_clip(state: i32) -> void;
+    // Write the clip rect (x, y, w, h) to a 16-byte VM buffer.
+    fn get_clip(state: i32, out: i32) -> void;
+    // One pixel at (x, y). color < 0 means the state fg. Returns -1 when
+    // the pixel is outside the clip rect or surface.
     fn px(state: i32, x: i32, y: i32, color: i32) -> i32;
-    // Fill the whole framebuffer with the state bg.
+    // Read the pixel at (x, y). Returns -1 when out of bounds.
+    fn px_get(state: i32, x: i32, y: i32) -> i32;
+    // Fill the whole framebuffer (ignores the clip rect) with the bg.
     fn clear(state: i32) -> void;
+    // The framebuffer address and dimensions (for blit/image modules).
+    fn get_fb(state: i32) -> i32;
+    fn get_w(state: i32) -> i32;
+    fn get_h(state: i32) -> i32;
     // Horizontal line of len pixels from (x, y) in the state fg, clipped
-    // to the row. Returns -1 when nothing is visible.
+    // to the clip rect. Returns -1 when nothing is visible.
     fn hline(state: i32, x: i32, y: i32, len: i32) -> i32;
-    // Vertical line of len pixels from (x, y) in the state fg, clipped to
-    // the column. Returns -1 when nothing is visible.
+    // Vertical line of len pixels from (x, y) in the state fg, clipped.
     fn vline(state: i32, x: i32, y: i32, len: i32) -> i32;
+    // Filled-rectangle row primitive: identical signature to hline; the
+    // header composes rect_fill(x, y, w, h) as h rows of hline.
+    fn rect_fill(state: i32, x: i32, y: i32, len: i32) -> i32;
     // One 8x8 glyph at (x, y) in the state fg; zero bits are transparent.
-    // ch must be ASCII 32..126. The glyph must fit inside the fb.
+    // Pixels are clipped against the clip rect (glyphs may straddle edges
+    // as long as the 8x8 box fits the surface).
     fn font_char(state: i32, x: i32, y: i32, ch: i32) -> i32;
     // NUL-terminated string at 8px advance; returns the x after the last
-    // glyph. Glyphs past the right edge are skipped.
+    // glyph.
     fn font_str(state: i32, x: i32, y: i32, s: i32) -> i32;
+    // Pixel width of a NUL-terminated string (chars * 8 for the built-in
+    // font). The state arg keeps the signature proportional-font ready.
+    fn text_width(state: i32, s: i32) -> i32;
 }

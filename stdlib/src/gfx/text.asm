@@ -1,24 +1,31 @@
-; text.asm — glyph rendering (8x8 monospace font)
+; text.asm — glyph rendering (8x8 monospace font) + text measurement
 ;
 ; Public-domain 8x8 font (Marcel Sondaar / IBM VGA derivation, via
 ; dhepper/font8x8). One byte per row, bit 7 = leftmost pixel.
 ; Covers ASCII 32..126; entry N is character 32+N.
+;
+; Glyphs honor the state clip rect per PIXEL (a glyph partially inside
+; the clip draws its visible part — unlike v1, which required the whole
+; glyph to fit).
+
 .text
+; ---------------------------------------------------------------------------
 ; gfx.font_char(state_vm, x, y, ch) — one 8x8 glyph in the state fg
-; Zero bits are transparent (the background shows through).
+; Zero bits are transparent (the background shows through). Pixels are
+; clipped against the state clip rect, so glyphs may straddle edges.
 .global gfx_font_char
 gfx_font_char:
     PUSH RBP
     MOV RBP, RSP
     PUSH RBX
-    SUB RSP, 24
+    SUB RSP, 32
     ; state -> R8 fb, R9 w, R10 h, R11 fg; glyph row pointer in RBX
     MOV RBX, RDI
     ADD RBX, R15
-    MOV R8d, dword [RBX]
-    MOV R9d, dword [RBX+4]
-    MOV R10d, dword [RBX+8]
-    MOV R11d, dword [RBX+12]
+    MOV R8d, dword [RBX+4]   ; fb
+    MOV R9d, dword [RBX+8]   ; w
+    MOV R10d, dword [RBX+12] ; h
+    MOV R11d, dword [RBX+16] ; fg
     MOV RAX, RCX
     AND EAX, 0xFF
     CMP EAX, 32
@@ -29,7 +36,7 @@ gfx_font_char:
     SHL EAX, 3               ; * 8 rows
     LEA RBX, [gfx_font8x8]
     ADD RBX, RAX             ; host address of the glyph
-    ; glyph must fit entirely: x+8 <= w, y+8 <= h
+    ; glyph must sit inside the SURFACE (clip handles finer cuts)
     MOV RAX, RSI
     ADD RAX, 8
     CMP RAX, R9
@@ -38,8 +45,14 @@ gfx_font_char:
     ADD RAX, 8
     CMP RAX, R10
     JA gfx_fc_skip
-    ; locals live below the saved RBX slot (rbp-8): cursor rbp-0x10,
-    ; row index rbp-0x18, row stride rbp-0x20
+    ; load clip rect
+    MOV R13d, dword [RBX+24] ; clip_x
+    MOV R14d, dword [RBX+28] ; clip_y
+    MOV RAX, dword [RBX+32]
+    MOV [RBP-40], RAX        ; clip_x + clip_w
+    MOV RAX, dword [RBX+36]
+    MOV [RBP-48], RAX        ; clip_y + clip_h
+    ; pixel cursor at (x, y)
     MOV RAX, RDX
     IMUL RAX, R9             ; y * w
     ADD RAX, RSI             ; + x
@@ -51,6 +64,8 @@ gfx_font_char:
     SHL RAX, 2               ; row stride bytes
     MOV [RBP-32], RAX
     MOV QWORD [RBP-24], 0    ; row index
+    MOV QWORD [RBP-56], RDX  ; absolute y (for clip compare)
+    MOV QWORD [RBP-64], RSI  ; absolute x origin
 gfx_fc_row:
     MOV RAX, [RBP-24]
     CMP RAX, 8
@@ -58,31 +73,50 @@ gfx_fc_row:
     MOVZX RDX, byte [RBX+RAX]   ; row bits
     MOV RCX, [RBP-16]           ; pixel cursor
     MOV RSI, 8                  ; bit index (bit 7 = leftmost)
+    ; absolute x of the current pixel column
+    MOV RAX, [RBP-64]
+    MOV R13, 8
+    SUB R13, RSI               ; column offset 0..7
+    ADD RAX, R13
+    MOV [RBP-72], RAX          ; absolute x of this column
 gfx_fc_px:
     TEST RSI, RSI
     JZ gfx_fc_row_next
     TEST RDX, RSI
     JZ gfx_fc_transparent
+    ; clip check: absolute x/y inside the clip rect?
+    MOV RAX, [RBP-72]
+    CMP RAX, R13
+    JB gfx_fc_transparent      ; x < clip_x  (R13 = clip_x here)
+    CMP RAX, [RBP-40]
+    JAE gfx_fc_transparent     ; x >= clip right
+    MOV RAX, [RBP-56]
+    CMP RAX, R14
+    JB gfx_fc_transparent      ; y < clip_y
+    CMP RAX, [RBP-48]
+    JAE gfx_fc_transparent     ; y >= clip bottom
     MOV dword [RCX], R11D
 gfx_fc_transparent:
     ADD RCX, 4
     SHR RSI, 1
+    INC QWORD [RBP-72]         ; absolute x++
     JMP gfx_fc_px
 gfx_fc_row_next:
     MOV RAX, [RBP-16]
     ADD RAX, [RBP-32]
     MOV [RBP-16], RAX
     INC QWORD [RBP-24]
+    INC QWORD [RBP-56]         ; absolute y++
     JMP gfx_fc_row
 gfx_fc_skip:
     XOR EAX, EAX
-    ADD RSP, 24
+    ADD RSP, 32
     POP RBX
     POP RBP
     RET
 gfx_fc_done:
     XOR EAX, EAX
-    ADD RSP, 24
+    ADD RSP, 32
     POP RBX
     POP RBP
     RET
@@ -123,10 +157,29 @@ gfx_fs_done:
     POP RBP
     RET
 
+; ---------------------------------------------------------------------------
+; gfx.text_width(state_vm, str_vm) -> pixel width (chars * 8).
+; The state arg is unused for the built-in font (fixed 8px advance) but
+; is part of the signature so proportional fonts can consult the state's
+; font_id later without an ABI change.
+.global gfx_text_width
+gfx_text_width:
+    MOV RAX, RCX
+    ADD RAX, R15             ; host address of the string
+    XOR RCX, RCX             ; char count
+gfx_tw_loop:
+    MOVZX RDX, byte [RAX]
+    TEST RDX, RDX
+    JZ gfx_tw_done
+    INC RCX
+    INC RAX
+    JMP gfx_tw_loop
+gfx_tw_done:
+    SHL RCX, 3               ; * 8 px advance
+    MOV RAX, RCX
+    RET
+
 .data
-; Public-domain 8x8 font (Marcel Sondaar / IBM VGA derivation, via
-; dhepper/font8x8). One byte per row, bit 7 = leftmost pixel.
-; Covers ASCII 32..126; entry N below is character 32+N.
 gfx_font8x8:
 DB 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00  ; ' '
 DB 0x18,0x3C,0x3C,0x18,0x18,0x00,0x18,0x00  ; '!'
