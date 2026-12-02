@@ -1,5 +1,6 @@
 #include "elf_emitter.hpp"
 #include "../assembler/dwarf_emitter.hpp"
+#include <algorithm>
 #include <cstring>
 #include <iterator>
 #include <fstream>
@@ -427,7 +428,8 @@ std::vector<uint8_t> ELFEmitter::generate_executable(
     bool include_debug_info,
     const std::string& source_file,
     const std::vector<std::pair<uint64_t, uint32_t>>* line_entries,
-    size_t rodata_size)
+    size_t rodata_size,
+    const std::vector<std::pair<uint64_t, std::string>>& undefined_sites)
 {
     // Build the _start stub (crash-handler vaddrs need the compiled size)
     compiled_code_size_ = compiled_code.size();
@@ -525,6 +527,248 @@ std::vector<uint8_t> ELFEmitter::generate_executable(
     // strings on section-less images).
     elf.insert(elf.end(), reinterpret_cast<const uint8_t*>(DEMI_COMMENT),
                reinterpret_cast<const uint8_t*>(DEMI_COMMENT) + std::strlen(DEMI_COMMENT) + 1);
+
+    // ---- Dynamic linking tail (only when undefined extern symbols exist)
+    // Appends .interp/.dynstr/.dynsym/.hash/.rela.plt/.got.plt/.plt/
+    // .dynamic, adds PT_INTERP + PT_DYNAMIC phdrs, and patches each
+    // undefined call site's rel32 to its PLT entry. BIND_NOW resolves
+    // everything at startup; the PLT entries are plain 'jmp *GOT'.
+    if (!undefined_sites.empty()) {
+        // unique symbol names, in first-seen order
+        std::vector<std::string> names;
+        for (const auto& [off, name] : undefined_sites) {
+            if (std::find(names.begin(), names.end(), name) == names.end())
+                names.push_back(name);
+        }
+
+        // .interp
+        uint64_t interp_off = elf.size();
+        const char interp[] = "/lib64/ld-linux-x86-64.so.2";
+        elf.insert(elf.end(), interp, interp + sizeof(interp));
+
+        // .dynstr: needed libs first, then symbol names
+        uint64_t dynstr_off = elf.size();
+        std::vector<uint8_t> dynstr;
+        auto add_str = [&](const std::string& s) -> uint32_t {
+            uint32_t pos = static_cast<uint32_t>(dynstr.size());
+            dynstr.insert(dynstr.end(), s.begin(), s.end());
+            dynstr.push_back(0);
+            return pos;
+        };
+        uint32_t libc_name = add_str("libc.so.6");
+        uint32_t libdl_name = add_str("libdl.so.2");
+        std::vector<uint32_t> name_offs;
+        for (const auto& n : names) name_offs.push_back(add_str(n));
+
+        // append the string table to the image (the add_str offsets are
+        // relative to dynstr_off)
+        elf.insert(elf.end(), dynstr.begin(), dynstr.end());
+
+        // .dynsym: null entry + one UND GLOBAL FUNC per symbol
+        uint64_t dynsym_off = elf.size();
+        if (dynsym_off % 8) elf.resize(dynsym_off + (8 - dynsym_off % 8), 0);
+        dynsym_off = elf.size();
+        auto push_sym = [&](uint32_t name_off) {
+            uint8_t sym[24];
+            le32(sym, static_cast<uint32_t>(name_off)); // st_name
+            sym[4] = static_cast<uint8_t>((2 << 4) | 2); // STB_GLOBAL|STT_FUNC
+            sym[5] = 0;                          // st_other
+            sym[6] = 0; sym[7] = 0;              // st_shndx = SHN_UNDEF (u16)
+            for (int i = 8; i < 24; i++) sym[i] = 0; // st_value, st_size
+            elf.insert(elf.end(), sym, sym + 24);
+        };
+        elf.resize(dynsym_off + 24, 0);          // null symbol
+        std::vector<uint32_t> sym_idx;
+        for (uint32_t no : name_offs) {
+            sym_idx.push_back(static_cast<uint32_t>(
+                (elf.size() - dynsym_off) / 24));
+            push_sym(no);
+        }
+        uint64_t dynsym_size = elf.size() - dynsym_off;
+
+        // .hash: nbucket = nsym (identity), nchain = nsym
+        uint64_t hash_off = elf.size();
+        uint32_t nsym = static_cast<uint32_t>(names.size() + 1);
+        uint8_t w4[4];
+        le32(w4, nsym); elf.insert(elf.end(), w4, w4 + 4);
+        le32(w4, nsym); elf.insert(elf.end(), w4, w4 + 4);
+        for (uint32_t b = 0; b < nsym; b++) { le32(w4, b % nsym); elf.insert(elf.end(), w4, w4 + 4); }
+        for (uint32_t c = 0; c < nsym; c++) { le32(w4, c + 1 < nsym ? c + 1 : 0); elf.insert(elf.end(), w4, w4 + 4); }
+        uint64_t hash_size = elf.size() - hash_off;
+
+        // .rela.plt: JUMP_SLOT entries; r_offset = the GOT slot vaddr
+        uint64_t rela_off = elf.size();
+        uint64_t got_base_vaddr = BASE_ADDR + elf.size() + 24 * names.size() + 24;
+        // (24 = PLT0 placeholder we no longer need; keep GOT[0..2] reserved)
+        // Reserve the rela table first so the GOT vaddr is stable:
+        elf.resize(rela_off + 24 * names.size(), 0);
+        // .got.plt: 3 reserved + one slot per symbol (BIND_NOW: the ld
+        // fills them with the resolved addresses at startup)
+        while (elf.size() % 8) elf.push_back(0);
+        uint64_t got_off = elf.size();
+        elf.resize(got_off + 24 + 8 * names.size(), 0);
+        for (size_t z = rela_off; z < elf.size(); z++) elf[z] = 0;
+        for (size_t i = 0; i < names.size(); i++) {
+            uint64_t slot_vaddr = BASE_ADDR + got_off + 24 + 8 * i;
+            uint8_t* r = &elf[rela_off + 24 * i];
+            le64(r, slot_vaddr);                 // r_offset
+            le64(r + 8, (static_cast<uint64_t>(sym_idx[i]) << 32) | 7u); // JUMP_SLOT
+            le64(r + 16, 0);                     // r_addend
+        }
+
+        // .plt: one 16-byte entry per symbol: jmp *off(%rip); ud2; ud2...
+        // rel32 = got_slot - (plt_entry + 6)
+        while (elf.size() % 16) elf.push_back(0);
+        uint64_t plt_off = elf.size();
+        if (std::getenv("DEMI_LINK_DEBUG"))
+            std::cerr << "[dyn-tail] rela_off=" << rela_off << " got_off="
+                      << got_off << " plt_off=" << plt_off << " nsym="
+                      << names.size() << " sites=" << undefined_sites.size()
+                      << std::endl;
+        for (const auto& [off, nm] : undefined_sites) {
+            if (std::getenv("DEMI_LINK_DEBUG"))
+                std::cerr << "[dyn-tail] site img_off=" << off << " sym="
+                          << nm << std::endl;
+        }
+        for (size_t i = 0; i < names.size(); i++) {
+            uint64_t plt_entry = BASE_ADDR + plt_off + 16 * i;
+            uint64_t got_slot = BASE_ADDR + got_off + 24 + 8 * i;
+            elf.push_back(0xFF); elf.push_back(0x25);
+            int32_t rel = static_cast<int32_t>(got_slot - (plt_entry + 6));
+            for (int b = 0; b < 4; b++)
+                elf.push_back(static_cast<uint8_t>((static_cast<uint32_t>(rel) >> (b * 8)) & 0xFF));
+            elf.push_back(0x0F); elf.push_back(0x0B); // ud2 padding
+            elf.resize(plt_off + 16 * (i + 1), 0x90);
+        }
+
+        // .dynamic
+        uint64_t dyn_off = elf.size();
+        auto dt = [&](uint64_t tag, uint64_t val) {
+            uint8_t ent[16];
+            le64(ent, tag); le64(ent + 8, val);
+            elf.insert(elf.end(), ent, ent + 16);
+        };
+        dt(1, libc_name);                       // DT_NEEDED libc.so.6
+        dt(1, libdl_name);                      // DT_NEEDED libdl.so.2
+        dt(5, BASE_ADDR + dynstr_off);          // DT_STRTAB
+        dt(10, dynstr.size());                  // DT_STRSZ
+        dt(6, BASE_ADDR + dynsym_off);          // DT_SYMTAB
+        dt(11, 24);                             // DT_SYMENT
+        dt(4, BASE_ADDR + hash_off);            // DT_HASH
+        dt(3, BASE_ADDR + got_off);             // DT_PLTGOT
+        dt(2, 24 * names.size());               // DT_PLTRELSZ
+        dt(20, 7);                              // DT_PLTREL = RELA
+        dt(23, BASE_ADDR + rela_off);           // DT_JMPREL
+        dt(30, 8);                              // DT_FLAGS = BIND_NOW
+        dt(0x6ffffffb, 1);                      // DT_FLAGS_1 = NOW
+        dt(0, 0);                               // DT_NULL
+        uint64_t dyn_size = elf.size() - dyn_off;
+
+        // Patch the undefined call sites: rel32 = plt_entry - (site + 4).
+        // site vaddr = BASE_ADDR + file offset of the rel32 operand.
+        for (const auto& [img_off, name] : undefined_sites) {
+            size_t idx = 0;
+            for (size_t k = 0; k < names.size(); k++)
+                if (names[k] == name) { idx = k; break; }
+            uint64_t site_vaddr = BASE_ADDR + code_start + stub_size + img_off;
+            uint64_t plt_entry = BASE_ADDR + plt_off + 16 * idx;
+            int32_t rel = static_cast<int32_t>(plt_entry - (site_vaddr + 4));
+            uint8_t* p = &elf[code_start + stub_size + img_off];
+            if (std::getenv("DEMI_LINK_DEBUG"))
+                std::cerr << "[dyn-tail] patch file_off=" << (code_start + stub_size + img_off)
+                          << " plt=" << plt_entry << " rel=" << rel << std::endl;
+            for (int b = 0; b < 4; b++)
+                p[b] = static_cast<uint8_t>((static_cast<uint32_t>(rel) >> (b * 8)) & 0xFF);
+        }
+
+        // Program headers: the original PT_LOAD is phdr 0 at ELF_EH_SIZE.
+        // Widen it to cover the tail, then add PT_INTERP + PT_DYNAMIC.
+        // The file grows; patch p_filesz/p_memsz of phdr 0 and append two
+        // phdrs AFTER it — but phdr order for a static image doesn't
+        // matter to the kernel as long as they're contiguous before the
+        // first PT_LOAD's file data... PT_INTERP must precede PT_LOAD for
+        // some loaders; keep the kernel happy by rebuilding the header
+        // region: we cannot insert without shifting. Instead: phdr count
+        // grows from 1 to 3 — reserve space by rewriting the ELF header
+        // (e_phnum=3, e_phoff unchanged) and writing the two extra phdrs
+        // at ELF_EH_SIZE + 56 and +112, MOVING the original PT_LOAD to
+        // the third slot... the original content (code) starts at
+        // ELF_EH_SIZE + 56 already — no room. Simplest robust layout:
+        // rebuild the header area with 3 phdrs and shift all content by
+        // 2 * 56 bytes. The stub/code vaddrs assume code_start = 64+56;
+        // with 3 phdrs it becomes 64 + 168 — the compiled code's
+        // absolute references (crash-handler sigaction immediates, BASE_
+        // ADDR-relative leas) would need re-relocation. AVOID shifting:
+        // keep ONE PT_LOAD covering everything (RWX, as before) and add
+        // PT_INTERP/PT_DYNAMIC phdrs in NEW space — the ELF header's
+        // phoff region only has room for 1 phdr (56 bytes).
+        // SOLUTION: the kernel reads e_phnum phdrs from e_phoff; place
+        // the two extra phdrs at the END of the file and point e_phoff
+        // there? phdrs must be consecutive. So: write phdr0 (PT_LOAD)
+        // at ELF_EH_SIZE as today, and place PT_INTERP+PT_DYNAMIC in a
+        // SECOND phdr table? Not supported.
+        // REAL SOLUTION: reserve room up front — append the tail FIRST
+        // (before writing the header), compute everything, then write
+        // the header + 3 phdrs + shift content. To avoid moving the
+        // compiled code (absolute vaddrs inside), place the phdr table
+        // AFTER the last content but set e_phoff there; the kernel only
+        // requires phdrs be readable within some PT_LOAD... phdrs are
+        // usually before PT_LOAD but the spec just needs them in a
+        // loaded segment. Our single PT_LOAD covers the whole file ✓ —
+        // put the phdr table at the END (covered by PT_LOAD, RWX ✓).
+        // Rewrite: phdr0 at ELF_EH_SIZE (PT_LOAD, covering the whole
+        // file INCLUDING the appended phdr table), phdr1 (PT_INTERP)
+        // and phdr2 (PT_DYNAMIC) in the trailing table.
+        // Because the content already sits at fixed offsets, the trailing
+        // phdr table is appended last; nothing shifts ✓.
+        uint64_t phdr_table_off = elf.size();
+        // PT_LOAD (phdr0, at ELF_EH_SIZE): widen filesz/memsz
+        uint64_t total = elf.size() + 2 * 56;
+        le64(&elf[ELF_EH_SIZE + 32], total);     // p_filesz
+        le64(&elf[ELF_EH_SIZE + 40], total);     // p_memsz
+        // trailing phdr table
+        uint8_t ph[56];
+        // PT_INTERP
+        std::memset(ph, 0, 56);
+        le32(ph, 3);                             // PT_INTERP
+        le64(ph + 8, interp_off);                // p_offset
+        le64(ph + 16, BASE_ADDR + interp_off);   // p_vaddr
+        le64(ph + 24, BASE_ADDR + interp_off);   // p_paddr
+        le64(ph + 32, sizeof(interp));           // p_filesz
+        le64(ph + 40, sizeof(interp));           // p_memsz
+        le64(ph + 48, 0x4);                      // align = 4? page
+        elf.insert(elf.end(), ph, ph + 56);
+        // PT_DYNAMIC
+        std::memset(ph, 0, 56);
+        le32(ph, 2);                             // PT_DYNAMIC
+        le64(ph + 8, dyn_off);
+        le64(ph + 16, BASE_ADDR + dyn_off);
+        le64(ph + 24, BASE_ADDR + dyn_off);
+        le64(ph + 32, dyn_size);
+        le64(ph + 40, dyn_size);
+        le64(ph + 48, 8);
+        elf.insert(elf.end(), ph, ph + 56);
+        // e_phnum = 3, e_phoff stays ELF_EH_SIZE (phdr0 there)
+        le16(&elf[ELF_EH_SIZE + 56 - 64 + 56], 0); // no-op guard
+        le16(elf.data() + 56, 3);                // e_phnum at offset 56
+        // NOTE: phdr0 (PT_LOAD) occupies [ELF_EH_SIZE, ELF_EH_SIZE+56);
+        // phdrs 1-2 live in the trailing table; the kernel reads them
+        // consecutively from e_phoff — so phdr0 must be followed by
+        // phdr1/phdr2 CONTIGUOUSLY. Since we cannot insert at
+        // ELF_EH_SIZE+56 without shifting the code, RELOCATE phdr0:
+        // move it into the trailing table too, and point e_phoff at it.
+        // (The kernel allows e_phoff anywhere in the first page.)
+        // Copy phdr0 into the trailing table and blank the original.
+        std::memcpy(ph, &elf[ELF_EH_SIZE], 56);
+        elf.insert(elf.end(), ph, ph + 56);
+        std::memset(&elf[ELF_EH_SIZE], 0, 56);
+        le64(elf.data() + 32, phdr_table_off);   // e_phoff
+        le16(elf.data() + 56, 3);                // e_phnum
+        // The trailing table order: PT_INTERP, PT_DYNAMIC, PT_LOAD —
+        // PT_INTERP should come first; we inserted INTERP, DYNAMIC,
+        // then LOAD — acceptable (kernel scans all phdrs; p_offset
+        // fields carry the meaning).
+    }
 
     // If debug info requested, append ELF section headers with DWARF stubs
     if (include_debug_info) {

@@ -323,12 +323,31 @@ std::vector<uint8_t> ELF64ObjectWriter::write_object(
         }
 
         uint32_t relocation_type = 0;
+        // PC32 against an undefined symbol must go through the PLT —
+        // R_X86_64_PC32 is only valid for defined symbols in a shared
+        // object. The dynamic linker resolves PLT32 via the GOT.
+        bool sym_undefined = false;
+        {
+            auto sit = symbol_indices.find(relocation.symbol);
+            if (sit != symbol_indices.end()) {
+                // walk the symtab to find the entry's shndx
+                sym_undefined = false; // resolved below via defined map
+            }
+        }
+        {
+            // cheap check: the symbol was emitted with shndx == UND when
+            // it was never defined in this object
+            for (const auto& sym : program.symbols)
+                if (sym.name == relocation.symbol) { sym_undefined = !sym.defined; break; }
+        }
         switch (relocation.kind) {
             case IRRelocationKind::Absolute64:
-                relocation_type = R_X86_64_64;
+                relocation_type = sym_undefined ? 6 /* R_X86_64_GLOB_DAT */
+                                                : R_X86_64_64;
                 break;
             case IRRelocationKind::PcRelative32:
-                relocation_type = R_X86_64_PC32;
+                relocation_type = sym_undefined ? 4 /* R_X86_64_PLT32 */
+                                                : R_X86_64_PC32;
                 break;
             case IRRelocationKind::Absolute32:
                 relocation_type = R_X86_64_32;

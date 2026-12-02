@@ -137,7 +137,9 @@ Two font sources: the built-in public-domain 8x8 bitmap (ASCII 32..126,
 zero bits transparent) and **GFNT** blobs — a 24-byte header (magic
 `GFNT`, version 1, gw/gh u16 at +8/+10, first/count u16 at +12/+14,
 flags u16 at +16, data_size u32 at +20) followed by `count * gh * bpr`
-row bytes, 1 bit per pixel, MSB = leftmost column. Monochrome (flags
+row bytes, 1 bit per pixel, MSB = leftmost column. (The built-in
+8x8 font is LSB-first — its public-domain data ships that way — but
+the two paths are internal to `font_char`; GFNT authors use MSB.) Monochrome (flags
 bit 0 = 0) fonts advance `gw` per glyph; fonts with bit 0 set carry a
 `count`-byte width table at +24. Load with `font_load`, select with
 `font_select`; `font_char` dispatches on `state.font_id`.

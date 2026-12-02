@@ -9,3 +9,4 @@
 .include "blit.asm"
 .include "con.asm"
 .include "image.asm"
+.include "win.asm"

@@ -365,7 +365,7 @@ std::vector<uint8_t> DISAToX86Compiler::compile_program(const std::vector<uint8_
     // internal relocations were resolved against its final VA by the
     // caller (native_compiler), so only call-site rel32 fixups remain:
     // rel = (blob_start + blob_offset) - (site + 4)
-    if (!extern_fixups_.empty()) {
+    if (!extern_fixups_.empty() || !extern_undefined_.empty()) {
         uint64_t blob_start = encoder.size();
         encoder.emit_raw_bytes(extern_blob_->data(), extern_blob_->size());
         for (const auto& fx : extern_fixups_) {
@@ -374,6 +374,11 @@ std::vector<uint8_t> DISAToX86Compiler::compile_program(const std::vector<uint8_
                 encoder.patch_byte(fx.rel32_pos + i,
                                    static_cast<uint8_t>((rel >> (i * 8)) & 0xFF));
             }
+        }
+        // Undefined-symbol call sites: record their final image offsets —
+        // the ELF emitter resolves them through the PLT.
+        for (const auto& ur : extern_undefined_) {
+            undefined_sites_.push_back({blob_start + ur.first, ur.second});
         }
     }
     extern_fixups_.clear();

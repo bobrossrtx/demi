@@ -96,12 +96,12 @@ gfx_fcb_row:
     CMP RAX, 8
     JAE gfx_fcb_done
     MOVZX RDX, byte [RCX+RAX]
-    ; bit walk: MSB first — mask 0x80 shrinks right, matching the font
-    ; data (bit 7 = leftmost column of the glyph)
-    MOV RSI, 128             ; bit mask (0x80)
+    ; bit walk: LSB first — mask 0x01 grows left; the font8x8 data has
+    ; bit 0 = the leftmost column of the glyph
+    MOV RSI, 1               ; bit mask (0x01)
     MOV QWORD [RBP-72], 0    ; bit index -> column
 gfx_fcb_px:
-    CMP RSI, 0
+    CMP RSI, 256
     JE gfx_fcb_next
     TEST RDX, RSI
     JZ gfx_fcb_t
@@ -122,7 +122,7 @@ gfx_fcb_px:
     MOV dword [RDI], R11D
 gfx_fcb_t:
     ADD dword [RBP-16], 4
-    SHR RSI, 1
+    SHL RSI, 1
     INC QWORD [RBP-72]
     JMP gfx_fcb_px
 gfx_fcb_next:

@@ -232,6 +232,19 @@ private:
     std::vector<ExternFixup> extern_fixups_;
     void emit_extern_call(uint64_t blob_offset);
 
+    // Undefined external symbols referenced by the blob (dlopen/X11 for
+    // the window bindings): {blob offset, symbol name}. After the layout
+    // is final these become image offsets; the ELF emitter builds the
+    // dynamic-linking plumbing (PLT/GOT/.dynamic) for them.
+    std::vector<std::pair<uint64_t, std::string>> extern_undefined_;
+    std::vector<std::pair<uint64_t, std::string>> undefined_sites_;
+public:
+    // Image offsets (within the compiled code) of undefined-symbol call
+    // sites, available after compile_program.
+    const std::vector<std::pair<uint64_t, std::string>>& undefined_sites() const {
+        return undefined_sites_;
+    }
+
 public:
     bool rodata_used() const { return rodata_used_; }
     size_t rodata_min_size() const { return rodata_min_size_; }
@@ -243,9 +256,11 @@ public:
     // here; call sites record rel32 fixups patched after the layout is
     // final.
     void set_extern_library(std::vector<uint8_t> blob,
-                            std::unordered_map<uint64_t, uint64_t> symbol_offsets) {
+                            std::unordered_map<uint64_t, uint64_t> symbol_offsets,
+                            std::vector<std::pair<uint64_t, std::string>> undefined_relocs = {}) {
         extern_blob_ = std::make_shared<std::vector<uint8_t>>(std::move(blob));
         extern_symbol_offsets_ = std::move(symbol_offsets);
+        extern_undefined_ = std::move(undefined_relocs);
     }
     bool extern_library_used() const { return !extern_symbol_offsets_.empty(); }
 

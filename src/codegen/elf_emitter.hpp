@@ -32,7 +32,8 @@ public:
         bool include_debug_info = false,
         const std::string& source_file = "",
         const std::vector<std::pair<uint64_t, uint32_t>>* line_entries = nullptr,
-        size_t rodata_size = 0);
+        size_t rodata_size = 0,
+        const std::vector<std::pair<uint64_t, std::string>>& undefined_sites = {});
 
     // Write the generated ELF to a file
     bool write_to_file(const std::vector<uint8_t>& elf_data,

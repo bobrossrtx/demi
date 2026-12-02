@@ -105,4 +105,11 @@ namespace gfx {
     // Write the framebuffer as an uncompressed 24-bit top-down TGA.
     // Returns 0, or -errno on failure.
     fn save_tga(state: i32, path: string) -> i32;
+    // ---- Window (native executables; VM mode uses gfx.open) ----
+    // X11 window bindings that dlopen libX11 at runtime. The fb dwords
+    // match X11 ZPixmap byte order, so present is a plain copy.
+    fn win_open(w: i32, h: i32) -> i32;
+    fn win_present(fb: i32, w: i32, h: i32) -> i32;
+    fn win_poll() -> i32;
+    fn win_close() -> i32;
 }

@@ -31,6 +31,9 @@ namespace {
 struct ExternLibrary {
     std::vector<uint8_t> blob;
     std::unordered_map<uint64_t, uint64_t> symbol_offsets;
+    // PC32 sites (blob offsets) referencing undefined external symbols;
+    // the executable's dynamic-linker PLT resolves these at load time.
+    std::vector<std::pair<uint64_t, std::string>> undefined_relocs;
 };
 
 uint16_t rd16(const std::vector<uint8_t>& b, size_t off) {
@@ -241,16 +244,23 @@ std::optional<ExternLibrary> build_extern_library(
             int64_t r_addend = static_cast<int64_t>(rd64(obj, rp + 16));
             uint32_t rtype = static_cast<uint32_t>(r_info & 0xFFFFFFFF);
             uint32_t rsym = static_cast<uint32_t>(r_info >> 32);
-            if (rtype != 2 /* R_X86_64_PC32 */) {
+            if (rtype != 2 /* R_X86_64_PC32 */ && rtype != 4 /* R_X86_64_PLT32 */) {
                 DemiLanguage::DiagnosticEngine::instance().error(
                     DemiLanguage::DiagnosticCode::NAT_RELOC_UNSUPPORTED,
                     "unsupported relocation type " + std::to_string(rtype) +
-                    " in library object (only PC32 supported)");
+                    " in library object (only PC32/PLT32 supported)");
                 return std::nullopt;
             }
             const Sym& s = syms[rsym];
             auto s_base = s.shndx < sections.size() ? section_blob_base(s.shndx) : std::nullopt;
             if (!s_base) {
+                // Undefined symbol (e.g. dlopen/dlsym for the X11 window
+                // bindings): leave the site untouched and record it — the
+                // final executable link resolves it through the PLT.
+                if (s.shndx == 0 && !s.name.empty()) {
+                    lib.undefined_relocs.push_back({*target_base + r_offset, s.name});
+                    continue;
+                }
                 DemiLanguage::DiagnosticEngine::instance().error(
                     DemiLanguage::DiagnosticCode::NAT_OBJECT_MALFORMED,
                     "library relocation against unloaded section " +
@@ -259,7 +269,8 @@ std::optional<ExternLibrary> build_extern_library(
             }
             uint64_t site = *target_base + r_offset;
             int32_t value = static_cast<int32_t>(
-                static_cast<int64_t>(*s_base) + r_addend - static_cast<int64_t>(site));
+                static_cast<int64_t>(*s_base) + static_cast<int64_t>(s.value) +
+                r_addend - static_cast<int64_t>(site));
             for (int b = 0; b < 4; ++b) {
                 lib.blob[site + b] = static_cast<uint8_t>((static_cast<uint32_t>(value) >> (b * 8)) & 0xFF);
             }
@@ -308,7 +319,8 @@ bool compile_dem_to_native(const std::string& source_path,
             DemiLanguage::DiagnosticEngine::instance().flush();
             return false;
         }
-        compiler.set_extern_library(std::move(lib->blob), std::move(lib->symbol_offsets));
+        compiler.set_extern_library(std::move(lib->blob), std::move(lib->symbol_offsets),
+                                    std::move(lib->undefined_relocs));
     }
     auto native_code = compiler.compile_program(result.bytecode, 0, nullptr, true, &result.rodata);
 
@@ -328,7 +340,8 @@ bool compile_dem_to_native(const std::string& source_path,
     elf_emitter.set_vm_memory_size(Config::memory_size);
     size_t rodata_size = compiler.rodata_used() ? result.rodata.size() : 0;
     auto elf_data = elf_emitter.generate_executable(native_code, "_start", include_debug_info, source_path,
-        include_debug_info ? &compiler.get_line_entries() : nullptr, rodata_size);
+        include_debug_info ? &compiler.get_line_entries() : nullptr, rodata_size,
+        compiler.undefined_sites());
     
     std::cout << "ELF image: " << elf_data.size() << " bytes" << std::endl;
     
