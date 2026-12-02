@@ -116,6 +116,11 @@ std::optional<ExternLibrary> build_extern_library(
     auto obj = assembler.assemble_file(src);
     Config::compile_only = saved_compile_only;
     Config::shared_library = saved_shared;
+    if (std::getenv("DEMI_DUMP_BLOB_OBJ")) {
+        std::ofstream dump("/tmp/opencode/blob_obj.o", std::ios::binary);
+        dump.write(reinterpret_cast<const char*>(obj.data()),
+                   static_cast<std::streamsize>(obj.size()));
+    }
     if (assembler.has_errors()) {
         DemiLanguage::DiagnosticEngine::instance().error(
             DemiLanguage::DiagnosticCode::NAT_ASM_FAILED,

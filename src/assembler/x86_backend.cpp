@@ -78,7 +78,8 @@ void adopt_memory_operand(
     EncodedInstructionResult& result,
     const EncodedMemoryOperand& encoded_mem,
     uint64_t instruction_offset,
-    bool is64) {
+    bool is64,
+    size_t trailing_bytes = 0) {
     result.bytes = encoded_mem.bytes;
     if (!encoded_mem.has_symbol_relocation) return;
     IRRelocation relocation;
@@ -87,7 +88,13 @@ void adopt_memory_operand(
     relocation.symbol = encoded_mem.relocation_symbol;
     relocation.kind = (is64 || encoded_mem.is_pc_relative) ? IRRelocationKind::PcRelative32
         : (is64 ? IRRelocationKind::Absolute32S : IRRelocationKind::Absolute32);
-    relocation.addend = encoded_mem.relocation_addend - (is64 && !encoded_mem.is_pc_relative ? 4 : 0);
+    relocation.addend = encoded_mem.relocation_addend - (is64 && !encoded_mem.is_pc_relative ? 4 : 0)
+        // RIP-relative encodings with fields after the displacement (the
+        // C7/C6 MOV-imm forms: opcode, modrm, disp32, imm) compute the
+        // effective address from the END of the instruction, not the end
+        // of the displacement. The PC32 formula assumes P = site + 4, so
+        // the addend must absorb the trailing immediate's length.
+        - (encoded_mem.is_pc_relative ? trailing_bytes : 0);
     result.relocations.push_back(std::move(relocation));
 }
 
@@ -1650,7 +1657,10 @@ EncodedInstructionResult X86Backend::encode_instruction(
             if (width == 16) result.bytes.push_back(0x66); // operand size override
             const auto encoded_mem = encode_memory_operand32(mem, 0, static_cast<uint8_t>(imm8_form ? 0xC6 : 0xC7), is_64bit_mode(), errors);
             if (!errors.empty()) return result;
-            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode());
+            // The immediate rides after the disp32 — RIP-relative adds
+            // must skip it (see adopt_memory_operand's trailing_bytes).
+            const size_t imm_len = imm8_form ? 1 : (width == 16 ? 2 : 4);
+            adopt_memory_operand(result, encoded_mem, instruction_offset, is_64bit_mode(), imm_len);
             if (imm8_form) {
                 result.bytes.push_back(static_cast<uint8_t>(static_cast<int8_t>(imm)));
             } else if (width == 16) {

@@ -85,8 +85,8 @@ gfx_win_open:
     SUB RSP, 104             ; keep rsp 16-aligned at the libc calls
     MOV [RBP-8], RDI         ; w
     MOV [RBP-16], RSI        ; h
-    MOV RAX, [gfx_win_open_f]
-    TEST RAX, RAX
+    MOV EAX, [gfx_win_open_f]
+    TEST EAX, EAX
     JNZ gfx_wo_ok            ; already open
     ; Force the C locale BEFORE XOpenDisplay: with a non-C locale
     ; libX11 dlopens its locale modules, and the dynamic linker's
@@ -346,23 +346,25 @@ gfx_win_present:
     MOV RBP, RSP
     PUSH RBX
     SUB RSP, 40              ; keep rsp 16-aligned at the Xlib calls
-    MOV RAX, [gfx_win_open_f]
-    TEST RAX, RAX
+    MOV EAX, [gfx_win_open_f]
+    TEST EAX, EAX
     JZ gfx_wp_fail
-    ; size check
-    MOV RAX, [gfx_win_w]
-    CMP RAX, RSI
+    ; size check (dword globals: EAX loads zero-extend, matching the
+    ; .resb 4 widths — a 64-bit load would fold the neighbouring field in)
+    MOV EAX, [gfx_win_w]
+    CMP EAX, ESI
     JNE gfx_wp_fail
-    MOV RAX, [gfx_win_h]
-    CMP RAX, RDX
+    MOV EAX, [gfx_win_h]
+    CMP EAX, EDX
     JNE gfx_wp_fail
-    ; copy fb (VM) -> mmap buffer, w*h dwords
+    ; copy fb (VM) -> mmap buffer, w*h dwords (w/h are dword globals —
+    ; 32-bit loads; a 64-bit load folds the neighbouring field in)
     MOV RAX, RDI
     ADD RAX, R15             ; src host
     MOV RSI, [gfx_win_buf]   ; dst host
-    MOV RCX, [gfx_win_w]
-    MOV RDI, [gfx_win_h]
-    IMUL RCX, RDI
+    MOV ECX, [gfx_win_w]
+    MOV EDI, [gfx_win_h]
+    IMUL ECX, EDI
 gfx_wp_copy:
     TEST RCX, RCX
     JZ gfx_wp_copied
@@ -380,8 +382,8 @@ gfx_wp_copied:
     MOV RCX, [gfx_win_img]
     XOR R8, R8
     XOR R9, R9
-    PUSH [gfx_win_h]
-    PUSH [gfx_win_w]
+    PUSH dword [gfx_win_h]
+    PUSH dword [gfx_win_w]
     PUSH 0
     PUSH 0
     CALL [gfx_win_fn+64]
@@ -411,8 +413,8 @@ gfx_win_poll:
     PUSH RBP
     MOV RBP, RSP
     SUB RSP, 224             ; XEvent buffer at RBP-224 (232-8: keep rsp%16==0 at the Xlib calls)
-    MOV RAX, [gfx_win_open_f]
-    TEST RAX, RAX
+    MOV EAX, [gfx_win_open_f]
+    TEST EAX, EAX
     JZ gfx_wp_none
     ; while XPending(dpy) > 0: XNextEvent; inspect
 gfx_wpl_loop:
@@ -457,8 +459,8 @@ gfx_win_close:
     PUSH RBP
     MOV RBP, RSP
     SUB RSP, 16              ; push rbp leaves rsp%16==0; 16 ≡ 0 keeps it
-    MOV RAX, [gfx_win_open_f]
-    TEST RAX, RAX
+    MOV EAX, [gfx_win_open_f]
+    TEST EAX, EAX
     JZ gfx_wc_ret
     MOV dword [gfx_win_open_f], 0
     MOV RDI, [gfx_win_dpy]
