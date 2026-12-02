@@ -234,75 +234,44 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
     const uint32_t vm_mem = static_cast<uint32_t>(vm_memory_size_);
     const uint32_t arena = static_cast<uint32_t>(native_arena_size_);
 
-    // sub rsp, 1104  (REX.W + 81 /5 + id) = 7 bytes
-    // 48 81 EC 50 04 00 00
-    uint8_t sub_reg1[] = {0x48, 0x81, 0xEC, 0x50, 0x04, 0x00, 0x00};
-    stub.insert(stub.end(), sub_reg1, sub_reg1 + sizeof(sub_reg1));
-
-    // sub rsp, vm_memory_size (defaults to 64KB)
-    uint8_t sub_reg2[] = {0x48, 0x81, 0xEC,
-        static_cast<uint8_t>(vm_mem & 0xFF),
-        static_cast<uint8_t>((vm_mem >> 8) & 0xFF),
-        static_cast<uint8_t>((vm_mem >> 16) & 0xFF),
-        static_cast<uint8_t>((vm_mem >> 24) & 0xFF)};
-    stub.insert(stub.end(), sub_reg2, sub_reg2 + sizeof(sub_reg2));
-
-    // mov rsi, rsp  (REX.W + 89 /r) = 3 bytes
-    // 48 89 E6
-    uint8_t mov_rsi_rsp[] = {0x48, 0x89, 0xE6};
-    stub.insert(stub.end(), mov_rsi_rsp, mov_rsi_rsp + sizeof(mov_rsi_rsp));
-
-    // mov rdi, rsp  (REX.W + 89 /r) = 3 bytes
-    // 48 89 E7
-    uint8_t mov_rdi_rsp[] = {0x48, 0x89, 0xE7};
-    stub.insert(stub.end(), mov_rdi_rsp, mov_rdi_rsp + sizeof(mov_rdi_rsp));
-
-    // add rdi, vm_memory_size (REX.W + 81 /0 + id) = 7 bytes
-    uint8_t add_rdi[] = {0x48, 0x81, 0xC7,
-        static_cast<uint8_t>(vm_mem & 0xFF),
-        static_cast<uint8_t>((vm_mem >> 8) & 0xFF),
-        static_cast<uint8_t>((vm_mem >> 16) & 0xFF),
-        static_cast<uint8_t>((vm_mem >> 24) & 0xFF)};
-    stub.insert(stub.end(), add_rdi, add_rdi + sizeof(add_rdi));
-
-    // --- mmap a native heap arena (x86-64: SYS_mmap = 9) ---
-    // (RSI holds the VM memory base — push it around the call)
-    // push rsi                   56
-    // xor edi, edi               31 FF
-    // mov esi, native_arena_size (defaults to 0x100000 = 1 MiB)
-    // mov edx, 3                 BA 03 00 00 00
-    // mov r10d, 0x22             41 BA 22 00 00 00
-    // mov r8, -1                 49 C7 C0 FF FF FF FF
-    // xor r9d, r9d               45 31 C9
-    // mov eax, 9                 B8 09 00 00 00
-    // syscall                    0F 05
-    // pop rsi                    5E
-    // mov [rsi+0x1FF8], rax      48 89 86 F8 1F 00 00
-    stub.push_back(0x56);                       // push rsi
-    // The arena is mapped MAP_FIXED at a fixed high address: without a
-    // hint the kernel places it right after the image's segment, where
-    // the dynamic linker's own allocations (link_map structures for
-    // later dlopen calls) also live — the two would corrupt each other.
-    const uint64_t arena_fixed = 0x600000000000ULL;
-    uint8_t mov_rdi_arena[] = {0x48, 0xBF,
-        static_cast<uint8_t>((arena_fixed >> (8 * 0)) & 0xFF),
-        static_cast<uint8_t>((arena_fixed >> (8 * 1)) & 0xFF),
-        static_cast<uint8_t>((arena_fixed >> (8 * 2)) & 0xFF),
-        static_cast<uint8_t>((arena_fixed >> (8 * 3)) & 0xFF),
-        static_cast<uint8_t>((arena_fixed >> (8 * 4)) & 0xFF),
-        static_cast<uint8_t>((arena_fixed >> (8 * 5)) & 0xFF),
-        static_cast<uint8_t>((arena_fixed >> (8 * 6)) & 0xFF),
-        static_cast<uint8_t>((arena_fixed >> (8 * 7)) & 0xFF)};
-    stub.insert(stub.end(), mov_rdi_arena, mov_rdi_arena + sizeof(mov_rdi_arena));
+    // --- VM memory: mmap MAP_FIXED at 0x500000000000 ---
+    // The VM memory must not live on the main stack or in the brk: the
+    // dynamic linker's own allocations (link_map structures, hash
+    // tables for dlopen'd libraries like libX11) sit right after the
+    // image's segment, and a stack- or brk-based VM region would
+    // corrupt them (the .dem's VM writes go through RSI-relative
+    // addresses). MAP_FIXED at a high, otherwise-unused address is
+    // collision-free.
+    //   mov rdi, 0x500000000000   48 BF <imm64>
+    //   mov esi, vm_mem + guard   BE <imm32>
+    //   mov edx, 3                BA 03 00 00 00   (PROT_READ|WRITE)
+    //   mov r10d, 0x32            41 BA 32 ...     (PRIVATE|ANON|FIXED)
+    //   mov r8, -1                49 C7 C0 FF FF FF FF
+    //   xor r9d, r9d              45 31 C9
+    //   mov eax, 9                B8 09 00 00 00
+    //   syscall                   0F 05
+    //   mov rsi, rax              48 89 C6         (VM memory base)
+    const uint64_t vmem_fixed = 0x500000000000ULL;
+    uint8_t mov_rdi_vmem[] = {0x48, 0xBF,
+        static_cast<uint8_t>((vmem_fixed >> (8 * 0)) & 0xFF),
+        static_cast<uint8_t>((vmem_fixed >> (8 * 1)) & 0xFF),
+        static_cast<uint8_t>((vmem_fixed >> (8 * 2)) & 0xFF),
+        static_cast<uint8_t>((vmem_fixed >> (8 * 3)) & 0xFF),
+        static_cast<uint8_t>((vmem_fixed >> (8 * 4)) & 0xFF),
+        static_cast<uint8_t>((vmem_fixed >> (8 * 5)) & 0xFF),
+        static_cast<uint8_t>((vmem_fixed >> (8 * 6)) & 0xFF),
+        static_cast<uint8_t>((vmem_fixed >> (8 * 7)) & 0xFF)};
+    stub.insert(stub.end(), mov_rdi_vmem, mov_rdi_vmem + sizeof(mov_rdi_vmem));
+    uint32_t vmem_len = static_cast<uint32_t>(vm_mem) +
+        static_cast<uint32_t>(arena) + 4096;
     uint8_t mov_esi[] = {0xBE,
-        static_cast<uint8_t>(arena & 0xFF),
-        static_cast<uint8_t>((arena >> 8) & 0xFF),
-        static_cast<uint8_t>((arena >> 16) & 0xFF),
-        static_cast<uint8_t>((arena >> 24) & 0xFF)};
+        static_cast<uint8_t>(vmem_len & 0xFF),
+        static_cast<uint8_t>((vmem_len >> 8) & 0xFF),
+        static_cast<uint8_t>((vmem_len >> 16) & 0xFF),
+        static_cast<uint8_t>((vmem_len >> 24) & 0xFF)};
     stub.insert(stub.end(), mov_esi, mov_esi + sizeof(mov_esi));
     uint8_t mov_edx[] = {0xBA, 0x03, 0x00, 0x00, 0x00};
     stub.insert(stub.end(), mov_edx, mov_edx + sizeof(mov_edx));
-    // MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED
     uint8_t mov_r10d[] = {0x41, 0xBA, 0x32, 0x00, 0x00, 0x00};
     stub.insert(stub.end(), mov_r10d, mov_r10d + sizeof(mov_r10d));
     uint8_t mov_r8_m1[] = {0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF};
@@ -313,8 +282,55 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
     stub.insert(stub.end(), mov_eax_9, mov_eax_9 + sizeof(mov_eax_9));
     uint8_t syscall_mmap[] = {0x0F, 0x05};
     stub.insert(stub.end(), syscall_mmap, syscall_mmap + sizeof(syscall_mmap));
-    stub.push_back(0x5E);                       // pop rsi
-    // mov [rsi+0x1FF8], rax        48 89 86 F8 1F 00 00
+    // mov rsi, rax  (REX.W + 89 /r) = 3 bytes
+    uint8_t mov_rsi_rax[] = {0x48, 0x89, 0xC6};
+    stub.insert(stub.end(), mov_rsi_rax, mov_rsi_rax + sizeof(mov_rsi_rax));
+
+    // --- native heap arena: mmap MAP_FIXED at 0x600000000000 (1 MiB) —
+    // away from the VM memory region and the ld's brk allocations; its
+    // base is recorded in the VM region at +0x1FF8 for SYS_ARRAY_NEW.
+    // RSI (the VM memory base) is saved in RBX across the mmap — the
+    // mmap's arg setup clobbers RSI and the syscall clobbers RCX/R11.
+    //   push rsi                  56
+    //   mov rdi, 0x600000000000   48 BF <imm64>
+    //   mov esi, arena            BE <imm32>
+    //   mov edx, 3 / mov r10d, 0x32 / mov r8, -1 / xor r9d, r9d
+    //   mov eax, 9 / syscall
+    //   mov [rsi+0x1FF8], rax
+    //   pop rsi                   5E
+    const uint64_t arena_fixed = 0x600000000000ULL;
+    stub.push_back(0x56);                       // push rsi (the VM base)
+    uint8_t mov_rdi_arena[] = {0x48, 0xBF,
+        static_cast<uint8_t>((arena_fixed >> (8 * 0)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 1)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 2)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 3)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 4)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 5)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 6)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 7)) & 0xFF)};
+    stub.insert(stub.end(), mov_rdi_arena, mov_rdi_arena + sizeof(mov_rdi_arena));
+    uint8_t mov_esi_a[] = {0xBE,
+        static_cast<uint8_t>(arena & 0xFF),
+        static_cast<uint8_t>((arena >> 8) & 0xFF),
+        static_cast<uint8_t>((arena >> 16) & 0xFF),
+        static_cast<uint8_t>((arena >> 24) & 0xFF)};
+    stub.insert(stub.end(), mov_esi_a, mov_esi_a + sizeof(mov_esi_a));
+    uint8_t mov_edx_a[] = {0xBA, 0x03, 0x00, 0x00, 0x00};
+    stub.insert(stub.end(), mov_edx_a, mov_edx_a + sizeof(mov_edx_a));
+    uint8_t mov_r10d_a[] = {0x41, 0xBA, 0x32, 0x00, 0x00, 0x00};
+    stub.insert(stub.end(), mov_r10d_a, mov_r10d_a + sizeof(mov_r10d_a));
+    uint8_t mov_r8_m1_a[] = {0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF};
+    stub.insert(stub.end(), mov_r8_m1_a, mov_r8_m1_a + sizeof(mov_r8_m1_a));
+    uint8_t xor_r9d_a[] = {0x45, 0x31, 0xC9};
+    stub.insert(stub.end(), xor_r9d_a, xor_r9d_a + sizeof(xor_r9d_a));
+    uint8_t mov_eax_9_a[] = {0xB8, 0x09, 0x00, 0x00, 0x00};
+    stub.insert(stub.end(), mov_eax_9_a, mov_eax_9_a + sizeof(mov_eax_9_a));
+    uint8_t syscall_arena[] = {0x0F, 0x05};
+    stub.insert(stub.end(), syscall_arena, syscall_arena + sizeof(syscall_arena));
+    stub.push_back(0x5E);                       // pop rsi (restore the VM base)
+    // mov [rsi+0x1FF8], rax — record the arena base AFTER restoring
+    // RSI (the mmap's arg setup clobbered it)
     uint8_t store_arena[] = {0x48, 0x89, 0x86, 0xF8, 0x1F, 0x00, 0x00};
     stub.insert(stub.end(), store_arena, store_arena + sizeof(store_arena));
 

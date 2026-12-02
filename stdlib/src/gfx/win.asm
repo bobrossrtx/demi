@@ -17,6 +17,7 @@
 
 .extern dlopen
 .extern dlsym
+.extern setlocale
 
 .data
 ; NOTE: these live in .data (not .bss) deliberately — the blob's .bss
@@ -65,6 +66,7 @@ gfx_win_n17: DB "XStoreName", 0
 ; jump-table switch (17 cases) rather than a data table.
 
 gfx_win_libname: DB "libX11.so.6", 0
+gfx_win_cname:   DB "C", 0
 gfx_win_title:   DB "DemiEngine", 0
 
 .text
@@ -86,6 +88,15 @@ gfx_win_open:
     MOV RAX, [gfx_win_open_f]
     TEST RAX, RAX
     JNZ gfx_wo_ok            ; already open
+    ; Force the C locale BEFORE XOpenDisplay: with a non-C locale
+    ; libX11 dlopens its locale modules, and the dynamic linker's
+    ; dl_open hook is uninitialized in these raw-_start executables
+    ; (libc's early init never ran), which segfaults. With LC_ALL=C
+    ; XOpenDisplay takes the built-in path and never dlopens.
+    XOR RDI, RDI             ; LC_ALL
+    LEA RSI, [gfx_win_cname]
+    MOV RAX, 0
+    CALL setlocale
     ; dlopen("libX11.so.6", RTLD_NOW=2)
     LEA RDI, [gfx_win_libname]
     MOV RSI, 2
