@@ -279,8 +279,21 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
     // pop rsi                    5E
     // mov [rsi+0x1FF8], rax      48 89 86 F8 1F 00 00
     stub.push_back(0x56);                       // push rsi
-    uint8_t xor_edi_edi[] = {0x31, 0xFF};
-    stub.insert(stub.end(), xor_edi_edi, xor_edi_edi + sizeof(xor_edi_edi));
+    // The arena is mapped MAP_FIXED at a fixed high address: without a
+    // hint the kernel places it right after the image's segment, where
+    // the dynamic linker's own allocations (link_map structures for
+    // later dlopen calls) also live — the two would corrupt each other.
+    const uint64_t arena_fixed = 0x600000000000ULL;
+    uint8_t mov_rdi_arena[] = {0x48, 0xBF,
+        static_cast<uint8_t>((arena_fixed >> (8 * 0)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 1)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 2)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 3)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 4)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 5)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 6)) & 0xFF),
+        static_cast<uint8_t>((arena_fixed >> (8 * 7)) & 0xFF)};
+    stub.insert(stub.end(), mov_rdi_arena, mov_rdi_arena + sizeof(mov_rdi_arena));
     uint8_t mov_esi[] = {0xBE,
         static_cast<uint8_t>(arena & 0xFF),
         static_cast<uint8_t>((arena >> 8) & 0xFF),
@@ -289,7 +302,8 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
     stub.insert(stub.end(), mov_esi, mov_esi + sizeof(mov_esi));
     uint8_t mov_edx[] = {0xBA, 0x03, 0x00, 0x00, 0x00};
     stub.insert(stub.end(), mov_edx, mov_edx + sizeof(mov_edx));
-    uint8_t mov_r10d[] = {0x41, 0xBA, 0x22, 0x00, 0x00, 0x00};
+    // MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED
+    uint8_t mov_r10d[] = {0x41, 0xBA, 0x32, 0x00, 0x00, 0x00};
     stub.insert(stub.end(), mov_r10d, mov_r10d + sizeof(mov_r10d));
     uint8_t mov_r8_m1[] = {0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF};
     stub.insert(stub.end(), mov_r8_m1, mov_r8_m1 + sizeof(mov_r8_m1));
