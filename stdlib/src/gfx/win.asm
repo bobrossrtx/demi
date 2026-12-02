@@ -408,7 +408,6 @@ gfx_wp_copy:
     TEST RCX, RCX
     JZ gfx_wp_copied
     MOV EDI, [RAX]
-    SHL EDI, 8               ; the server consumes one dropped top byte
     MOV [RSI], EDI
     ADD RAX, 4
     ADD RSI, 4
