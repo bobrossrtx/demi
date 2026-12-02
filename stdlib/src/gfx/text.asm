@@ -15,13 +15,18 @@
 ; clipped against the state clip rect, so glyphs may straddle edges.
 .global gfx_font_char
 gfx_font_char:
+    ; dispatch: state.font_id != 0 -> GFNT renderer (font.asm).
+    ; RDI must be translated to a host address first (VM addr + mem base).
+    ADD RDI, R15
+    MOV EAX, dword [RDI+40]
+    TEST EAX, EAX
+    JNZ gfx_gfnt_char
+    ; RDI is already the HOST state address (translated above)
+    MOV RBX, RDI
     PUSH RBP
     MOV RBP, RSP
     PUSH RBX
     SUB RSP, 32
-    ; state -> R8 fb, R9 w, R10 h, R11 fg; glyph row pointer in RBX
-    MOV RBX, RDI
-    ADD RBX, R15
     MOV R8d, dword [RBX+4]   ; fb
     MOV R9d, dword [RBX+8]   ; w
     MOV R10d, dword [RBX+12] ; h
@@ -109,13 +114,13 @@ gfx_fc_row_next:
     INC QWORD [RBP-56]         ; absolute y++
     JMP gfx_fc_row
 gfx_fc_skip:
-    XOR EAX, EAX
+    MOV EAX, 8
     ADD RSP, 32
     POP RBX
     POP RBP
     RET
 gfx_fc_done:
-    XOR EAX, EAX
+    MOV EAX, 8
     ADD RSP, 32
     POP RBX
     POP RBP

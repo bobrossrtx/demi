@@ -66,4 +66,14 @@ namespace gfx {
     // Pixel width of a NUL-terminated string (chars * 8 for the built-in
     // font). The state arg keeps the signature proportional-font ready.
     fn text_width(state: i32, s: i32) -> i32;
+    // ---- GFNT font registry ----
+    // Load a GFNT font blob (see docs/usage/GFX.md for the format).
+    // Returns the slot id (1..4), -1 invalid, -2 no free slot.
+    fn font_load(state: i32, gfnt: i32) -> i32;
+    // Free a registry slot (0 = built-in: bad).
+    fn font_free(state: i32, slot: i32) -> i32;
+    // Write gw, gh, first, count (4 dwords) to out for a slot.
+    fn font_info(state: i32, slot: i32, out: i32) -> void;
+    // Select the font used by font_char/font_str (0 = built-in 8x8).
+    fn font_select(state: i32, slot: i32) -> i32;
 }

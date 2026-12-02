@@ -1,7 +1,9 @@
 ; gfx.asm — stdlib.gfx entry: includes every gfx sub-namespace.
-; core   — state block, colors, pixel, clear
-; shapes — line primitives (hline/vline)
-; text   — 8x8 monospace glyph rendering
+; core   — state block v2, colors, pixel, clear, clip
+; shapes — lines, circles, invert
+; text   — glyph rendering (built-in 8x8 + GFNT fonts), measurement
+; font   — GFNT font registry (load/select/free/info)
 .include "core.asm"
 .include "shapes.asm"
+.include "font.asm"
 .include "text.asm"

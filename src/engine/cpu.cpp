@@ -1026,7 +1026,16 @@ void CPU::handle_extcall(bool& running) {
     uint64_t a1 = get_register_64(Register::RCX);
     uint64_t a2 = get_register_64(Register::RDX);
     uint64_t a3 = get_register_64(Register::RBX);
+    if (getenv("DEMI_EXTCALL_DEBUG")) {
+        fprintf(stderr, "[extcall] id=%llu fn=%p a0=%llu a1=%llu a2=%llu a3=%llu\n",
+                (unsigned long long)id, fn, (unsigned long long)a0,
+                (unsigned long long)a1, (unsigned long long)a2,
+                (unsigned long long)a3);
+    }
     uint64_t result = call_extern_shim(fn, abi_block_, memory.data(), a0, a1, a2, a3);
+    if (getenv("DEMI_EXTCALL_DEBUG")) {
+        fprintf(stderr, "[extcall] result=%llu\n", (unsigned long long)result);
+    }
     set_register_64(Register::RAX, result);
 }
 
