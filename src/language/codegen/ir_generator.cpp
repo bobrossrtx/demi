@@ -2216,7 +2216,15 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             break;
                         }
                         if (obj == "gfx" && method == "poll") {
-                            // gfx.poll() — SYS_GFX_POLL(220)
+                            // gfx.poll() or gfx.poll(state_vm) —
+                            // SYS_GFX_POLL(220). With the state arg:
+                            // R3 (RBX) = state address; the handler
+                            // updates the state's mouse/key fields.
+                            if (!expr.args.empty()) {
+                                int st_reg = alloc_temp();
+                                generate_expr(*expr.args[0], st_reg);
+                                emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(st_reg));
+                            }
                             emit_load_imm(0, 220);
                             emit_opcode(0xCD); emit_byte(0x80);
                             if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);

@@ -54,9 +54,12 @@ public:
 
     /// Event byte returned by poll (port protocol read and gfx.poll).
     enum Event : uint8_t {
-        EVENT_NONE = 0,
-        EVENT_QUIT = 1,
-        EVENT_KEY  = 2,
+        EVENT_NONE  = 0,
+        EVENT_QUIT  = 1,
+        EVENT_KEY   = 2,
+        EVENT_MMOVE = 3,
+        EVENT_MDOWN = 4,
+        EVENT_MUP   = 5,
     };
 
     GfxDevice() = default;
@@ -102,7 +105,24 @@ public:
     uint32_t width() const { return width_; }
     uint32_t height() const { return height_; }
 
+    /// Polls pending events and updates the mouse state fields.
+    /// Returns the event type (Event enum). mouse_x/y/buttons reflect the
+    /// latest position/buttons after any motion/button events are drained;
+    /// last_key holds the keysym of the most recent KeyPress.
+    uint32_t poll_mouse(int32_t& mouse_x, int32_t& mouse_y,
+                        uint32_t& buttons, uint32_t& last_key);
+
+    /// Latest mouse position/buttons (readable without an event).
+    int32_t mouse_x() const { return mouse_x_; }
+    int32_t mouse_y() const { return mouse_y_; }
+    uint32_t buttons() const { return buttons_; }
+    uint32_t last_key() const { return last_key_; }
+
 private:
+    int32_t mouse_x_ = 0;
+    int32_t mouse_y_ = 0;
+    uint32_t buttons_ = 0;
+    uint32_t last_key_ = 0;
     /**
      * Lazily connect to the X11 display. Safe to call repeatedly.
      * @return true when a display connection is available

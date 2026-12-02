@@ -94,7 +94,9 @@ uint64_t GfxDevice::open(uint32_t width, uint32_t height) {
     wm_delete_ = XInternAtom(display_, "WM_DELETE_WINDOW", False);
     XSetWMProtocols(display_, window_, &wm_delete_, 1);
 
-    XSelectInput(display_, window_, ExposureMask | StructureNotifyMask | KeyPressMask);
+    XSelectInput(display_, window_, ExposureMask | StructureNotifyMask |
+        KeyPressMask | KeyReleaseMask | ButtonPressMask |
+        ButtonReleaseMask | PointerMotionMask);
     XStoreName(display_, window_, "Demi");
     XMapWindow(display_, window_);
     XFlush(display_);
@@ -148,6 +150,78 @@ int GfxDevice::present(const std::vector<uint8_t>& fb_data) {
         return -1;
     }
     return 0;
+}
+
+uint32_t GfxDevice::poll_mouse(int32_t& mouse_x, int32_t& mouse_y,
+                               uint32_t& buttons, uint32_t& last_key) {
+    uint32_t event = EVENT_NONE;
+    XEvent ev;
+    while (XPending(display_) > 0) {
+        XNextEvent(display_, &ev);
+        switch (ev.type) {
+        case ClientMessage:
+            if (static_cast<Atom>(ev.xclient.data.l[0]) == wm_delete_) {
+                teardown_window();
+                window_open_ = false;
+                event = EVENT_QUIT;
+            }
+            break;
+        case DestroyNotify:
+            teardown_window();
+            window_open_ = false;
+            event = EVENT_QUIT;
+            break;
+        case KeyPress: {
+            char keys[8] = {0};
+            KeySym sym = 0;
+            XLookupString(&ev.xkey, keys, sizeof(keys), &sym, nullptr);
+            last_key_ = static_cast<uint32_t>(sym);
+            event = EVENT_KEY;
+            break;
+        }
+        case KeyRelease:
+            event = EVENT_NONE;
+            break;
+        case ButtonPress:
+            if (ev.xbutton.button <= 3) {
+                buttons_ |= 1u << (ev.xbutton.button - 1);
+            }
+            mouse_x_ = ev.xbutton.x;
+            mouse_y_ = ev.xbutton.y;
+            event = EVENT_MDOWN;
+            break;
+        case ButtonRelease:
+            if (ev.xbutton.button <= 3) {
+                buttons_ &= ~(1u << (ev.xbutton.button - 1));
+            }
+            mouse_x_ = ev.xbutton.x;
+            mouse_y_ = ev.xbutton.y;
+            event = EVENT_MUP;
+            break;
+        case MotionNotify:
+            mouse_x_ = ev.xmotion.x;
+            mouse_y_ = ev.xmotion.y;
+            if (event != EVENT_MDOWN && event != EVENT_MUP) {
+                event = EVENT_MMOVE;
+            }
+            break;
+        case Expose:
+            if (window_open_ && image_ != nullptr) {
+                XPutImage(display_, window_, gc_, image_, 0, 0, 0, 0,
+                    static_cast<int>(width_), static_cast<int>(height_));
+                XFlush(display_);
+            }
+            break;
+        default:
+            break;
+        }
+        if (event == EVENT_QUIT) break;
+    }
+    mouse_x = mouse_x_;
+    mouse_y = mouse_y_;
+    buttons = buttons_;
+    last_key = last_key_;
+    return event;
 }
 
 uint32_t GfxDevice::poll_event() {
@@ -320,6 +394,80 @@ int GfxDevice::present(const std::vector<uint8_t>& fb_data) {
     (void)fb_data;
     return -1;
 }
+
+
+uint32_t GfxDevice::poll_mouse(int32_t& mouse_x, int32_t& mouse_y,
+                               uint32_t& buttons, uint32_t& last_key) {
+    uint32_t event = EVENT_NONE;
+    XEvent ev;
+    while (XPending(display_) > 0) {
+        XNextEvent(display_, &ev);
+        switch (ev.type) {
+        case ClientMessage:
+            if (static_cast<Atom>(ev.xclient.data.l[0]) == wm_delete_) {
+                teardown_window();
+                window_open_ = false;
+                event = EVENT_QUIT;
+            }
+            break;
+        case DestroyNotify:
+            teardown_window();
+            window_open_ = false;
+            event = EVENT_QUIT;
+            break;
+        case KeyPress: {
+            char keys[8] = {0};
+            KeySym sym = 0;
+            XLookupString(&ev.xkey, keys, sizeof(keys), &sym, nullptr);
+            last_key_ = static_cast<uint32_t>(sym);
+            event = EVENT_KEY;
+            break;
+        }
+        case KeyRelease:
+            event = EVENT_NONE;  // key release: state only
+            break;
+        case ButtonPress:
+            if (ev.xbutton.button <= 3) {
+                buttons_ |= 1u << (ev.xbutton.button - 1);
+            }
+            mouse_x_ = ev.xbutton.x;
+            mouse_y_ = ev.xbutton.y;
+            event = EVENT_MDOWN;
+            break;
+        case ButtonRelease:
+            if (ev.xbutton.button <= 3) {
+                buttons_ &= ~(1u << (ev.xbutton.button - 1));
+            }
+            mouse_x_ = ev.xbutton.x;
+            mouse_y_ = ev.xbutton.y;
+            event = EVENT_MUP;
+            break;
+        case MotionNotify:
+            mouse_x_ = ev.xmotion.x;
+            mouse_y_ = ev.xmotion.y;
+            if (event != EVENT_MDOWN && event != EVENT_MUP) {
+                event = EVENT_MMOVE;
+            }
+            break;
+        case Expose:
+            if (window_open_ && image_ != nullptr) {
+                XPutImage(display_, window_, gc_, image_, 0, 0, 0, 0,
+                    static_cast<int>(width_), static_cast<int>(height_));
+                XFlush(display_);
+            }
+            break;
+        default:
+            break;
+        }
+        if (event == EVENT_QUIT) break;
+    }
+    mouse_x = mouse_x_;
+    mouse_y = mouse_y_;
+    buttons = buttons_;
+    last_key = last_key_;
+    return event;
+}
+
 
 uint32_t GfxDevice::poll_event() { return EVENT_QUIT; }
 

@@ -1039,6 +1039,13 @@ void CPU::handle_extcall(bool& running) {
     set_register_64(Register::RAX, result);
 }
 
+static inline void dword_write_helper(uint8_t* mem, uint64_t addr, uint32_t val) {
+    mem[addr]     = static_cast<uint8_t>(val);
+    mem[addr + 1] = static_cast<uint8_t>(val >> 8);
+    mem[addr + 2] = static_cast<uint8_t>(val >> 16);
+    mem[addr + 3] = static_cast<uint8_t>(val >> 24);
+}
+
 void CPU::handle_syscall(bool& running) {
     // Linux syscall conventions (INT 0x80):
     // EAX (RAX/R0) = syscall number
@@ -1908,8 +1915,21 @@ void CPU::handle_syscall(bool& running) {
         }
 
         case Syscall::SYS_GFX_POLL: {
-            // → 0 no event, 1 quit, (keysym << 8) | 2 key press
-            result = gfx_device_ ? static_cast<long>(gfx_device_->poll_event()) : 1L;
+            // → event type: 0 none, 1 quit, 2 key, 3 mouse move,
+            //   4 mouse down, 5 mouse up.
+            // arg1 = state VM address (optional): when nonzero, the mouse
+            // position/buttons and last_key fields (state+44..56) are
+            // updated from the device after draining the event queue.
+            if (!gfx_device_) { result = 1L; break; }
+            int32_t mx = 0, my = 0;
+            uint32_t btns = 0, lkey = 0;
+            result = static_cast<long>(gfx_device_->poll_mouse(mx, my, btns, lkey));
+            if (arg1 != 0 && arg1 + 64 <= memory.size()) {
+                dword_write_helper(memory.data(), arg1 + 44, static_cast<uint32_t>(mx));
+                dword_write_helper(memory.data(), arg1 + 48, static_cast<uint32_t>(my));
+                dword_write_helper(memory.data(), arg1 + 52, btns);
+                dword_write_helper(memory.data(), arg1 + 56, lkey);
+            }
             break;
         }
 
