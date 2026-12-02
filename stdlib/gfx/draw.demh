@@ -91,4 +91,18 @@ namespace gfx {
     fn con_putc(state: i32, ch: i32) -> i32;
     // Fill the cell at the cursor with the background color.
     fn con_cell_clear(state: i32) -> void;
+    // ---- Images (TGA) ----
+    // Read a TGA's dimensions. out+0/+4/+8 receive w/h/bpp-bytes.
+    // Returns 0, -1 (file error), or -2 (unsupported TGA: only
+    // uncompressed/RLE true-color, top-down, no color map/ID).
+    fn info_tga(path: string, out: i32) -> i32;
+    // Decode a TGA into the state's framebuffer at (0,0), cropped to
+    // the surface. filebuf must be a VM buffer of at least
+    // 18 + w*h*bpp bytes (from info_tga); the whole file is read into
+    // it (capped at 1 MiB). out+0/+4/+8 receive w/h/bpp-bytes.
+    // Returns 0, -1 (file error), or -2 (unsupported/truncated TGA).
+    fn load_tga(state: i32, path: string, filebuf: i32, out: i32) -> i32;
+    // Write the framebuffer as an uncompressed 24-bit top-down TGA.
+    // Returns 0, or -errno on failure.
+    fn save_tga(state: i32, path: string) -> i32;
 }

@@ -8,3 +8,4 @@
 .include "text.asm"
 .include "blit.asm"
 .include "con.asm"
+.include "image.asm"
