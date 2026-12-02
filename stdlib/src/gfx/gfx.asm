@@ -5,6 +5,6 @@
 ; font   — GFNT font registry (load/select/free/info)
 .include "core.asm"
 .include "shapes.asm"
-.include "font.asm"
 .include "text.asm"
 .include "blit.asm"
+.include "con.asm"

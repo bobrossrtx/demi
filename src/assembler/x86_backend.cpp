@@ -676,6 +676,17 @@ BackendArtifact X86Backend::emit(const IRProgram& program_in) {
         return artifact;
     }
 
+    // The emitted .text layout is the ground truth here too (same
+    // reasoning as the X86_32 path): the sizing-estimate offsets desync
+    // once any instruction's emitted size differs from the estimate, and
+    // both the symtab entries and the deferred PC32 relocations would
+    // then bake in drifted addresses.
+    for (auto& sym : adjusted_program.symbols) {
+        if (!sym.defined || sym.section != IRSectionKind::Text) continue;
+        auto it = artifact.symbol_offsets.find(sym.name);
+        if (it != artifact.symbol_offsets.end())
+            sym.offset = it->second;
+    }
     ELF64ObjectWriter writer;
     artifact.bytes = writer.write_object(adjusted_program, artifact.errors, &text_bytes, &text_relocations);
     return artifact;

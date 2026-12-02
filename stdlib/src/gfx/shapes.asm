@@ -59,7 +59,7 @@ gfx_hline_l1:
     IMUL RAX, R8
     ADD RAX, RSI
     SHL RAX, 2
-    MOV RDI, dword [RBX+4]   ; fb VM (v2 offset)
+    MOV EDI, dword [RBX+4]   ; fb VM (v2 offset)
     ADD RAX, RDI
     ADD RAX, R15             ; host
     MOV RCX, R10D
@@ -131,7 +131,7 @@ gfx_vline_l1:
     IMUL RAX, R8
     ADD RAX, RSI
     SHL RAX, 2
-    MOV RDI, dword [RBX+4]
+    MOV EDI, dword [RBX+4]
     ADD RAX, RDI
     ADD RAX, R15
     MOV [RBP-32], RAX        ; pixel cursor
@@ -215,7 +215,7 @@ gfx_inv_l1:
     IMUL RAX, R8
     ADD RAX, RSI
     SHL RAX, 2
-    MOV RDI, dword [RBX+4]
+    MOV EDI, dword [RBX+4]
     ADD RAX, RDI
     ADD RAX, R15
 gfx_inv_lp:

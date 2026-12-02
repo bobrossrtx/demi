@@ -141,6 +141,15 @@ std::vector<uint8_t> emit_section_payload(const IRProgram& program, IRSectionKin
             continue;
         }
 
+        if (record.directive == "RESB" || record.directive == ".resb" ||
+            record.directive == ".bss") {
+            if (!record.values.empty() && record.values.front().kind == IROperandKind::Immediate) {
+                const auto count = static_cast<size_t>(std::max<int64_t>(0, std::get<IRImmediateOperand>(record.values.front().value).value));
+                out.resize(out.size() + count, 0);
+            }
+            continue;
+        }
+
         if (record.directive == ".zero") {
             if (!record.values.empty() && record.values.front().kind == IROperandKind::Immediate) {
                 const auto count = static_cast<size_t>(std::max<int64_t>(0, std::get<IRImmediateOperand>(record.values.front().value).value));

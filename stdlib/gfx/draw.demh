@@ -81,4 +81,14 @@ namespace gfx {
     fn blit(state: i32, src_fb: i32, src_w: i32, src_h: i32) -> i32;
     // Scroll the framebuffer contents by (dx, dy). Positive = right/down.
     fn scroll(state: i32, dx: i32, dy: i32) -> void;
+    // ---- Console (character grid over the framebuffer) ----
+    // The state block doubles as the console: [64] cursor col, [68]
+    // cursor row, cell = 8x8 px. con_init derives the grid from w/h.
+    // Initialize the console (cursor to 0,0; cell 8x8).
+    fn con_init(state: i32) -> void;
+    // Render the character at the cursor cell and advance the column.
+    // Newline (10) moves to the next row, column 0. Returns 8.
+    fn con_putc(state: i32, ch: i32) -> i32;
+    // Fill the cell at the cursor with the background color.
+    fn con_cell_clear(state: i32) -> void;
 }
