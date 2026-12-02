@@ -2247,7 +2247,7 @@ public:
             }
             std::string cmd = "gcc -shared -o '" + abs_out.string() + "' '" + obj_tmp + "'";
             int rc = std::system(cmd.c_str());
-            std::remove(obj_tmp.c_str());
+            // KEEP-OBJ (debug): std::remove(obj_tmp.c_str());
             if (rc != 0) {
                 std::cerr << "Error: gcc -shared failed for " << abs_out.string() << std::endl;
                 had_failure_ = true;

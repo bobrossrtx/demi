@@ -225,6 +225,10 @@ std::optional<ExternLibrary> build_extern_library(
     lib.blob.assign(static_cast<size_t>(blob_size), 0);
     for (const auto& p : parts) {
         const Section& s = sections[p.sec_idx];
+        // NOBITS (.bss) has no file content — the reservation stays
+        // zero (copying from s.offset=0 would embed the object's ELF
+        // header into the runtime scratch space).
+        if (s.type == 8 /* NOBITS */) continue;
         std::memcpy(lib.blob.data() + p.blob_off, obj.data() + s.offset, s.size);
     }
 
@@ -303,6 +307,11 @@ std::optional<ExternLibrary> build_extern_library(
         }
     }
 
+    if (std::getenv("DEMI_LINK_DEBUG"))
+        std::cerr << "[blob] size=" << lib.blob.size() << " layout: text=0 data="
+                  << ([&]{ for (auto& p : parts) if (p.sec_idx == 2) return p.blob_off; return (uint64_t)0; })()
+                  << " bss=" << ([&]{ for (auto& p : parts) if (p.sec_idx == 4) return p.blob_off; return (uint64_t)0; })()
+                  << std::endl;
     return lib;
 }
 
