@@ -18,7 +18,12 @@
 .extern dlopen
 .extern dlsym
 
-.bss
+.data
+; NOTE: these live in .data (not .bss) deliberately — the blob's .bss
+; sits in the PT_LOAD's p_memsz-only tail, which the dynamic linker's
+; brk-based allocations for later dlopen'd libraries (libX11's
+; link_map etc) overrun; the fn-pointer table was being corrupted by
+; the linker's own data. .data lands in p_filesz, ahead of the brk.
 gfx_win_dpy:    .resb 8    ; Display*
 gfx_win_win:    .resb 8    ; Window
 gfx_win_gc:     .resb 8    ; GC
