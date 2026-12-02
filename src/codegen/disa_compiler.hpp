@@ -12,8 +12,15 @@ class DISAToX86Compiler {
 private:
     static constexpr int32_t MAX_SAVED_REGISTER_BYTES = 96;
     static constexpr int32_t SPILL_SLOT_SIZE = 8;
+    // The prologue pushes 6 registers (rbp + rbx + r12-r15) after entering
+    // with rsp%16 == 8 (SysV), leaving rsp%16 == 0, so the extra 8 keeps
+    // internal call sites at rsp%16 == 0 (SysV) — callees (including libc
+    // via extern calls) then see the standard rsp%16 == 8 entry. Without
+    // it, libc's movaps/movdqa (e.g. _dl_open) fault on 8-aligned locals.
+    static constexpr int32_t FRAME_ALIGN_PAD = 8;
     static constexpr int32_t SPILL_FRAME_SIZE = MAX_SAVED_REGISTER_BYTES +
-                                                static_cast<int32_t>(TOTAL_REGISTERS * SPILL_SLOT_SIZE);
+                                                static_cast<int32_t>(TOTAL_REGISTERS * SPILL_SLOT_SIZE) +
+                                                FRAME_ALIGN_PAD;
     // Pinned frame offsets for VM R0-R7 (argument/return registers). Every
     // function allocates these slots FIRST (compile_program), so a caller's
     // R0-R7 always sit at the same offsets — the shared INT80 runtime reads

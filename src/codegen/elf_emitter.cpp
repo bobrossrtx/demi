@@ -413,21 +413,20 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
     // [call(5)][exit path(9)][compiled code]. The call + exit bytes (14)
     // are emitted below, after the registration.
     handler_vaddrs.clear();
-    constexpr size_t kCallAndExitSize = 3 + 5 + 2 + 5 + 2;  // mov rsi,rsp + call + xor edi + mov eax + syscall
+    constexpr size_t kCallAndExitSize = 1 + 5 + 2 + 5 + 2;  // push rsi + call + xor edi + mov eax + syscall
     const uint64_t blob_base = stub_vaddr + stub.size() + reg_size +
                                kCallAndExitSize + compiled_code_size_;
     crash_blob_area_ = build_blob_area(blob_base, handler_vaddrs);
 
-    // Registration goes first, before the call/exit below.
-    stub.insert(stub.end(), reg_code.begin(), reg_code.end());
-
     // Restore RSI = VM memory base: emit_rt_sigaction reuses RSI as the
-    // &struct argument, and the last registration leaves it pointing at the
-    // stack scratch — not the buffer the compiled code addresses VM memory
-    // through. rsp is back at the buffer base here (the 0x40-byte scratch
-    // sub/add pairs cancel out).
-    uint8_t reset_rsi[] = {0x48, 0x89, 0xE6};   // mov rsi, rsp
-    stub.insert(stub.end(), reset_rsi, reset_rsi + sizeof(reset_rsi));
+    // &struct argument for every registration. The VM base was loaded into
+    // RSI from the mmap's return value before the registrations, so save it
+    // on the stack and pop it back after — the old `mov rsi, rsp` restore
+    // assumed a stack-based VM region and handed the compiled entry a stack
+    // pointer instead, faulting every VM-relative access.
+    stub.push_back(0x56);                       // push rsi
+    stub.insert(stub.end(), reg_code.begin(), reg_code.end());
+    stub.push_back(0x5E);                       // pop rsi
 
     // call rel32  (E8 + 4 byte relative offset)
     // Save the position of the call offset for patching
@@ -752,11 +751,12 @@ std::vector<uint8_t> ELFEmitter::generate_executable(
         // Because the content already sits at fixed offsets, the trailing
         // phdr table is appended last; nothing shifts ✓.
         uint64_t phdr_table_off = elf.size();
-        // PT_LOAD (phdr0, at ELF_EH_SIZE): widen filesz/memsz
-        uint64_t total = elf.size() + 2 * 56;
-        le64(&elf[ELF_EH_SIZE + 32], total);     // p_filesz
-        le64(&elf[ELF_EH_SIZE + 40], total);     // p_memsz
-        // trailing phdr table
+        // Trailing phdr table: PT_INTERP, PT_DYNAMIC, then phdr0 (PT_LOAD)
+        // copied from its original slot — three 56-byte entries. The
+        // segment's filesz is widened AFTER the appends so the whole
+        // table is covered: when the table straddles a page boundary
+        // (e_phoff near the segment end), a short filesz leaves the last
+        // phdr's tail unmapped and ld.so faults reading it at startup.
         uint8_t ph[56];
         // PT_INTERP
         std::memset(ph, 0, 56);
@@ -778,20 +778,21 @@ std::vector<uint8_t> ELFEmitter::generate_executable(
         le64(ph + 40, dyn_size);
         le64(ph + 48, 8);
         elf.insert(elf.end(), ph, ph + 56);
-        // e_phnum = 3, e_phoff stays ELF_EH_SIZE (phdr0 there)
-        le16(&elf[ELF_EH_SIZE + 56 - 64 + 56], 0); // no-op guard
-        le16(elf.data() + 56, 3);                // e_phnum at offset 56
-        // NOTE: phdr0 (PT_LOAD) occupies [ELF_EH_SIZE, ELF_EH_SIZE+56);
-        // phdrs 1-2 live in the trailing table; the kernel reads them
-        // consecutively from e_phoff — so phdr0 must be followed by
-        // phdr1/phdr2 CONTIGUOUSLY. Since we cannot insert at
-        // ELF_EH_SIZE+56 without shifting the code, RELOCATE phdr0:
-        // move it into the trailing table too, and point e_phoff at it.
-        // (The kernel allows e_phoff anywhere in the first page.)
+        // e_phnum = 3, e_phoff moves to the trailing table; phdr0
+        // (PT_LOAD) is copied there too — the kernel reads e_phnum
+        // phdrs consecutively from e_phoff, and there was no room for
+        // three consecutive phdrs before the code (the compiled code's
+        // absolute vaddrs forbid shifting it).
         // Copy phdr0 into the trailing table and blank the original.
         std::memcpy(ph, &elf[ELF_EH_SIZE], 56);
         elf.insert(elf.end(), ph, ph + 56);
         std::memset(&elf[ELF_EH_SIZE], 0, 56);
+        // Widen phdr0's filesz/memsz to cover the file including the
+        // full 3-phdr trailing table (do this AFTER the copies above so
+        // the copied phdr0 also carries the widened sizes).
+        uint64_t total = elf.size();
+        le64(&elf[phdr_table_off + 2 * 56 + 32], total);  // copied phdr0 p_filesz
+        le64(&elf[phdr_table_off + 2 * 56 + 40], total);  // copied phdr0 p_memsz
         le64(elf.data() + 32, phdr_table_off);   // e_phoff
         le16(elf.data() + 56, 3);                // e_phnum
         // The trailing table order: PT_INTERP, PT_DYNAMIC, PT_LOAD —

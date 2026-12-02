@@ -2522,19 +2522,32 @@ void DISAToX86Compiler::emit_extern_call(uint64_t blob_offset) {
     encoder.emit_mov_reg_reg(X86Register::R15, X86Register::RSI);
     encoder.emit_xor_reg_reg(X86Register::R14, X86Register::R14);
     encoder.emit_push_reg(X86Register::RSI);   // VM memory base for restore
+
+    // Dynamic stack alignment: nested .dem frames make the call-site rsp
+    // parity vary, and libc (e.g. _dl_open's movdqa) requires the standard
+    // SysV invariant — rsp%16 == 0 at the call instruction, so the callee
+    // sees rsp%16 == 8 after the return address is pushed. Compute the pad
+    // from rsp itself; r11 is scratch (caller-saved, dead across the call,
+    // and the return value rides in rax which must survive untouched):
+    //   mov r11, rsp       49 89 E3
+    //   and rsp, -16       48 81 E4 F0 FF FF FF   (round down)
+    //   sub rsp, 8         48 81 EC 08 00 00 00   (→ rsp%16 == 0 at call)
+    //   push r11           41 53                  (park the original rsp)
     for (uint8_t v = 0; v < 4; ++v) {
         encoder.emit_mov_reg_mem(kSysVArgRegs[v], X86Register::RBP, arg_slot_offset(v));
     }
-
-    // Alignment: 1 (this push) + 6 (prologue) = 7 pushes → rsp%16 == 8
-    // at entry +1 → 0; pad 8 so the callee's retaddr lands 16-aligned.
+    encoder.emit_mov_reg_reg(X86Register::R11, X86Register::RSP);
+    encoder.emit_and_reg_imm32(X86Register::RSP, -16);
     encoder.emit_sub_reg_imm32(X86Register::RSP, 8);
+    encoder.emit_push_reg(X86Register::R11);
 
     // call rel32 into the blob — target unknown until the blob is appended
     extern_fixups_.push_back({encoder.size() + 1, blob_offset});
     encoder.emit_call_rel32(0);
 
-    encoder.emit_add_reg_imm32(X86Register::RSP, 8);
+    // pop rsp restores rsp to its pre-call value from the parked slot and
+    // leaves rax (the return value) untouched.
+    encoder.emit_pop_reg(X86Register::RSP);
 
     encoder.emit_mov_mem_reg(X86Register::RBP, arg_slot_offset(0), X86Register::RAX);
     slot_contains_valid[0] = true;

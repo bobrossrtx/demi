@@ -82,7 +82,7 @@ gfx_win_open:
     PUSH RBP
     MOV RBP, RSP
     PUSH RBX
-    SUB RSP, 96
+    SUB RSP, 104             ; keep rsp 16-aligned at the libc calls
     MOV [RBP-8], RDI         ; w
     MOV [RBP-16], RSI        ; h
     MOV RAX, [gfx_win_open_f]
@@ -316,20 +316,20 @@ gfx_wo_syms_done:
     CALL [gfx_win_fn+80]
     MOV dword [gfx_win_open_f], 1
     MOV EAX, 1
-    ADD RSP, 96
+    ADD RSP, 104
     POP RBX
     POP RBP
     RET
 gfx_wo_ok:
     MOV EAX, 1
-    ADD RSP, 96
+    ADD RSP, 104
     POP RBX
     POP RBP
     RET
 gfx_wo_fail:
     MOV EAX, 1
     NEG EAX
-    ADD RSP, 96
+    ADD RSP, 104
     POP RBX
     POP RBP
     RET
@@ -345,7 +345,7 @@ gfx_win_present:
     PUSH RBP
     MOV RBP, RSP
     PUSH RBX
-    SUB RSP, 32
+    SUB RSP, 40              ; keep rsp 16-aligned at the Xlib calls
     MOV RAX, [gfx_win_open_f]
     TEST RAX, RAX
     JZ gfx_wp_fail
@@ -390,14 +390,14 @@ gfx_wp_copied:
     MOV RDI, [gfx_win_dpy]
     CALL [gfx_win_fn+80]
     XOR EAX, EAX
-    ADD RSP, 32
+    ADD RSP, 40
     POP RBX
     POP RBP
     RET
 gfx_wp_fail:
     MOV EAX, 1
     NEG EAX
-    ADD RSP, 32
+    ADD RSP, 40
     POP RBX
     POP RBP
     RET
@@ -410,7 +410,7 @@ gfx_wp_fail:
 gfx_win_poll:
     PUSH RBP
     MOV RBP, RSP
-    SUB RSP, 224             ; XEvent buffer at RBP-224
+    SUB RSP, 224             ; XEvent buffer at RBP-224 (232-8: keep rsp%16==0 at the Xlib calls)
     MOV RAX, [gfx_win_open_f]
     TEST RAX, RAX
     JZ gfx_wp_none
@@ -456,7 +456,7 @@ gfx_wp_none:
 gfx_win_close:
     PUSH RBP
     MOV RBP, RSP
-    SUB RSP, 16
+    SUB RSP, 16              ; push rbp leaves rsp%16==0; 16 ≡ 0 keeps it
     MOV RAX, [gfx_win_open_f]
     TEST RAX, RAX
     JZ gfx_wc_ret
