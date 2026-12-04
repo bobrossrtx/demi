@@ -37,7 +37,7 @@ gfx_win_open_f: .resb 4
 gfx_win_pad:    .resb 4
 gfx_win_evt:    .resb 192  ; XEvent scratch for the expose wait
 gfx_win_exct:   .resb 4    ; expose-wait event budget counter
-gfx_win_fn:     .resb 232  ; resolved X11 function pointers (29 slots)
+gfx_win_fn:     .resb 240  ; resolved X11 function pointers (30 slots)
 
 .data
 ; X11 function names, NUL-terminated, in the table order below
@@ -63,6 +63,7 @@ gfx_win_n24: DB "XCreatePixmap", 0
 gfx_win_n25: DB "XFreePixmap", 0
 gfx_win_n26: DB "XCopyArea", 0
 gfx_win_n27: DB "XSync", 0
+gfx_win_n28: DB "XSetWMNormalHints", 0
 ; the name table holds the ADDRESSES of the name strings; DASM's .dq
 ; takes literals only, so build it from .dd pairs (64-bit = 2 x 32-bit
 ; halves; the strings live in the first 4 GB of the image? No —
@@ -73,6 +74,9 @@ gfx_win_n27: DB "XSync", 0
 ; jump-table switch (17 cases) rather than a data table.
 
 gfx_win_libname: DB "libX11.so.6", 0
+; XSizeHints scratch (123 bytes standard, zero-initialized in .data);
+; fields used: flags@0, min/max width/height @24..39
+gfx_win_hints:   .resb 128
 gfx_win_cname:   DB "C", 0
 gfx_win_title:   DB "DemiEngine", 0
 
@@ -222,6 +226,11 @@ gfx_win_open:
     MOV RAX, 0
     CALL dlsym
     MOV [gfx_win_fn+216], RAX
+    MOV RDI, [RBP-24]
+    LEA RSI, [gfx_win_n28]
+    MOV RAX, 0
+    CALL dlsym
+    MOV [gfx_win_fn+224], RAX
 gfx_wo_syms_done:
     ; XOpenDisplay(NULL)
     XOR RDI, RDI
@@ -341,6 +350,23 @@ gfx_wo_syms_done:
     MOV RSI, [gfx_win_win]
     LEA RDX, [gfx_win_title]
     CALL [gfx_win_fn+112]
+    ; XSetWMNormalHints(dpy, win, hints) with PMinSize|PMaxSize — the
+    ; framebuffer is fixed-size, so forbid the WM from resizing the
+    ; window (a resize blanks the contents to the background pixel)
+    ; XSizeHints (64-bit: long = 8): flags@0, x@8, y@12, width@16,
+    ; height@20, min_width@24, min_height@28, max_width@32, max_height@36
+    MOV RDI, RBX
+    MOV RSI, [gfx_win_win]
+    LEA RDX, [gfx_win_hints]
+    MOV EAX, [RBP-8]         ; w
+    MOV [RDX+24], EAX        ; min_width
+    MOV [RDX+32], EAX        ; max_width
+    MOV EAX, [RBP-16]        ; h
+    MOV [RDX+28], EAX        ; min_height
+    MOV [RDX+36], EAX        ; max_height
+    MOV RAX, 384             ; PMinSize|PMaxSize
+    MOV [RDX], RAX           ; flags (long)
+    CALL [gfx_win_fn+224]
     ; XMapWindow(dpy, win)
     MOV RDI, RBX
     MOV RSI, [gfx_win_win]
@@ -543,6 +569,23 @@ gfx_wpl_loop:
     JE gfx_wpl_quit
     CMP EAX, 2                 ; KeyPress
     JE gfx_wpl_key
+    CMP EAX, 12                ; Expose: the server discarded the window
+    JNE gfx_wpl_loop           ; contents — repaint from the pixmap
+    ; XCopyArea(dpy, src=pixmap, dst=win, gc, 0,0, 0,0, w, h) — same
+    ; stack-arg layout as in win_present: args 7..10 = width, height,
+    ; dst_x, dst_y pushed in reverse
+    MOV RDI, [gfx_win_dpy]
+    MOV RSI, [gfx_win_pix]
+    MOV RDX, [gfx_win_win]
+    MOV RCX, [gfx_win_gc]
+    XOR R8, R8
+    XOR R9, R9
+    PUSH qword [gfx_win_h]
+    PUSH qword [gfx_win_w]
+    PUSH 0
+    PUSH 0
+    CALL [gfx_win_fn+208]
+    ADD RSP, 32
     JMP gfx_wpl_loop
 gfx_wpl_quit:
     MOV dword [gfx_win_open_f], 0
