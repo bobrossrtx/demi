@@ -491,6 +491,9 @@ void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
         {"gfx.present", {{"fb", "w", "h"}, "i32"}},
         {"gfx.poll", {{}, "i32"}},
         {"gfx.close", {{}, "i32"}},
+        {"gfx.width", {{}, "i32"}},
+        {"gfx.height", {{}, "i32"}},
+        {"gfx.resizable", {{"lock"}, "i32"}},
     };
     for (const auto& [name, sig] : intrinsics) {
         Symbol s;

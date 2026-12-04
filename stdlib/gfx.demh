@@ -112,4 +112,9 @@ namespace gfx {
     fn win_present(fb: i32, w: i32, h: i32) -> i32;
     fn win_poll() -> i32;
     fn win_close() -> i32;
+    // The window's current size packed as (h << 16) | w, -1 when closed.
+    // WM resizes update it; gfx.width/gfx.height unwrap it.
+    fn win_size() -> i32;
+    // Pin the window at its current size (1) or allow resizing (0).
+    fn win_resizable(lock: i32) -> i32;
 }

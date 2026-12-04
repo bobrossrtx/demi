@@ -1807,7 +1807,8 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                     patch_jump(skip_true, static_cast<uint32_t>(code_.size()));
                     return;
                 }
-                case BinaryOp::And: case BinaryOp::Or: op = OP_AND; break; // simplified
+                case BinaryOp::And: op = OP_AND; break;
+                case BinaryOp::Or: op = OP_OR; break;   // 0/1 booleans: bitwise OR == logical OR
                 case BinaryOp::BitAnd: op = OP_AND; break;
                 case BinaryOp::BitOr: op = OP_OR; break;
                 case BinaryOp::BitXor: op = OP_XOR; break;
@@ -2335,6 +2336,76 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             emit_load_imm(0, 221);
                             emit_opcode(0xCD); emit_byte(0x80);
                             if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                            break;
+                        }
+                        if (obj == "gfx" && (method == "width" || method == "height")) {
+                            // Native: gfx_win_size() packs (h<<16)|w — split it here.
+                            const int win_size_id =
+                                is_native_target() ? find_extern_by_symbol("gfx_win_size") : -1;
+                            if (win_size_id >= 0) {
+                                std::vector<int> live_regs = collect_saved_regs();
+                                for (int reg : live_regs) {
+                                    emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
+                                }
+                                emit_load_imm(6, static_cast<uint32_t>(win_size_id));  // R6 = id
+                                emit_opcode(0xCD); emit_byte(0x81);                    // INT 0x81
+                                for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
+                                    emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                                }
+                                // the EXTCALL returns in VM register 0 —
+                                // move it into dest before the split
+                                if (dest_reg != 0) {
+                                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                }
+                                // width = v & 0xFFFF, height = (v >> 16) &
+                                // 0xFFFF — through a temp (only reg-reg
+                                // AND/SHR opcodes exist)
+                                if (dest_reg != 0) {
+                                    int t = alloc_temp();
+                                    if (method == "width") {
+                                        emit_load_imm(t, 0xFFFF);
+                                        emit_opcode(OP_AND); emit_byte(static_cast<uint8_t>(dest_reg));
+                                        emit_byte(static_cast<uint8_t>(t));
+                                    } else {
+                                        // height = v >> 16 — via DIV by 65536
+                                        // (the SHR translation path has a
+                                        // constant-cache interaction that
+                                        // zeroes the result here)
+                                        emit_load_imm(t, 65536);
+                                        emit_opcode(OP_DIV); emit_byte(static_cast<uint8_t>(dest_reg));
+                                        emit_byte(static_cast<uint8_t>(t));
+                                    }
+                                }
+                                break;
+                            }
+                            // VM mode: no engine query vector yet — -1
+                            if (dest_reg != 0) emit_load_imm(dest_reg, 0xFFFFFFFFu);
+                            break;
+                        }
+                        if (obj == "gfx" && method == "resizable") {
+                            // Native: gfx_win_resizable(lock).
+                            const int win_resizable_id =
+                                is_native_target() ? find_extern_by_symbol("gfx_win_resizable") : -1;
+                            if (win_resizable_id >= 0) {
+                                std::vector<int> live_regs = collect_saved_regs();
+                                for (int reg : live_regs) {
+                                    emit_opcode(OP_PUSH); emit_byte(static_cast<uint8_t>(reg));
+                                }
+                                int lock_reg = alloc_temp();
+                                if (!expr.args.empty()) generate_expr(*expr.args[0], lock_reg);
+                                else emit_load_imm(lock_reg, 1);
+                                emit_opcode(OP_MOV); emit_byte(0); emit_byte(static_cast<uint8_t>(lock_reg));
+                                emit_load_imm(6, static_cast<uint32_t>(win_resizable_id));
+                                emit_opcode(0xCD); emit_byte(0x81);
+                                for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
+                                    emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
+                                }
+                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                break;
+                            }
+                            // VM mode: the virtual display has one size — a
+                            // no-op returning 0
+                            if (dest_reg != 0) emit_load_imm(dest_reg, 0);
                             break;
                         }
                         // Dotted VM-function call. Two shapes:

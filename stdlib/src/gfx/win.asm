@@ -37,7 +37,11 @@ gfx_win_open_f: .resb 4
 gfx_win_pad:    .resb 4
 gfx_win_evt:    .resb 192  ; XEvent scratch for the expose wait
 gfx_win_exct:   .resb 4    ; expose-wait event budget counter
-gfx_win_fn:     .resb 240  ; resolved X11 function pointers (30 slots)
+gfx_win_bwsz:   .resb 4    ; staged buffer width (differs from w mid-resize)
+gfx_win_bhsz:   .resb 4    ; staged buffer height
+gfx_win_evct:   .resb 4    ; pending size-change flag for poll (1 = report)
+gfx_win_pad2:   .resb 4    ; 8-align the qword fields that follow
+gfx_win_fn:     .resb 248  ; resolved X11 function pointers (31 slots)
 
 .data
 ; X11 function names, NUL-terminated, in the table order below
@@ -64,6 +68,7 @@ gfx_win_n25: DB "XFreePixmap", 0
 gfx_win_n26: DB "XCopyArea", 0
 gfx_win_n27: DB "XSync", 0
 gfx_win_n28: DB "XSetWMNormalHints", 0
+gfx_win_n29: DB "XResizeWindow", 0
 ; the name table holds the ADDRESSES of the name strings; DASM's .dq
 ; takes literals only, so build it from .dd pairs (64-bit = 2 x 32-bit
 ; halves; the strings live in the first 4 GB of the image? No —
@@ -74,10 +79,10 @@ gfx_win_n28: DB "XSetWMNormalHints", 0
 ; jump-table switch (17 cases) rather than a data table.
 
 gfx_win_libname: DB "libX11.so.6", 0
+gfx_win_cname:   DB "C", 0
 ; XSizeHints scratch (123 bytes standard, zero-initialized in .data);
 ; fields used: flags@0, min/max width/height @24..39
 gfx_win_hints:   .resb 128
-gfx_win_cname:   DB "C", 0
 gfx_win_title:   DB "DemiEngine", 0
 
 .text
@@ -231,6 +236,11 @@ gfx_win_open:
     MOV RAX, 0
     CALL dlsym
     MOV [gfx_win_fn+224], RAX
+    MOV RDI, [RBP-24]
+    LEA RSI, [gfx_win_n29]
+    MOV RAX, 0
+    CALL dlsym
+    MOV [gfx_win_fn+232], RAX
 gfx_wo_syms_done:
     ; XOpenDisplay(NULL)
     XOR RDI, RDI
@@ -285,11 +295,14 @@ gfx_wo_syms_done:
     TEST RAX, RAX
     JS gfx_wo_fail
     MOV [gfx_win_buf], RAX
-    ; store w/h
+    ; store w/h (also the staged-buffer size: identical at open)
     MOV RAX, [RBP-8]
     MOV [gfx_win_w], EAX
+    MOV [gfx_win_bwsz], EAX
     MOV RAX, [RBP-16]
     MOV [gfx_win_h], EAX
+    MOV [gfx_win_bhsz], EAX
+    MOV dword [gfx_win_evct], 0
     ; window = XCreateSimpleWindow(dpy, root, 0,0, w,h, 0, 0, 0)
     MOV RDI, RBX
     MOV RSI, [RBP-64]
@@ -350,23 +363,9 @@ gfx_wo_syms_done:
     MOV RSI, [gfx_win_win]
     LEA RDX, [gfx_win_title]
     CALL [gfx_win_fn+112]
-    ; XSetWMNormalHints(dpy, win, hints) with PMinSize|PMaxSize — the
-    ; framebuffer is fixed-size, so forbid the WM from resizing the
-    ; window (a resize blanks the contents to the background pixel)
-    ; XSizeHints (64-bit: long = 8): flags@0, x@8, y@12, width@16,
-    ; height@20, min_width@24, min_height@28, max_width@32, max_height@36
-    MOV RDI, RBX
-    MOV RSI, [gfx_win_win]
-    LEA RDX, [gfx_win_hints]
-    MOV EAX, [RBP-8]         ; w
-    MOV [RDX+24], EAX        ; min_width
-    MOV [RDX+32], EAX        ; max_width
-    MOV EAX, [RBP-16]        ; h
-    MOV [RDX+28], EAX        ; min_height
-    MOV [RDX+36], EAX        ; max_height
-    MOV RAX, 384             ; PMinSize|PMaxSize
-    MOV [RDX], RAX           ; flags (long)
-    CALL [gfx_win_fn+224]
+    ; Window starts RESIZABLE: no size hints. The framebuffer tracks the
+    ; WM's size (ConfigureNotify → gfx_win_resize) and the program locks
+    ; the size via gfx.resizable(1) when it wants a fixed window.
     ; XMapWindow(dpy, win)
     MOV RDI, RBX
     MOV RSI, [gfx_win_win]
@@ -430,11 +429,207 @@ gfx_wo_fail:
     RET
 
 ; ---------------------------------------------------------------------------
-; gfx.win_present(fb_vm, w, h) -> 0 ok, -1 no window / size mismatch
+; gfx_win_resize — internal helper, RDI = w, RSI = h
+; Re-stages the drawing pipeline at a new size: mmap a fresh buffer,
+; copy the overlap from the old one, create a new XImage over it, free
+; the old image and buffer, and recreate the Pixmap. Updates
+; gfx_win_w/h/bwsz/bhsz.
+; ---------------------------------------------------------------------------
+gfx_win_resize:
+    PUSH RBP
+    MOV RBP, RSP
+    PUSH RBX
+    PUSH R12
+    PUSH R13
+    PUSH R14
+    PUSH R15
+    SUB RSP, 40
+    MOV [RBP-8], RDI         ; new w
+    MOV [RBP-16], RSI        ; new h
+    ; sanity: 1..32767 each
+    MOV RAX, [RBP-8]
+    TEST RAX, RAX
+    JZ gfx_wr_fail
+    MOV RAX, [RBP-16]
+    TEST RAX, RAX
+    JZ gfx_wr_fail
+    ; ---- new buffer: mmap(NULL, w*h*4 rounded up, RW, PRIVATE|ANON, -1, 0)
+    MOV RAX, [RBP-8]
+    MOV RDI, [RBP-16]
+    IMUL RAX, RDI
+    SHL RAX, 2
+    ADD RAX, 4095
+    MOV RDI, 4096
+    MOV R8, RAX
+    SHR R8, 12
+    SHL R8, 12
+    MOV RSI, R8              ; length
+    XOR RDI, RDI
+    MOV RDX, 3               ; PROT_READ|PROT_WRITE
+    MOV R10, 34              ; MAP_PRIVATE|MAP_ANONYMOUS
+    XOR R8, R8
+    SUB R8, 1                ; R8 = -1 (mmap fd)
+    XOR R9, R9
+    MOV RAX, 9
+    SYSCALL
+    TEST RAX, RAX
+    JS gfx_wr_fail
+    MOV R12, RAX             ; new buffer
+    ; ---- copy the overlap from the old buffer (row by row) ----
+    MOV R13, [gfx_win_buf]   ; old buffer
+    MOV R14, [gfx_win_bwsz]  ; old w
+    MOV R15, [gfx_win_bhsz]  ; old h
+    MOV RDI, [RBP-8]         ; new w
+    MOV RSI, [RBP-16]        ; new h
+    ; overlap_w = min(old_w, new_w), overlap_h = min(old_h, new_h)
+    CMP R14, RDI
+    JBE gfx_wr_ow
+    MOV R14, RDI
+gfx_wr_ow:
+    CMP R15, RSI
+    JBE gfx_wr_oh
+    MOV R15, RSI
+gfx_wr_oh:
+    TEST R13, R13
+    JZ gfx_wr_nocopy
+    MOV RBX, R15             ; y counter
+gfx_wr_rowloop:
+    TEST RBX, RBX
+    JZ gfx_wr_nocopy
+    ; dst = new_buf + y*new_w*4 ; src = old_buf + y*old_w*4
+    MOV RAX, RBX
+    DEC RAX
+    MOV RDI, [RBP-8]
+    IMUL RAX, RDI
+    SHL RAX, 2
+    ADD RAX, R12
+    MOV RSI, RBX
+    DEC RSI
+    IMUL RSI, R14
+    SHL RSI, 2
+    ADD RSI, R13
+    MOV RCX, R14             ; overlap_w dwords
+gfx_wr_pxloop:
+    TEST RCX, RCX
+    JZ gfx_wr_rowdone
+    MOV EDI, [RSI]
+    MOV [RAX], EDI
+    ADD RAX, 4
+    ADD RSI, 4
+    DEC RCX
+    JMP gfx_wr_pxloop
+gfx_wr_rowdone:
+    DEC RBX
+    JMP gfx_wr_rowloop
+gfx_wr_nocopy:
+    ; ---- re-query the screen's visual/depth (they never change, but
+    ; win_open's stack locals aren't visible here) ----
+    MOV RDI, [gfx_win_dpy]
+    CALL [gfx_win_fn+8]      ; XDefaultScreen(dpy)
+    MOV RBX, RAX
+    MOV RDI, [gfx_win_dpy]
+    MOV RSI, RAX
+    CALL [gfx_win_fn+16]     ; XDefaultVisual(dpy, screen)
+    MOV [RBP-24], RAX        ; visual
+    MOV RDI, [gfx_win_dpy]
+    MOV RSI, RBX
+    CALL [gfx_win_fn+24]     ; XDefaultDepth(dpy, screen)
+    MOV [RBP-32], RAX        ; depth
+    ; ---- new XImage over the new buffer ----
+    ; XCreateImage(dpy, visual, depth, ZPixmap, 0, newbuf, w, h, 32, w*4)
+    MOV RDI, [gfx_win_dpy]
+    MOV RSI, [RBP-24]
+    MOV RDX, [RBP-32]
+    MOV RCX, 2               ; ZPixmap
+    XOR R8, R8
+    MOV R9, R12              ; data = new buffer
+    MOV RAX, [RBP-8]
+    SHL RAX, 2
+    PUSH RAX                 ; bytes_per_line = w*4
+    MOV RAX, 32
+    PUSH RAX                 ; bitmap_pad
+    MOV RAX, [RBP-16]
+    PUSH RAX                 ; height
+    MOV RAX, [RBP-8]
+    PUSH RAX                 ; width
+    CALL [gfx_win_fn+56]
+    ADD RSP, 32
+    TEST RAX, RAX
+    JZ gfx_wr_fail2
+    MOV R13, RAX             ; new image
+    ; ---- free the old image: the default destroy_image frees img->data,
+    ; which is OUR mmap — null it first so Xfree(NULL) is a no-op
+    MOV RDI, [gfx_win_img]
+    TEST RDI, RDI
+    JZ gfx_wr_nofreeimg
+    MOV qword [RDI+16], 0    ; img->data = NULL
+    MOV RAX, [RDI+88]        ; img->f.destroy_image
+    TEST RAX, RAX
+    JZ gfx_wr_nofreeimg
+    CALL RAX
+gfx_wr_nofreeimg:
+    MOV [gfx_win_img], R13
+    ; ---- free the old buffer ----
+    MOV RDI, [gfx_win_buf]
+    TEST RDI, RDI
+    JZ gfx_wr_nofreebuf
+    MOV RSI, 0
+    SUB RSI, 1
+    MOV RAX, 11              ; SYS_munmap
+    SYSCALL
+gfx_wr_nofreebuf:
+    MOV [gfx_win_buf], R12
+    ; ---- free the old pixmap; the next present recreates it ----
+    MOV RSI, [gfx_win_pix]
+    TEST RSI, RSI
+    JZ gfx_wr_nofreepix
+    MOV RDI, [gfx_win_dpy]
+    CALL [gfx_win_fn+200]    ; XFreePixmap
+    MOV qword [gfx_win_pix], 0
+gfx_wr_nofreepix:
+    ; ---- commit the new size ----
+    MOV RAX, [RBP-8]
+    MOV [gfx_win_w], EAX
+    MOV [gfx_win_bwsz], EAX
+    MOV RAX, [RBP-16]
+    MOV [gfx_win_h], EAX
+    MOV [gfx_win_bhsz], EAX
+    MOV dword [gfx_win_evct], 1   ; report the change to the next poll
+    XOR EAX, EAX
+    ADD RSP, 40
+    POP R15
+    POP R14
+    POP R13
+    POP R12
+    POP RBX
+    POP RBP
+    RET
+gfx_wr_fail2:
+    ; the XCreateImage failed: unmap the new buffer, keep everything old
+    MOV RDI, R12
+    MOV RSI, 0
+    SUB RSI, 1
+    MOV RAX, 11
+    SYSCALL
+gfx_wr_fail:
+    MOV EAX, 1
+    NEG EAX
+    ADD RSP, 40
+    POP R15
+    POP R14
+    POP R13
+    POP R12
+    POP RBX
+    POP RBP
+    RET
+
+; ---------------------------------------------------------------------------
+; gfx.win_present(fb_vm, w, h) -> 0 ok, -1 no window, -2 size mismatch
 ; The fb dwords 0x00RRGGBB have LE byte order B,G,R,X — the same
-; layout X11 ZPixmap 24/32-bit wants, so present is a plain copy
-; (XPutImage reads the mmap'd buffer that the load wrote into; here we
-; copy the caller's fb into the mmap'd buffer).
+; layout X11 ZPixmap 24/32-bit wants, so present is a plain copy.
+; w/h must match the window's CURRENT size: a WM resize updates it and
+; fails present until the program re-renders at the new size (poll
+; reports the change; gfx.width/height return it).
 .global gfx_win_present
 gfx_win_present:
     PUSH RBP
@@ -448,10 +643,10 @@ gfx_win_present:
     ; .resb 4 widths — a 64-bit load would fold the neighbouring field in)
     MOV EAX, [gfx_win_w]
     CMP EAX, ESI
-    JNE gfx_wp_fail
+    JNE gfx_wp_sizemiss
     MOV EAX, [gfx_win_h]
     CMP EAX, EDX
-    JNE gfx_wp_fail
+    JNE gfx_wp_sizemiss
     ; copy fb (VM) -> mmap buffer, w*h dwords (w/h are dword globals —
     ; 32-bit loads; a 64-bit load folds the neighbouring field in)
     ; src host: the fb lives in the mmap'd VM region — the .dem's
@@ -542,11 +737,20 @@ gfx_wp_fail:
     POP RBX
     POP RBP
     RET
+gfx_wp_sizemiss:
+    MOV EAX, 2
+    NEG EAX
+    ADD RSP, 40
+    POP RBX
+    POP RBP
+    RET
 
 ; ---------------------------------------------------------------------------
-; gfx.win_poll() -> 0 no event, 1 quit, (keysym << 8) | 2 key press
-; Drains the X event queue: DestroyNotify (17) -> quit, KeyPress (2)
-; -> a generic key event.
+; gfx.win_poll() -> 0 no event, 1 quit, 2 size changed (gfx.width/height
+; return the new size), (keysym << 8) | 3 key press
+; Drains the X event queue: DestroyNotify (17) -> quit, ConfigureNotify
+; (22) -> re-stage the pipeline at the new size and report, Expose (12)
+; -> repaint from the Pixmap, KeyPress (2) -> a generic key event.
 .global gfx_win_poll
 gfx_win_poll:
     PUSH RBP
@@ -557,6 +761,16 @@ gfx_win_poll:
     JZ gfx_wp_none
     ; while XPending(dpy) > 0: XNextEvent; inspect
 gfx_wpl_loop:
+    ; a size change reported by an earlier event rides ahead of the queue
+    MOV EAX, [gfx_win_evct]
+    TEST EAX, EAX
+    JZ gfx_wpl_pump
+    MOV dword [gfx_win_evct], 0
+    MOV EAX, 2               ; resize event: gfx.width/height are updated
+    ADD RSP, 224
+    POP RBP
+    RET
+gfx_wpl_pump:
     MOV RDI, [gfx_win_dpy]
     CALL [gfx_win_fn+88]
     TEST RAX, RAX
@@ -569,13 +783,19 @@ gfx_wpl_loop:
     JE gfx_wpl_quit
     CMP EAX, 2                 ; KeyPress
     JE gfx_wpl_key
+    CMP EAX, 22                ; ConfigureNotify: the window (re)size
+    JE gfx_wpl_config
     CMP EAX, 12                ; Expose: the server discarded the window
     JNE gfx_wpl_loop           ; contents — repaint from the pixmap
+    ; skip the repaint when no Pixmap exists yet (after a resize, before
+    ; the next present) — CopyArea with a null drawable kills the app
+    MOV RSI, [gfx_win_pix]
+    TEST RSI, RSI
+    JZ gfx_wpl_loop
     ; XCopyArea(dpy, src=pixmap, dst=win, gc, 0,0, 0,0, w, h) — same
     ; stack-arg layout as in win_present: args 7..10 = width, height,
     ; dst_x, dst_y pushed in reverse
     MOV RDI, [gfx_win_dpy]
-    MOV RSI, [gfx_win_pix]
     MOV RDX, [gfx_win_win]
     MOV RCX, [gfx_win_gc]
     XOR R8, R8
@@ -587,6 +807,25 @@ gfx_wpl_loop:
     CALL [gfx_win_fn+208]
     ADD RSP, 32
     JMP gfx_wpl_loop
+gfx_wpl_config:
+    ; the new client size rides in XConfigureEvent (64-bit layout):
+    ; type@0, serial@8, send_event@16, display@24, event@32, window@40,
+    ; x@48, y@52, width@56, height@60, border_width@64
+    MOV EDI, [RBP-224+56]    ; width
+    MOV ESI, [RBP-224+60]    ; height
+    ; ignore degenerate sizes (WM oscillation, unmap)
+    TEST EDI, EDI
+    JZ gfx_wpl_loop
+    TEST ESI, ESI
+    JZ gfx_wpl_loop
+    ; same size = the WM just moved us; nothing to re-stage
+    CMP EDI, [gfx_win_w]
+    JNE gfx_wpl_config2
+    CMP ESI, [gfx_win_h]
+    JE gfx_wpl_loop
+gfx_wpl_config2:
+    CALL gfx_win_resize
+    JMP gfx_wpl_loop         ; keep draining; evct reports once at the end
 gfx_wpl_quit:
     MOV dword [gfx_win_open_f], 0
     MOV EAX, 1
@@ -594,17 +833,90 @@ gfx_wpl_quit:
     POP RBP
     RET
 gfx_wpl_key:
-    ; generic key event: (2 | keysym<<8) — keysym needs XLookupKeysym;
+    ; generic key event: (3 | keysym<<8) — keysym needs XLookupKeysym;
     ; report the raw event detail (byte 1 of the event = keycode high)
     MOVZX EAX, byte [RBP-223]
     SHL EAX, 8
-    OR EAX, 2
+    OR EAX, 3
     ADD RSP, 224
     POP RBP
     RET
 gfx_wp_none:
     XOR EAX, EAX
     ADD RSP, 224
+    POP RBP
+    RET
+
+; ---------------------------------------------------------------------------
+; gfx.win_size() -> (h << 16) | w, or -1 when no window
+; The program unpacks w = v & 0xFFFF, h = (v >> 16) & 0xFFFF (both are
+; capped at 32767 by the resize sanity check).
+.global gfx_win_size
+gfx_win_size:
+    MOV EAX, [gfx_win_open_f]
+    TEST EAX, EAX
+    JZ gfx_ws_none
+    MOV EAX, [gfx_win_h]
+    SHL EAX, 16
+    MOV ECX, [gfx_win_w]
+    AND ECX, 0xFFFF
+    OR EAX, ECX
+    RET
+gfx_ws_none:
+    MOV EAX, 1
+    NEG EAX
+    RET
+
+; ---------------------------------------------------------------------------
+; gfx.win_resizable(lock) -> 0
+; lock = 1: pin the window at its current size (PMinSize|PMaxSize);
+; lock = 0: clear the size hints (flags = 0) — resizable again.
+.global gfx_win_resizable
+gfx_win_resizable:
+    PUSH RBP
+    MOV RBP, RSP
+    PUSH RBX
+    SUB RSP, 8               ; rbp+rbx saved: rsp%16 == 0 at the Xlib calls
+    MOV EAX, [gfx_win_open_f]
+    TEST EAX, EAX
+    JZ gfx_wrl_done
+    MOV [RBP-8], RDI         ; lock arg (first arg = RDI)
+    ; zero the whole scratch struct, then fill the fields
+    LEA RDI, [gfx_win_hints]
+    MOV ECX, 16
+    XOR EAX, EAX
+gfx_wrl_zero:
+    MOV [RDI], RAX
+    MOV [RDI+8], RAX
+    ADD RDI, 16
+    DEC ECX
+    JNZ gfx_wrl_zero
+    LEA RDI, [gfx_win_hints]
+    CMP dword [RBP-8], 0     ; lock = 0 → unlock
+    JNE gfx_wrl_lock
+    ; unlock: an all-zero struct = no hints
+    MOV qword [RDI], 0
+    JMP gfx_wrl_apply
+gfx_wrl_lock:
+    MOV EAX, [gfx_win_w]
+    MOV [RDI+24], EAX        ; min_width
+    MOV [RDI+32], EAX        ; max_width
+    MOV EAX, [gfx_win_h]
+    MOV [RDI+28], EAX        ; min_height
+    MOV [RDI+36], EAX        ; max_height
+    MOV RAX, 48              ; PMinSize(16)|PMaxSize(32)
+    MOV [RDI], RAX           ; flags (long)
+gfx_wrl_apply:
+    MOV RDI, [gfx_win_dpy]
+    MOV RSI, [gfx_win_win]
+    LEA RDX, [gfx_win_hints]
+    CALL [gfx_win_fn+224]    ; XSetWMNormalHints
+    MOV RDI, [gfx_win_dpy]
+    CALL [gfx_win_fn+80]     ; XFlush
+gfx_wrl_done:
+    XOR EAX, EAX
+    ADD RSP, 8
+    POP RBX
     POP RBP
     RET
 

@@ -2,7 +2,8 @@
 //
 // Opens a 320x240 window, paints a color gradient, draws rectangles and
 // centered text with the stdlib.gfx 8x8 font, then waits for the window
-// to be closed (or reports headless quit).
+// to be closed (or reports headless quit). The window is resizable: a
+// WM resize re-renders the scene at the new size (the gradient scales).
 //
 // Expected Output (console):
 //   gfx: 320x240 window
@@ -17,10 +18,12 @@
 #include Console = <stdlib.io>;
 #include Mem = <stdlib.memory>;
 
-// st = 80-byte state block v2, pixel data at st+80 (one alloc)
+// st = 80-byte state block v2, pixel data at st+80 (one alloc). The
+// state is re-initialized whenever the window size changes, so w/h read
+// from the state block (get_w/get_h) instead of captured locals.
 fn fill_gradient(st: i32) {
-    let W = 320;
-    let H = 240;
+    let W = Gfx.get_w(st);
+    let H = Gfx.get_h(st);
     // one hline per row: the same gradient at 240 extern calls instead of
     // 76800 px calls (each extern call costs an INT 0x81 round trip)
     let mut y = 0;
@@ -32,8 +35,8 @@ fn fill_gradient(st: i32) {
 }
 
 fn draw_frame(st: i32) {
-    let W = 320;
-    let H = 240;
+    let W = Gfx.get_w(st);
+    let H = Gfx.get_h(st);
     // white foreground for the frame and title
     Gfx.set_fg(st, 0xFFFFFF);
     // border: two hlines + two vlines
@@ -42,23 +45,28 @@ fn draw_frame(st: i32) {
     Gfx.vline(st, 0, 0, H);
     Gfx.vline(st, W - 1, 0, H);
 
-    // dark bar behind the title: rows 108..124
+    // dark bar behind the title: vertically centered band
     Gfx.set_fg(st, 0x202040);
-    let mut y = 108;
-    while y < 124 {
+    let mut y = H / 2 - 8;
+    while y < H / 2 + 8 {
         Gfx.hline(st, 24, y, W - 48);
         y = y + 1;
     }
 
     // centered title, 8px per char
     Gfx.set_fg(st, 0xFFFFFF);
-    Gfx.font_str(st, 24, 112, "DemiEngine GFX");
+    Gfx.font_str(st, 24, H / 2, "DemiEngine GFX");
 }
 
 pub fn main() -> i32 {
     let W = 320;
     let H = 240;
-    let st = sys.alloc(80 + W * H * 4);  // state block v2 = 80 bytes
+    // headroom for resizes: the VM's default memory is 1 MiB, so reserve
+    // for up to 512x384 re-renders (80 + 512*384*4 = 786,512 bytes). A
+    // bigger allowance needs a .memory directive in the program.
+    let MAXW = 512;
+    let MAXH = 384;
+    let st = sys.alloc(80 + MAXW * MAXH * 4);  // state block v2 = 80 bytes
     let fb = st + 80;
     if st == -1 {
         Console.println("gfx: alloc failed");
@@ -82,11 +90,30 @@ pub fn main() -> i32 {
     gfx.present(fb, W, H);
 
     // Run until the window is closed. poll() returns 0 = no event,
-    // 1 = quit (window closed), (keysym << 8) | 2 = key press — only
-    // quit (1) ends the loop; keys could be handled here.
+    // 1 = quit (window closed), 2 = the window was resized (re-render at
+    // gfx.width/gfx.height), (keysym << 8) | 3 = key press.
     let ev = gfx.poll();
     while ev == 0 {
         ev = gfx.poll();
+    }
+    while ev == 2 {
+        // resize: re-point the state at the new surface and re-render.
+        // The framebuffer is reserved for MAXW x MAXH — clamp.
+        let mut nw = gfx.width();
+        let mut nh = gfx.height();
+        if nw > MAXW { nw = MAXW; }
+        if nh > MAXH { nh = MAXH; }
+        if nw < 1 { nw = 1; }
+        if nh < 1 { nh = 1; }
+        Gfx.state_init(st, fb, nw, nh);
+        Gfx.clear(st);
+        fill_gradient(st);
+        draw_frame(st);
+        gfx.present(fb, nw, nh);
+        ev = gfx.poll();
+        while ev == 0 {
+            ev = gfx.poll();
+        }
     }
 
     gfx.close();
