@@ -35,8 +35,12 @@ gfx_win_h:      .resb 4
 gfx_win_open_f: .resb 4
 gfx_win_pad:    .resb 4
 gfx_win_evt:    .resb 192  ; XEvent scratch for the expose wait
+gfx_win_dpyext: .resb 8    ; libXext.so.6 handle (for the XShm fns)
+gfx_win_shmid:  .resb 4    ; SYSV shm id (0 = not created)
+gfx_win_shmaddr:.resb 8    ; shmat address
+gfx_win_shminfo:.resb 16   ; XShmSegmentInfo {shmid, shmaddr, readonly}
 gfx_win_exct:   .resb 4    ; expose-wait event budget counter
-gfx_win_fn:     .resb 128  ; resolved X11 function pointers (16 x 8B + spare)
+gfx_win_fn:     .resb 224  ; resolved X11 function pointers (28 slots)
 
 .data
 ; X11 function names, NUL-terminated, in the table order below
@@ -58,6 +62,12 @@ gfx_win_n14: DB "XStoreName", 0
 gfx_win_n15: DB "XDestroyWindow", 0
 gfx_win_n16: DB "XCloseDisplay", 0
 gfx_win_n17: DB "XStoreName", 0
+gfx_win_n18: DB "XShmQueryExtension", 0
+gfx_win_n19: DB "XShmCreateImage", 0
+gfx_win_n20: DB "XShmPutImage", 0
+gfx_win_n21: DB "XShmAttach", 0
+gfx_win_n22: DB "XShmDetach", 0
+gfx_win_n23: DB "XShmGetImage", 0
 ; the name table holds the ADDRESSES of the name strings; DASM's .dq
 ; takes literals only, so build it from .dd pairs (64-bit = 2 x 32-bit
 ; halves; the strings live in the first 4 GB of the image? No —
@@ -68,6 +78,9 @@ gfx_win_n17: DB "XStoreName", 0
 ; jump-table switch (17 cases) rather than a data table.
 
 gfx_win_libname: DB "libX11.so.6", 0
+gfx_win_extname: DB "libXext.so.6", 0
+gfx_win_dbgok:   DB "S", 10
+gfx_win_dbgnoshm: DB "N", 10
 gfx_win_cname:   DB "C", 0
 gfx_win_title:   DB "DemiEngine", 0
 
@@ -108,6 +121,13 @@ gfx_win_open:
     TEST RAX, RAX
     JZ gfx_wo_fail
     MOV [RBP-24], RAX        ; handle
+    ; dlopen("libXext.so.6") — the XShm* fns live here, not in libX11
+    LEA RDI, [gfx_win_extname]
+    MOV RSI, 2
+    XOR RDX, RDX
+    MOV RAX, 0
+    CALL dlopen
+    MOV [gfx_win_dpyext], RAX
     ; resolve the function table (fixed order; see the name labels)
     MOV RDI, [RBP-24]
     LEA RSI, [gfx_win_n0]
@@ -194,6 +214,36 @@ gfx_win_open:
     MOV RAX, 0
     CALL dlsym
     MOV [gfx_win_fn+128], RAX
+    MOV RDI, [gfx_win_dpyext]
+    LEA RSI, [gfx_win_n18]
+    MOV RAX, 0
+    CALL dlsym
+    MOV [gfx_win_fn+144], RAX
+    MOV RDI, [gfx_win_dpyext]
+    LEA RSI, [gfx_win_n19]
+    MOV RAX, 0
+    CALL dlsym
+    MOV [gfx_win_fn+152], RAX
+    MOV RDI, [gfx_win_dpyext]
+    LEA RSI, [gfx_win_n20]
+    MOV RAX, 0
+    CALL dlsym
+    MOV [gfx_win_fn+160], RAX
+    MOV RDI, [gfx_win_dpyext]
+    LEA RSI, [gfx_win_n21]
+    MOV RAX, 0
+    CALL dlsym
+    MOV [gfx_win_fn+168], RAX
+    MOV RDI, [gfx_win_dpyext]
+    LEA RSI, [gfx_win_n22]
+    MOV RAX, 0
+    CALL dlsym
+    MOV [gfx_win_fn+176], RAX
+    MOV RDI, [gfx_win_dpyext]
+    LEA RSI, [gfx_win_n23]
+    MOV RAX, 0
+    CALL dlsym
+    MOV [gfx_win_fn+184], RAX
 gfx_wo_syms_done:
     ; XOpenDisplay(NULL)
     XOR RDI, RDI
@@ -299,12 +349,79 @@ gfx_wo_syms_done:
     TEST RAX, RAX
     JZ gfx_wo_fail
     MOV [gfx_win_img], RAX
-    ; Byte order: the server reads ZPixmap rows in the opposite dword
-    ; byte order from our little-endian stores (verified empirically:
-    ; a 0x00FF0000-filled buffer rendered 0x000000FF on screen). The
-    ; present copy loop byteswaps each dword so the screen shows the
-    ; framebuffer's 0xRRGGBB colors exactly as the VM display does.
-    ; XSelectInput(dpy, win, KeyPressMask|StructureNotifyMask = 0x20001)
+    ; --- MIT-SHM setup (GNOME's XWayland drops non-SHM window
+    ; PutImage data; XShmPutImage is the path that composites) ---
+    ; if (XShmQueryExtension(dpy) == 0) → the plain XPutImage path
+    ; (the non-XWayland servers work fine with it).
+    ; XShmQueryExtension(dpy): rdi = dpy
+    MOV RDI, RBX
+    CALL [gfx_win_fn+144]
+    TEST RAX, RAX
+    JZ gfx_wo_noshm
+    ; DEBUG: 'S' to stderr
+    MOV RAX, 1
+    MOV RDI, 2
+    LEA RSI, [gfx_win_dbgok]
+    MOV RDX, 1
+    SYSCALL
+    ; shmget(IPC_PRIVATE=0, w*h*4, IPC_CREAT=01000|0666) = syscall 29
+    ; args: rdi=key=0, rsi=size, rdx=shmflg=01000|0666 = 0x36B
+    MOV RAX, [RBP-8]
+    MOV RDI, [RBP-16]
+    IMUL RAX, RDI
+    SHL RAX, 2
+    ADD RAX, 4095
+    MOV RDI, 4096
+    ; align up via shifts (the AND big-imm misencodes)
+    MOV R8, RAX
+    SHR R8, 12
+    SHL R8, 12
+    MOV RSI, R8
+    XOR RDI, RDI
+    MOV RDX, 0x36B             ; IPC_CREAT | 0666
+    MOV RAX, 29                ; SYS_shmget
+    SYSCALL
+    TEST RAX, RAX
+    JS gfx_wo_noshm            ; failed → the plain path
+    MOV [gfx_win_shmid], EAX
+    ; shmat(shmid, NULL, 0) = syscall 30: rdi=shmid, rsi=addr=0,
+    ; rdx=shmflg=0
+    MOV RDI, RAX
+    XOR RSI, RSI
+    XOR RDX, RDX
+    MOV RAX, 30
+    SYSCALL
+    TEST RAX, RAX
+    JS gfx_wo_noshm
+    MOV [gfx_win_shmaddr], RAX
+    ; the XShmSegmentInfo = {shmid(4), shmaddr(8), readonly(4)} at
+    ; gfx_win_shminfo; XShmCreateImage needs shmid inside BEFORE the
+    ; call and the shmaddr = the img->data after.
+    ; Patch the XImage: img->data = the shmaddr (the offset 16 in
+    ; XImage: width(4) height(4) xoffset(4) format(4) data(8))
+    MOV RDI, [gfx_win_img]
+    LEA RAX, [gfx_win_shmaddr]
+    MOV RAX, [RAX]
+    MOV [RDI+16], RAX
+    ; write the shmid into the XShmSegmentInfo (the offset 0)
+    MOV EAX, [gfx_win_shmid]
+    MOV [gfx_win_shminfo], EAX
+    ; XShmAttach(dpy, &shminfo): rdi = dpy, rsi = &shminfo
+    MOV RDI, RBX
+    LEA RSI, [gfx_win_shminfo]
+    CALL [gfx_win_fn+168]
+    JMP gfx_wo_shm_done
+gfx_wo_noshm:
+    ; DEBUG: 'N' to stderr
+    MOV RAX, 1
+    MOV RDI, 2
+    LEA RSI, [gfx_win_dbgnoshm]
+    MOV RDX, 1
+    SYSCALL
+    MOV dword [gfx_win_shmid], 0
+gfx_wo_shm_done:
+    ; XSelectInput(dpy, win, KeyPressMask|ExposureMask|StructureNotify
+    ; = 0x28001)
     MOV RDI, RBX
     MOV RSI, [gfx_win_win]
     MOV RDX, 131073
@@ -414,16 +531,64 @@ gfx_wp_copy:
     DEC RCX
     JMP gfx_wp_copy
 gfx_wp_copied:
-    ; XPutImage(dpy, win, gc, img, 0,0, 0,0, w, h)
+    ; copy the fb (VM) -> the draw buffer:
+    ;   SHM path  → the shmaddr (XShmPutImage reads it directly)
+    ;   plain     → the mmap'd buf (the plain XPutImage reads it)
+    ; src host = the fb = the VM base + fb (the .dem's sys.alloc
+    ; resolves within the mmap'd VM region, not the arena)
+    MOV RAX, RDI
+    ADD RAX, R15             ; src host
+    MOV ECX, [gfx_win_w]
+    MOV EDI, [gfx_win_h]
+    IMUL ECX, EDI
+    MOV RSI, [gfx_win_shmaddr]
+    TEST RSI, RSI
+    JNZ gfx_wp_have_dst
+    MOV RSI, [gfx_win_buf]
+gfx_wp_have_dst:
+gfx_wp_copy:
+    TEST RCX, RCX
+    JZ gfx_wp_copied2
+    MOV EDI, [RAX]
+    MOV [RSI], EDI
+    ADD RAX, 4
+    ADD RSI, 4
+    DEC RCX
+    JMP gfx_wp_copy
+gfx_wp_copied2:
+    ; SHM path: XShmPutImage(dpy, win, gc, img, 0,0, 0,0, w, h, False)
+    ; — 11 args: 6 in regs, 5 on the stack (h, w, 0, 0, discard=0)
+    CMP dword [gfx_win_shmid], 0
+    JE gfx_wp_plainput
     MOV RDI, [gfx_win_dpy]
     MOV RSI, [gfx_win_win]
     MOV RDX, [gfx_win_gc]
     MOV RCX, [gfx_win_img]
     XOR R8, R8
     XOR R9, R9
-    ; Stack args are 8-byte slots per the SysV ABI — dword pushes would
-    ; leave the 4-arg block 16 bytes short and shift every slot XPutImage
-    ; reads (the earlier 'black rows' symptom).
+    PUSH 0                   ; discard-after-read = False
+    PUSH qword [gfx_win_h]
+    PUSH qword [gfx_win_w]
+    PUSH 0
+    PUSH 0
+    CALL [gfx_win_fn+160]
+    ADD RSP, 40
+    ; XFlush(dpy)
+    MOV RDI, [gfx_win_dpy]
+    CALL [gfx_win_fn+80]
+    XOR EAX, EAX
+    ADD RSP, 40
+    POP RBX
+    POP RBP
+    RET
+gfx_wp_plainput:
+    ; plain XPutImage(dpy, win, gc, img, 0,0, 0,0, w, h)
+    MOV RDI, [gfx_win_dpy]
+    MOV RSI, [gfx_win_win]
+    MOV RDX, [gfx_win_gc]
+    MOV RCX, [gfx_win_img]
+    XOR R8, R8
+    XOR R9, R9
     PUSH qword [gfx_win_h]
     PUSH qword [gfx_win_w]
     PUSH 0
@@ -438,6 +603,7 @@ gfx_wp_copied:
     POP RBX
     POP RBP
     RET
+
 gfx_wp_fail:
     MOV EAX, 1
     NEG EAX
@@ -505,6 +671,27 @@ gfx_win_close:
     TEST EAX, EAX
     JZ gfx_wc_ret
     MOV dword [gfx_win_open_f], 0
+    ; SHM cleanup: XShmDetach + shmdt + shmctl(IPC_RMID)
+    MOV EAX, [gfx_win_shmid]
+    TEST EAX, EAX
+    JZ gfx_wc_noshm
+    ; XShmDetach(dpy, &shminfo)
+    MOV RDI, [gfx_win_dpy]
+    LEA RSI, [gfx_win_shminfo]
+    CALL [gfx_win_fn+176]
+    ; shmdt(shmaddr) = syscall 67
+    MOV RDI, [gfx_win_shmaddr]
+    MOV RAX, 67
+    SYSCALL
+    ; shmctl(shmid, IPC_RMID=0, NULL) = syscall 31
+    MOV EDI, [gfx_win_shmid]
+    XOR RSI, RSI
+    XOR RDX, RDX
+    MOV RAX, 31
+    SYSCALL
+    MOV dword [gfx_win_shmid], 0
+    MOV qword [gfx_win_shmaddr], 0
+gfx_wc_noshm:
     MOV RDI, [gfx_win_dpy]
     MOV RSI, [gfx_win_win]
     CALL [gfx_win_fn+120]    ; XDestroyWindow
