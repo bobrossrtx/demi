@@ -40,6 +40,11 @@ enum class Syscall : uint32_t {
     SYS_GFX_PRESENT = 219,   // Demi: gfx.present(fb) → 0 or -1
     SYS_GFX_POLL    = 220,   // Demi: gfx.poll() → 0 none / 1 quit / keysym
     SYS_GFX_CLOSE   = 221,   // Demi: gfx.close(fb) → 0 or -1
+    SYS_ARGC        = 222,   // Demi: sys.argc() → argument count
+    SYS_ARGV        = 223,   // Demi: sys.argv() → pointer to an argv array
+    SYS_GFX_RESIZABLE = 224, // Demi: gfx.resizable(lock) → 0 or -1
+                             //  (i32 words, argv[0] = program name; NUL-
+                             //  terminated C strings in VM memory), or 0
     SYS_FORK        = 2,
     SYS_ACCESS       = 33,
     SYS_WAITPID     = 7,
@@ -139,6 +144,9 @@ inline Syscall to_syscall(uint32_t num) {
         case 219: return Syscall::SYS_GFX_PRESENT;
         case 220: return Syscall::SYS_GFX_POLL;
         case 221: return Syscall::SYS_GFX_CLOSE;
+        case 222: return Syscall::SYS_ARGC;
+        case 223: return Syscall::SYS_ARGV;
+        case 224: return Syscall::SYS_GFX_RESIZABLE;
         case 7: return Syscall::SYS_WAITPID;
         case 2: return Syscall::SYS_FORK;
         case 33: return Syscall::SYS_ACCESS;
@@ -189,6 +197,9 @@ inline const char* syscall_name(Syscall sc) {
         case Syscall::SYS_GFX_PRESENT: return "sys_gfx_present";
         case Syscall::SYS_GFX_POLL: return "sys_gfx_poll";
         case Syscall::SYS_GFX_CLOSE: return "sys_gfx_close";
+        case Syscall::SYS_ARGC: return "sys_argc";
+        case Syscall::SYS_ARGV: return "sys_argv";
+        case Syscall::SYS_GFX_RESIZABLE: return "sys_gfx_resizable";
             case Syscall::SYS_ACCESS: return "sys_access";
             case Syscall::SYS_GETDENTS: return "sys_getdents";
             case Syscall::SYS_GETCWD: return "sys_getcwd";

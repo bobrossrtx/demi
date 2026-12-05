@@ -92,6 +92,11 @@ public:
      */
     int present(const std::vector<uint8_t>& fb_data);
 
+    /// Pin the window at its current size (lock = true) or allow resizing
+    /// (lock = false), via XSizeHints min/max. Returns 0, or -1 when no
+    /// window is open.
+    int set_resizable(bool lock);
+
     /**
      * Pump the X11 event queue and return one event.
      * @return EVENT_NONE, EVENT_QUIT (window close), or EVENT_KEY | (keysym << 8)

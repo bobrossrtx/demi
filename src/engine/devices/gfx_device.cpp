@@ -111,6 +111,23 @@ uint64_t GfxDevice::open(uint32_t width, uint32_t height) {
     return 1;
 }
 
+int GfxDevice::set_resizable(bool lock) {
+    if (!window_open_) return -1;
+    XSizeHints hints;
+    std::memset(&hints, 0, sizeof(hints));
+    if (lock) {
+        hints.flags = PMinSize | PMaxSize;
+        hints.min_width = width_;
+        hints.min_height = height_;
+        hints.max_width = width_;
+        hints.max_height = height_;
+    }
+    // flags = 0 (unlock) → no size constraints
+    XSetWMNormalHints(display_, window_, &hints);
+    XFlush(display_);
+    return 0;
+}
+
 int GfxDevice::present(const std::vector<uint8_t>& fb_data) {
     if (!window_open_ || image_ == nullptr) return -1;
     const size_t fb_bytes = static_cast<size_t>(width_) * height_ * 4;
