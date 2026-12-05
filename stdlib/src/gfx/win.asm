@@ -40,7 +40,9 @@ gfx_win_exct:   .resb 4    ; expose-wait event budget counter
 gfx_win_bwsz:   .resb 4    ; staged buffer width (differs from w mid-resize)
 gfx_win_bhsz:   .resb 4    ; staged buffer height
 gfx_win_evct:   .resb 4    ; pending size-change flag for poll (1 = report)
-gfx_win_pad2:   .resb 4    ; 8-align the qword fields that follow
+gfx_win_exct2:  .resb 4    ; coalesce-drain budget (storm guard)
+gfx_win_lsec:   .resb 8    ; last geometry-probe CLOCK_MONOTONIC sec
+gfx_win_lnsec:  .resb 8    ; last geometry-probe nanoseconds
 gfx_win_fn:     .resb 256  ; resolved X11 function pointers (32 slots)
 
 .data
@@ -802,7 +804,37 @@ gfx_win_poll:
     TEST EAX, EAX
     JZ gfx_wp_none
     ; Xephyr (kdrive) doesn't deliver ConfigureNotify to the resized window
-    ; itself, so poll the server geometry directly:
+    ; itself, so poll the server geometry directly — but RATE-LIMITED to
+    ; once per ~16 ms: the app's poll loop is a tight spin and an unthrottled
+    ; per-iteration server round trip hammers the X server (and can stall a
+    ; busy composited desktop).
+    ; clock_gettime(CLOCK_MONOTONIC, &ts) — syscall 228 into the event
+    ; buffer tail (unused scratch at this point)
+    MOV RAX, [gfx_win_lsec]
+    OR RAX, [gfx_win_lnsec]
+    JZ gfx_wpl_probe          ; never probed: go now
+    MOV RAX, 228              ; SYS_clock_gettime
+    MOV RDI, 1                ; CLOCK_MONOTONIC
+    LEA RSI, [RBP-40]         ; timespec scratch (sec @ -40, nsec @ -32)
+    SYSCALL
+    ; elapsed ns = (sec-last)*1e9 + nsec-last
+    MOV RAX, [RBP-40]
+    SUB RAX, [gfx_win_lsec]
+    MOV RDI, 1000000000
+    ; (imul with a big imm misencodes — use a register)
+    MOV RSI, RDI
+    IMUL RAX, RSI
+    MOV RDI, [RBP-32]
+    SUB RDI, [gfx_win_lnsec]
+    ADD RAX, RDI
+    ; skip the probe when less than 16 ms elapsed
+    CMP RAX, 16000000
+    JB gfx_wpl_evct
+    MOV RAX, [RBP-40]
+    MOV [gfx_win_lsec], RAX
+    MOV RAX, [RBP-32]
+    MOV [gfx_win_lnsec], RAX
+gfx_wpl_probe:
     ; XGetGeometry(dpy, win, &root, &x, &y, &w, &h, &border, &depth) —
     ; 6 reg args + 3 stack out-pointers, pushed in reverse (h, border,
     ; depth so at the call [rsp]=h, [rsp+8]=border, [rsp+16]=depth),
@@ -900,7 +932,10 @@ gfx_wpl_config:
     ; re-renders once at the final size. Non-Configure events during the
     ; drain are dropped — the Expose that follows the resize repaints, and
     ; key events during a live drag are noise.
+    MOV dword [gfx_win_exct2], 64
 gfx_wpl_coalesce:
+    DEC dword [gfx_win_exct2]
+    JZ gfx_wpl_config2       ; storm guard: stop draining after 64 events
     MOV RDI, [gfx_win_dpy]
     CALL [gfx_win_fn+88]     ; XPending
     TEST RAX, RAX
