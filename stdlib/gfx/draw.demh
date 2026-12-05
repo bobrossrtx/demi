@@ -115,6 +115,9 @@ namespace gfx {
     // The window's current size packed as (h << 16) | w, -1 when closed.
     // WM resizes update it; gfx.width/gfx.height unwrap it.
     fn win_size() -> i32;
+    // Direct size queries (no packed split on the caller side).
+    fn win_width() -> i32;
+    fn win_height() -> i32;
     // Pin the window at its current size (1) or allow resizing (0).
     fn win_resizable(lock: i32) -> i32;
 }

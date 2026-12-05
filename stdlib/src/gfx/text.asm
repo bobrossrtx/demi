@@ -57,6 +57,12 @@ gfx_font_char_builtin:
     MOV [RBP-40], RAX        ; clip right
     MOV RAX, dword [RBX+36]
     MOV [RBP-48], RAX        ; clip bottom
+    ; negative x/y would slip the unsigned 'glyph fits' tests below
+    ; (x+8 wraps small) and write before the fb
+    TEST RSI, RSI
+    JS gfx_fcb_skip          ; x < 0
+    TEST RDX, RDX
+    JS gfx_fcb_skip          ; y < 0
     ; ch in 32..126?
     MOV RAX, RCX
     AND EAX, 0xFF

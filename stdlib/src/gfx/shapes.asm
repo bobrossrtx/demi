@@ -25,6 +25,15 @@ gfx_hline:
     ADD RBX, R15
     MOV [RBP-8], RSI         ; x
     MOV [RBP-16], RDX        ; y
+    ; negative x/y/len must not reach the unsigned clamps below — they
+    ; pass the JAE/JB unsigned tests as huge values and corrupt memory
+    ; before the fb (the tiny-window segfault)
+    TEST RSI, RSI
+    JS gfx_hline_oob         ; x < 0
+    TEST RDX, RDX
+    JS gfx_hline_oob         ; y < 0
+    TEST RCX, RCX
+    JS gfx_hline_oob         ; len < 0
     MOV R8d, dword [RBX+8]   ; w
     MOV R9d, dword [RBX+12]  ; h
     MOV R10d, dword [RBX+16] ; fg
@@ -93,6 +102,13 @@ gfx_vline:
     ADD RBX, R15
     MOV [RBP-8], RSI         ; x
     MOV [RBP-16], RDX        ; y
+    ; negative guards (see gfx_hline)
+    TEST RSI, RSI
+    JS gfx_vline_oob         ; x < 0
+    TEST RDX, RDX
+    JS gfx_vline_oob         ; y < 0
+    TEST RCX, RCX
+    JS gfx_vline_oob         ; len < 0
     MOV R8d, dword [RBX+8]   ; w
     MOV R9d, dword [RBX+12]  ; h
     MOV R10d, dword [RBX+16] ; fg
@@ -181,6 +197,13 @@ gfx_invert_region:
     MOV RBX, RDI
     ADD RBX, R15
     MOV [RBP-24], RCX        ; len
+    ; negative guards (see gfx_hline)
+    TEST RSI, RSI
+    JS gfx_inv_oob           ; x < 0
+    TEST RDX, RDX
+    JS gfx_inv_oob           ; y < 0
+    TEST RCX, RCX
+    JS gfx_inv_oob           ; len < 0
     MOV R8d, dword [RBX+8]   ; w
     MOV R9d, dword [RBX+12]  ; h
     MOV R10d, dword [RBX+16] ; fg mask
