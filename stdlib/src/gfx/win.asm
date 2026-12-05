@@ -30,17 +30,20 @@ gfx_win_win:    .resb 8    ; Window
 gfx_win_gc:     .resb 8    ; GC
 gfx_win_img:    .resb 8    ; XImage*
 gfx_win_pix:    .resb 8    ; server-side Pixmap (present routes through it)
+gfx_win_pixw:   .resb 4    ; the pixmap's width
+gfx_win_pixh:   .resb 4    ; the pixmap's height
 gfx_win_buf:    .resb 8    ; mmap'd pixel buffer
 gfx_win_w:      .resb 4
 gfx_win_h:      .resb 4
 gfx_win_open_f: .resb 4
 gfx_win_pad:    .resb 4
-gfx_win_evt:    .resb 192  ; XEvent scratch for the expose wait
+gfx_win_evt:    .resb 320  ; XEvent scratch (XKB events can exceed 192 bytes)
 gfx_win_exct:   .resb 4    ; expose-wait event budget counter
 gfx_win_bwsz:   .resb 4    ; staged buffer width (differs from w mid-resize)
 gfx_win_bhsz:   .resb 4    ; staged buffer height
 gfx_win_evct:   .resb 4    ; pending size-change flag for poll (1 = report)
 gfx_win_exct2:  .resb 4    ; coalesce-drain budget (storm guard)
+gfx_win_len:    .resb 8    ; staged buffer mmap length
 gfx_win_lsec:   .resb 8    ; last geometry-probe CLOCK_MONOTONIC sec
 gfx_win_lnsec:  .resb 8    ; last geometry-probe nanoseconds
 gfx_win_fn:     .resb 256  ; resolved X11 function pointers (32 slots, n31 = 248)
@@ -264,6 +267,11 @@ gfx_win_open:
     CALL dlsym
     MOV [gfx_win_fn+248], RAX
 gfx_wo_syms_done:
+    ; install the lenient error handler BEFORE anything can fail: protocol
+    ; errors (BadMatch/BadDrawable races with the WM) must not exit the
+    ; process via Xlib's default handler
+    LEA RDI, [gfx_xerr_handler]
+    CALL [gfx_win_fn+248]
     ; XOpenDisplay(NULL)
     XOR RDI, RDI
     CALL [gfx_win_fn+0]
@@ -324,6 +332,12 @@ gfx_wo_syms_done:
     MOV RAX, [RBP-16]
     MOV [gfx_win_h], EAX
     MOV [gfx_win_bhsz], EAX
+    ; TEMP-DIAG: dump buf ptr(8) + len(8) + w(4) + h(4) = 24 bytes
+    MOV RAX, 1
+    MOV RDI, 2
+    LEA RSI, [gfx_win_buf]
+    MOV RDX, 24
+    SYSCALL
     MOV dword [gfx_win_evct], 0
     ; window = XCreateSimpleWindow(dpy, root, 0,0, w,h, 0, 0, 0)
     MOV RDI, RBX
@@ -373,6 +387,8 @@ gfx_wo_syms_done:
     MOV [gfx_win_img], RAX
     ; zero the present path's lazily-created Pixmap (see win_present)
     MOV qword [gfx_win_pix], 0
+    MOV dword [gfx_win_pixw], 0
+    MOV dword [gfx_win_pixh], 0
 
     ; XSelectInput(dpy, win, KeyPressMask|ExposureMask|StructureNotify
     ; = 0x28001)
@@ -605,26 +621,14 @@ gfx_wr_nocopy:
     CALL RAX
 gfx_wr_nofreeimg:
     MOV [gfx_win_img], R13
-    ; ---- free the old buffer: munmap the OLD pointer FIRST — the commit
-    ; below overwrites gfx_win_buf with the new buffer, so reading the
-    ; global here would munmap the buffer we just switched to (the
-    ; grow-after-shrink SIGBUS) ----
-    MOV RDI, [gfx_win_buf]
-    TEST RDI, RDI
-    JZ gfx_wr_nofreebuf
-    MOV RSI, 0
-    SUB RSI, 1
-    MOV RAX, 11              ; SYS_munmap
-    SYSCALL
-gfx_wr_nofreebuf:
+    ; ---- the old buffer stays mapped (leaked): every in-flight or
+    ; mid-resize reference to it must stay valid; resizes are rare so the
+    ; leaked pages (a few MB) are acceptable. Munmapping here raced the
+    ; present's row copy and produced SIGBUS on the freed pages.
     MOV [gfx_win_buf], R12
-    ; ---- free the old pixmap; the next present recreates it ----
-    MOV RSI, [gfx_win_pix]
-    TEST RSI, RSI
-    JZ gfx_wr_nofreepix
-    MOV RDI, [gfx_win_dpy]
-    CALL [gfx_win_fn+200]    ; XFreePixmap
-    MOV qword [gfx_win_pix], 0
+    ; ---- the old Pixmap stays alive: present migrates its content into
+    ; the new-size pixmap (no black flash between the resize and the
+    ; next present) ----
 gfx_wr_nofreepix:
     ; ---- commit the new size ----
     MOV RAX, [RBP-8]
@@ -633,6 +637,12 @@ gfx_wr_nofreepix:
     MOV RAX, [RBP-16]
     MOV [gfx_win_h], EAX
     MOV [gfx_win_bhsz], EAX
+    ; TEMP-DIAG: dump buf ptr(8) + len(8) + w(4) + h(4) = 24 bytes
+    MOV RAX, 1
+    MOV RDI, 2
+    LEA RSI, [gfx_win_buf]
+    MOV RDX, 24
+    SYSCALL
     MOV dword [gfx_win_evct], 1   ; report the change to the next poll
     XOR EAX, EAX
     ADD RSP, 40
@@ -712,6 +722,17 @@ gfx_win_present:
     MOV R10, [gfx_win_buf]   ; dst base
     MOV [RBP-48], R10
     MOV [RBP-56], RSI        ; fb w (row length, dwords)
+    ; OOB guard: the copy must fit the staged buffer. gfx_win_len = the
+    ; mmap length; total dwords = fb_w * fb_h. If a state inconsistency
+    ; ever makes the fb larger than the staged buffer, skip the copy
+    ; (a stale frame) instead of walking off the mapping.
+    MOV RAX, RSI
+    MOV R11, [RBP-24]        ; fb h
+    IMUL RAX, R11            ; fb_w * fb_h
+    MOV R10, [gfx_win_len]
+    SHR R10, 2               ; buffer dwords
+    CMP RAX, R10
+    JA gfx_wp_have_pix
     MOV ECX, [RBP-24]        ; rows remaining
     MOV QWORD [RBP-40], 0    ; y index
 gfx_wp_row:
@@ -735,16 +756,125 @@ gfx_wp_px:
     INC QWORD [RBP-40]       ; y++
     DEC ECX
     JNZ gfx_wp_row
+    ; clear the remainder when the fb is smaller than the window: the
+    ; columns fb_w..window_w of each copied row and the rows fb_h..window_h
+    ; would otherwise show stale bytes from previous frames (the glitchy
+    ; grow-after-shrink rendering)
+    MOV EAX, [gfx_win_w]
+    MOV ECX, [RBP-56]        ; fb w
+    CMP EAX, ECX
+    JE gfx_wp_rowfix_done
+    ; per-row column clear for the fb_h copied rows
+    MOV ECX, [RBP-24]        ; rows = fb h
+    MOV R8, [gfx_win_buf]
+    MOV R9, [RBP-56]         ; fb w
+    MOV R11, [gfx_win_w]     ; row stride (dwords)
+    MOV R10, R11
+    SUB R10, R9              ; clear width (dwords)
+    TEST R10, R10
+    JZ gfx_wp_rowfix_done
+gfx_wp_colclear:
+    TEST ECX, ECX
+    JZ gfx_wp_rowfix_done
+    MOV RAX, RCX
+    DEC RAX
+    IMUL RAX, R11
+    ADD RAX, R9
+    SHL RAX, 2
+    ADD RAX, R8
+    MOV RDI, R10
+gfx_wp_colz:
+    MOV dword [RAX], 0
+    ADD RAX, 4
+    DEC RDI
+    JNZ gfx_wp_colz
+    DEC ECX
+    JMP gfx_wp_colclear
+gfx_wp_rowfix_done:
+    ; bottom rows fb_h..window_h: zero (win_h - fb_h) * win_w dwords
+    MOV EAX, [gfx_win_h]
+    MOV ECX, [RBP-24]        ; fb h
+    CMP EAX, ECX
+    JE gfx_wp_have_pix
+    MOV R8, [gfx_win_buf]
+    MOV R9, [gfx_win_w]
+    MOV RAX, [RBP-24]        ; fb h
+    IMUL RAX, R9
+    SHL RAX, 2
+    ADD RAX, R8              ; clear start
+    MOV RAX, [gfx_win_h]
+    SUB RAX, [RBP-24]        ; rows to clear
+    IMUL RAX, R9             ; * win_w
+    MOV RDI, RAX             ; dwords to zero
+    MOV RAX, [RBP-24]
+    IMUL RAX, R9
+    SHL RAX, 2
+    ADD RAX, R8              ; clear start (recompute)
+    MOV RCX, RDI
+gfx_wp_botz:
+    MOV dword [RAX], 0
+    ADD RAX, 4
+    DEC RCX
+    JNZ gfx_wp_botz
 gfx_wp_have_pix:
     ; Present through a server-side Pixmap: XPutImage into the pixmap,
     ; then XCopyArea pixmap -> window. GNOME's XWayland never composites
     ; a direct window PutImage (verified with a minimal C client), while
     ; the PutImage->pixmap + CopyArea sequence does reach the screen.
-    ; pixmap = XCreatePixmap(dpy, win, w, h, depth), created once — at
-    ; the WINDOW size, so smaller fbs blit inside it
+    ; pixmap = XCreatePixmap(dpy, win, w, h, depth) at the WINDOW size.
+    ; On a window resize the OLD pixmap is kept alive (see gfx_win_resize):
+    ; migrate its content into the new-size pixmap (top-left) before
+    ; freeing it, so the exposed area shows the previous frame instead of
+    ; black between the resize and the first present at the new size.
     MOV RAX, [gfx_win_pix]
     TEST RAX, RAX
-    JNZ gfx_wp_have_pix2
+    JZ gfx_wp_newpix
+    ; same size → keep it
+    MOV EAX, [gfx_win_pixw]
+    CMP EAX, [gfx_win_w]
+    JNE gfx_wp_migrate
+    MOV EAX, [gfx_win_pixh]
+    CMP EAX, [gfx_win_h]
+    JE gfx_wp_have_pix2
+gfx_wp_migrate:
+    ; new = XCreatePixmap(dpy, win, win_w, win_h, 24)
+    MOV RDI, [gfx_win_dpy]
+    MOV RSI, [gfx_win_win]
+    MOV EDX, [gfx_win_w]
+    MOV ECX, [gfx_win_h]
+    MOV R8D, 24
+    CALL [gfx_win_fn+192]
+    TEST RAX, RAX
+    JZ gfx_wp_fail
+    ; XCopyArea(dpy, old, new, gc, 0,0, 0,0, old_w, old_h) — migrate the
+    ; previous frame; args 7..10 = width, height, dst_x, dst_y (reverse:
+    ; dst_y, dst_x, height, width → [rsp]=width, [rsp+8]=height)
+    MOV RSI, [gfx_win_pix]   ; src = old
+    MOV RDX, RAX             ; dst = new
+    MOV RCX, [gfx_win_gc]
+    XOR R8, R8
+    XOR R9, R9
+    PUSH qword [gfx_win_pixh]
+    PUSH qword [gfx_win_pixw]
+    PUSH 0
+    PUSH 0
+    MOV [RBP-32], RAX        ; save the new pixmap across the call
+    CALL [gfx_win_fn+208]
+    ADD RSP, 32
+    MOV RAX, [RBP-32]
+    ; free the old, swap in the new
+    MOV RSI, RAX
+    MOV RDI, [gfx_win_dpy]
+    PUSH RAX
+    CALL [gfx_win_fn+200]    ; XFreePixmap(old)
+    POP RAX
+    MOV [gfx_win_pix], RAX
+    MOV EAX, [gfx_win_w]
+    MOV [gfx_win_pixw], EAX
+    MOV EAX, [gfx_win_h]
+    MOV [gfx_win_pixh], EAX
+    JMP gfx_wp_have_pix2
+gfx_wp_newpix:
     MOV RDI, [gfx_win_dpy]
     MOV RSI, [gfx_win_win]
     MOV EDX, [gfx_win_w]
@@ -756,6 +886,10 @@ gfx_wp_have_pix:
     JZ gfx_wp_fail           ; XCreatePixmap failed: no CopyArea (a null
                              ; drawable would kill the process through
                              ; Xlib's default error handler)
+    MOV EAX, [gfx_win_w]
+    MOV [gfx_win_pixw], EAX
+    MOV EAX, [gfx_win_h]
+    MOV [gfx_win_pixh], EAX
 gfx_wp_have_pix2:
     ; XPutImage(dpy, pixmap, gc, img, 0,0, 0,0, win_w, win_h) — the image
     ; covers the whole staged buffer; C args 7..10 = dest_x, dest_y,
@@ -829,89 +963,12 @@ gfx_wp_sizemiss:
 gfx_win_poll:
     PUSH RBP
     MOV RBP, RSP
-    SUB RSP, 224             ; XEvent buffer at RBP-224 (232-8: keep rsp%16==0 at the Xlib calls)
+    SUB RSP, 320             ; XEvent buffer at RBP-320 (XKB events can exceed
+                             ; XEvent's 192 bytes and would smash the frame locals;
+                             ; the geometry out-slots below stay clear of it)
     MOV EAX, [gfx_win_open_f]
     TEST EAX, EAX
     JZ gfx_wp_none
-    ; Xephyr (kdrive) doesn't deliver ConfigureNotify to the resized window
-    ; itself, so poll the server geometry directly — but RATE-LIMITED to
-    ; once per ~16 ms: the app's poll loop is a tight spin and an unthrottled
-    ; per-iteration server round trip hammers the X server (and can stall a
-    ; busy composited desktop).
-    ; clock_gettime(CLOCK_MONOTONIC, &ts) — syscall 228 into the event
-    ; buffer tail (unused scratch at this point)
-    MOV RAX, [gfx_win_lsec]
-    OR RAX, [gfx_win_lnsec]
-    JZ gfx_wpl_probe          ; never probed: go now
-    MOV RAX, 228              ; SYS_clock_gettime
-    MOV RDI, 1                ; CLOCK_MONOTONIC
-    LEA RSI, [RBP-40]         ; timespec scratch (sec @ -40, nsec @ -32)
-    SYSCALL
-    ; elapsed ns = (sec-last)*1e9 + nsec-last
-    MOV RAX, [RBP-40]
-    SUB RAX, [gfx_win_lsec]
-    MOV RDI, 1000000000
-    ; (imul with a big imm misencodes — use a register)
-    MOV RSI, RDI
-    IMUL RAX, RSI
-    MOV RDI, [RBP-32]
-    SUB RDI, [gfx_win_lnsec]
-    ADD RAX, RDI
-    ; skip the probe when less than 16 ms elapsed
-    CMP RAX, 16000000
-    JB gfx_wpl_evct
-    MOV RAX, [RBP-40]
-    MOV [gfx_win_lsec], RAX
-    MOV RAX, [RBP-32]
-    MOV [gfx_win_lnsec], RAX
-gfx_wpl_probe:
-    ; XGetGeometry(dpy, win, &root, &x, &y, &w, &h, &border, &depth) —
-    ; 6 reg args + 3 stack out-pointers, pushed in reverse (h, border,
-    ; depth so at the call [rsp]=h, [rsp+8]=border, [rsp+16]=depth),
-    ; plus 8 bytes of padding: the 3 pushes alone leave rsp%16 == 8 at
-    ; the call and XGetGeometry's SSE prologue faults on the misalignment
-    MOV RDI, [gfx_win_dpy]
-    MOV RSI, [gfx_win_win]
-    LEA RDX, [RBP-40]        ; root
-    LEA RCX, [RBP-48]        ; x
-    LEA R8, [RBP-56]         ; y
-    LEA R9, [RBP-64]         ; w
-    SUB RSP, 8
-    LEA RAX, [RBP-216]       ; depth (arg 9)
-    PUSH RAX
-    LEA RAX, [RBP-224]       ; border_width (arg 8)
-    PUSH RAX
-    LEA RAX, [RBP-72]        ; h (arg 7)
-    PUSH RAX
-    CALL [gfx_win_fn+240]
-    ADD RSP, 32
-    TEST RAX, RAX
-    JZ gfx_wpl_xrfail
-    JMP gfx_wpl_xrok
-gfx_wpl_xrfail:
-    JMP gfx_wpl_evct
-gfx_wpl_xrok:
-    ; compare via 32-bit register loads — a memory-operand compare compiles
-    ; to a QWORD load that folds the neighbouring dword into the test
-    ; (the header warning), making equal sizes compare unequal and the
-    ; resize fire on every poll
-    MOV EAX, [RBP-64]
-    MOV ECX, [gfx_win_w]
-    CMP EAX, ECX
-    JNE gfx_wpl_geo
-    MOV EAX, [RBP-72]
-    MOV ECX, [gfx_win_h]
-    CMP EAX, ECX
-    JE gfx_wpl_evct
-gfx_wpl_geo:
-    MOV EDI, [RBP-64]
-    MOV ESI, [RBP-72]
-    ; degenerate sizes: ignore (unmap oscillation)
-    TEST EDI, EDI
-    JZ gfx_wpl_evct
-    TEST ESI, ESI
-    JZ gfx_wpl_evct
-    CALL gfx_win_resize
 gfx_wpl_evct:
     ; a size change reported by an earlier event rides ahead of the queue
     MOV EAX, [gfx_win_evct]
@@ -919,13 +976,9 @@ gfx_wpl_evct:
     JZ gfx_wpl_pump
     MOV dword [gfx_win_evct], 0
     MOV EAX, 2               ; resize event: gfx.width/height are updated
-    ADD RSP, 224
+    ADD RSP, 320
     POP RBP
     RET
-    ; install the lenient error handler (set once after open)
-    MOV RDI, [gfx_win_dpy]
-    LEA RSI, [gfx_xerr_handler]
-    CALL [gfx_win_fn+248]
 gfx_wpl_loop:
 gfx_wpl_pump:
     MOV RDI, [gfx_win_dpy]
@@ -933,9 +986,9 @@ gfx_wpl_pump:
     TEST RAX, RAX
     JLE gfx_wp_none
     MOV RDI, [gfx_win_dpy]
-    LEA RSI, [RBP-224]
+    LEA RSI, [RBP-320]
     CALL [gfx_win_fn+96]
-    MOVZX EAX, byte [RBP-224]  ; event.type (first 4 bytes, int)
+    MOVZX EAX, byte [RBP-320]  ; event.type (first 4 bytes, int)
     CMP EAX, 17                ; DestroyNotify
     JE gfx_wpl_quit
     CMP EAX, 2                 ; KeyPress
@@ -968,8 +1021,8 @@ gfx_wpl_config:
     ; the new client size rides in XConfigureEvent (64-bit layout):
     ; type@0, serial@8, send_event@16, display@24, event@32, window@40,
     ; x@48, y@52, width@56, height@60, border_width@64
-    MOV EDI, [RBP-224+56]    ; width
-    MOV ESI, [RBP-224+60]    ; height
+    MOV EDI, [RBP-320+56]    ; width
+    MOV ESI, [RBP-320+60]    ; height
     ; X servers (Xephyr, XWayland) often deliver a resize as several
     ; ConfigureNotify steps (width first, height a moment later). Coalesce:
     ; drain the queue, keeping only the LAST ConfigureNotify, so the app
@@ -985,13 +1038,13 @@ gfx_wpl_coalesce:
     TEST RAX, RAX
     JZ gfx_wpl_config2
     MOV RDI, [gfx_win_dpy]
-    LEA RSI, [RBP-224]
+    LEA RSI, [RBP-320]
     CALL [gfx_win_fn+96]     ; XNextEvent (overwrites the buffer)
-    MOVZX EAX, byte [RBP-224]
+    MOVZX EAX, byte [RBP-320]
     CMP EAX, 22
     JNE gfx_wpl_coalesce     ; drop non-Configure during the drain
-    MOV EDI, [RBP-224+56]
-    MOV ESI, [RBP-224+60]
+    MOV EDI, [RBP-320+56]
+    MOV ESI, [RBP-320+60]
     JMP gfx_wpl_coalesce     ; keep draining — a later event may follow
     ; ignore degenerate sizes (WM oscillation, unmap)
     TEST EDI, EDI
@@ -1012,7 +1065,7 @@ gfx_wpl_config2:
 gfx_wpl_quit:
     MOV dword [gfx_win_open_f], 0
     MOV EAX, 1
-    ADD RSP, 224
+    ADD RSP, 320
     POP RBP
     RET
 gfx_wpl_key:
@@ -1021,12 +1074,12 @@ gfx_wpl_key:
     MOVZX EAX, byte [RBP-223]
     SHL EAX, 8
     OR EAX, 3
-    ADD RSP, 224
+    ADD RSP, 320
     POP RBP
     RET
 gfx_wp_none:
     XOR EAX, EAX
-    ADD RSP, 224
+    ADD RSP, 320
     POP RBP
     RET
 
