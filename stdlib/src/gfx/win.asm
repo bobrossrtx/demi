@@ -43,7 +43,7 @@ gfx_win_evct:   .resb 4    ; pending size-change flag for poll (1 = report)
 gfx_win_exct2:  .resb 4    ; coalesce-drain budget (storm guard)
 gfx_win_lsec:   .resb 8    ; last geometry-probe CLOCK_MONOTONIC sec
 gfx_win_lnsec:  .resb 8    ; last geometry-probe nanoseconds
-gfx_win_fn:     .resb 256  ; resolved X11 function pointers (32 slots)
+gfx_win_fn:     .resb 256  ; resolved X11 function pointers (32 slots, n31 = 248)
 
 .data
 ; X11 function names, NUL-terminated, in the table order below
@@ -72,6 +72,7 @@ gfx_win_n27: DB "XSync", 0
 gfx_win_n28: DB "XSetWMNormalHints", 0
 gfx_win_n29: DB "XResizeWindow", 0
 gfx_win_n30: DB "XGetGeometry", 0
+gfx_win_n31: DB "XSetErrorHandler", 0
 ; the name table holds the ADDRESSES of the name strings; DASM's .dq
 ; takes literals only, so build it from .dd pairs (64-bit = 2 x 32-bit
 ; halves; the strings live in the first 4 GB of the image? No —
@@ -82,6 +83,7 @@ gfx_win_n30: DB "XGetGeometry", 0
 ; jump-table switch (17 cases) rather than a data table.
 
 gfx_win_libname: DB "libX11.so.6", 0
+
 gfx_win_cname:   DB "C", 0
 ; XSizeHints scratch (123 bytes standard, zero-initialized in .data);
 ; fields used: flags@0, min/max width/height @24..39
@@ -96,6 +98,13 @@ gfx_win_title:   DB "DemiEngine", 0
 ; ZPixmap XImage over an mmap'd w*h*4 buffer, maps the window.
 ; XEvent mask: KeyPressMask | StructureNotifyMask (0x20001) so a
 ; window-destroy surfaces as quit without WM atom bookkeeping.
+gfx_xerr_handler:
+    ; X error handler: swallow protocol errors (BadMatch/BadDrawable races
+    ; with the WM resizing the window mid-present) instead of letting
+    ; Xlib's default handler exit the process. The next present re-syncs.
+    XOR EAX, EAX
+    RET
+
 .global gfx_win_open
 gfx_win_open:
     PUSH RBP
@@ -249,6 +258,11 @@ gfx_win_open:
     MOV RAX, 0
     CALL dlsym
     MOV [gfx_win_fn+240], RAX
+    MOV RDI, [RBP-24]
+    LEA RSI, [gfx_win_n31]
+    MOV RAX, 0
+    CALL dlsym
+    MOV [gfx_win_fn+248], RAX
 gfx_wo_syms_done:
     ; XOpenDisplay(NULL)
     XOR RDI, RDI
@@ -487,7 +501,9 @@ gfx_win_resize:
     MOV RAX, 9
     SYSCALL
     TEST RAX, RAX
-    JS gfx_wr_fail
+    JNS gfx_wr_mmok
+    JMP gfx_wr_fail
+gfx_wr_mmok:
     MOV R12, RAX             ; new buffer
     ; ---- copy the overlap from the old buffer (row by row) ----
     MOV R13, [gfx_win_buf]   ; old buffer
@@ -571,6 +587,12 @@ gfx_wr_nocopy:
     TEST RAX, RAX
     JZ gfx_wr_fail2
     MOV R13, RAX             ; new image
+    ; XSync BEFORE freeing: the previous present's PutImage/CopyArea may
+    ; still be in flight and reference the old image/buffer — freeing
+    ; them mid-flight is the SIGBUS source
+    MOV RDI, [gfx_win_dpy]
+    XOR RSI, RSI
+    CALL [gfx_win_fn+216]    ; XSync(dpy, False)
     ; ---- free the old image: the default destroy_image frees img->data,
     ; which is OUR mmap — null it first so Xfree(NULL) is a no-op
     MOV RDI, [gfx_win_img]
@@ -583,7 +605,10 @@ gfx_wr_nocopy:
     CALL RAX
 gfx_wr_nofreeimg:
     MOV [gfx_win_img], R13
-    ; ---- free the old buffer ----
+    ; ---- free the old buffer: munmap the OLD pointer FIRST — the commit
+    ; below overwrites gfx_win_buf with the new buffer, so reading the
+    ; global here would munmap the buffer we just switched to (the
+    ; grow-after-shrink SIGBUS) ----
     MOV RDI, [gfx_win_buf]
     TEST RDI, RDI
     JZ gfx_wr_nofreebuf
@@ -618,6 +643,7 @@ gfx_wr_nofreepix:
     POP RBX
     POP RBP
     RET
+gfx_wr_fail2d:
 gfx_wr_fail2:
     ; the XCreateImage failed: unmap the new buffer, keep everything old
     MOV RDI, R12
@@ -726,6 +752,10 @@ gfx_wp_have_pix:
     MOV R8D, 24               ; depth matches the default visual
     CALL [gfx_win_fn+192]
     MOV [gfx_win_pix], RAX
+    TEST RAX, RAX
+    JZ gfx_wp_fail           ; XCreatePixmap failed: no CopyArea (a null
+                             ; drawable would kill the process through
+                             ; Xlib's default error handler)
 gfx_wp_have_pix2:
     ; XPutImage(dpy, pixmap, gc, img, 0,0, 0,0, win_w, win_h) — the image
     ; covers the whole staged buffer; C args 7..10 = dest_x, dest_y,
@@ -856,12 +886,22 @@ gfx_wpl_probe:
     CALL [gfx_win_fn+240]
     ADD RSP, 32
     TEST RAX, RAX
-    JZ gfx_wpl_evct          ; XGetGeometry failed (window gone)
+    JZ gfx_wpl_xrfail
+    JMP gfx_wpl_xrok
+gfx_wpl_xrfail:
+    JMP gfx_wpl_evct
+gfx_wpl_xrok:
+    ; compare via 32-bit register loads — a memory-operand compare compiles
+    ; to a QWORD load that folds the neighbouring dword into the test
+    ; (the header warning), making equal sizes compare unequal and the
+    ; resize fire on every poll
     MOV EAX, [RBP-64]
-    CMP EAX, [gfx_win_w]
+    MOV ECX, [gfx_win_w]
+    CMP EAX, ECX
     JNE gfx_wpl_geo
     MOV EAX, [RBP-72]
-    CMP EAX, [gfx_win_h]
+    MOV ECX, [gfx_win_h]
+    CMP EAX, ECX
     JE gfx_wpl_evct
 gfx_wpl_geo:
     MOV EDI, [RBP-64]
@@ -882,6 +922,10 @@ gfx_wpl_evct:
     ADD RSP, 224
     POP RBP
     RET
+    ; install the lenient error handler (set once after open)
+    MOV RDI, [gfx_win_dpy]
+    LEA RSI, [gfx_xerr_handler]
+    CALL [gfx_win_fn+248]
 gfx_wpl_loop:
 gfx_wpl_pump:
     MOV RDI, [gfx_win_dpy]
@@ -955,9 +999,12 @@ gfx_wpl_coalesce:
     TEST ESI, ESI
     JZ gfx_wpl_loop
     ; same size = the WM just moved us; nothing to re-stage
-    CMP EDI, [gfx_win_w]
+    ; (32-bit register compare — see the XGetGeometry check above)
+    MOV EAX, [gfx_win_w]
+    CMP EDI, EAX
     JNE gfx_wpl_config2
-    CMP ESI, [gfx_win_h]
+    MOV EAX, [gfx_win_h]
+    CMP ESI, EAX
     JE gfx_wpl_loop
 gfx_wpl_config2:
     CALL gfx_win_resize
