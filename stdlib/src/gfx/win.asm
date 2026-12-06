@@ -688,6 +688,20 @@ gfx_win_present:
     ; keep the previous frame). Bigger than the window = -2.
     ; (dword globals: EAX loads zero-extend, matching the .resb 4 widths —
     ; a 64-bit load would fold the neighbouring field in)
+    ; sanity first: a corrupted gfx_win_w/h (strayed stores during a WM
+    ; race) would make every comparison here meaningless and the copies
+    ; below run off the mapping — treat as no-window (the app keeps
+    ; running; the next open re-inits)
+    MOV EAX, [gfx_win_w]
+    OR EAX, EAX
+    JZ gfx_wp_fail
+    CMP EAX, 16384
+    JA gfx_wp_fail
+    MOV EAX, [gfx_win_h]
+    OR EAX, EAX
+    JZ gfx_wp_fail
+    CMP EAX, 16384
+    JA gfx_wp_fail
     MOV EAX, [gfx_win_w]
     CMP EAX, ESI
     JB gfx_wp_sizemiss       ; window w < fb w
@@ -735,6 +749,63 @@ gfx_wp_px:
     INC QWORD [RBP-40]       ; y++
     DEC ECX
     JNZ gfx_wp_row
+    ; the fb is smaller than the window: zero the remainder so a
+    ; shrunken-then-grown window doesn't show stale bytes from previous
+    ; frames (the glitchy stripe rendering)
+    ; column strip fb_w..window_w of each copied row
+    MOV ECX, [RBP-24]        ; rows = fb h
+    MOV R8, [gfx_win_buf]
+    MOV R9, [RBP-16]         ; fb w (dwords)
+    MOV R11, [gfx_win_w]     ; row stride (dwords)
+    MOV R10, R11
+    SUB R10, R9              ; clear width (dwords)
+    TEST R10, R10
+    JLE gfx_wp_botfill       ; fb_w >= win_w: nothing to clear
+gfx_wp_colclear:
+    TEST ECX, ECX
+    JZ gfx_wp_botfill
+    MOV RAX, RCX
+    DEC RAX
+    IMUL RAX, R11
+    ADD RAX, R9
+    SHL RAX, 2
+    ADD RAX, R8
+    MOV RDI, R10
+gfx_wp_colz:
+    MOV dword [RAX], 0
+    ADD RAX, 4
+    DEC RDI
+    JNZ gfx_wp_colz
+    DEC ECX
+    JMP gfx_wp_colclear
+gfx_wp_botfill:
+    ; bottom rows fb_h..window_h — only when the fb is SHORTER than the
+    ; window (fb_h >= win_h would make the count negative/huge and the
+    ; loop would walk off the mapping — the self-corruption source)
+    MOV EAX, [gfx_win_h]
+    MOV ECX, [RBP-24]        ; fb h
+    CMP EAX, ECX
+    JBE gfx_wp_have_pix
+    MOV R8, [gfx_win_buf]
+    MOV R9, [gfx_win_w]
+    MOV RAX, [RBP-24]        ; fb h
+    IMUL RAX, R9
+    SHL RAX, 2
+    ADD RAX, R8              ; clear start
+    MOV RAX, [gfx_win_h]
+    SUB RAX, [RBP-24]        ; rows to clear
+    IMUL RAX, R9             ; * win_w
+    MOV RDI, RAX             ; dwords to zero
+    MOV RAX, [RBP-24]
+    IMUL RAX, R9
+    SHL RAX, 2
+    ADD RAX, R8              ; clear start (recompute)
+    MOV RCX, RDI
+gfx_wp_botz:
+    MOV dword [RAX], 0
+    ADD RAX, 4
+    DEC RCX
+    JNZ gfx_wp_botz
 gfx_wp_have_pix:
     ; Present through a server-side Pixmap: XPutImage into the pixmap,
     ; then XCopyArea pixmap -> window. GNOME's XWayland never composites
