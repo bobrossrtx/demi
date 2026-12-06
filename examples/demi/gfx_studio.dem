@@ -105,7 +105,8 @@ pub fn main() -> i32 {
     if gfx.open(W, H) != -1 {
         gfx.present(fb, W, H);
         let ev = gfx.poll();
-        while ev == 0 {
+        // Run until the window is closed (poll 1); keys keep it running.
+        while ev != 1 {
             ev = gfx.poll();
         }
         gfx.close();

@@ -51,7 +51,9 @@ pub fn main() -> i32 {
     gfx.present(fb, W, H);
 
     let ev = gfx.poll();
-    while ev == 0 || ev == 2 {
+    // Run until the window is closed (poll 1). The window is size-locked
+    // (gfx.resizable above), so resizes can't move it; keys keep it open.
+    while ev != 1 {
         ev = gfx.poll();
     }
 
