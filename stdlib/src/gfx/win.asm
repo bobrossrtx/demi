@@ -35,7 +35,7 @@ gfx_win_w:      .resb 4
 gfx_win_h:      .resb 4
 gfx_win_open_f: .resb 4
 gfx_win_pad:    .resb 4
-gfx_win_evt:    .resb 192  ; XEvent scratch for the expose wait
+gfx_win_evt:    .resb 320  ; XEvent scratch (XKB events can exceed 192 bytes)
 gfx_win_exct:   .resb 4    ; expose-wait event budget counter
 gfx_win_bwsz:   .resb 4    ; staged buffer width (differs from w mid-resize)
 gfx_win_bhsz:   .resb 4    ; staged buffer height
