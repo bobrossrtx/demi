@@ -93,27 +93,24 @@ pub fn main() -> i32 {
     // 1 = quit (window closed), 2 = the window was resized (re-render at
     // gfx.width/gfx.height), (keysym << 8) | 3 = key press.
     let ev = gfx.poll();
-    while ev == 0 {
-        ev = gfx.poll();
-    }
-    while ev == 2 {
-        // resize: re-point the state at the new surface and re-render.
-        // The framebuffer is reserved for MAXW x MAXH — clamp.
-        let mut nw = gfx.width();
-        let mut nh = gfx.height();
-        if nw > MAXW { nw = MAXW; }
-        if nh > MAXH { nh = MAXH; }
-        if nw < 1 { nw = 1; }
-        if nh < 1 { nh = 1; }
-        Gfx.state_init(st, fb, nw, nh);
-        Gfx.clear(st);
-        fill_gradient(st);
-        draw_frame(st);
-        gfx.present(fb, nw, nh);
-        ev = gfx.poll();
-        while ev == 0 {
-            ev = gfx.poll();
+    // Run until the window is closed (poll 1). Keys (poll 3) keep the
+    // window running; a resize (poll 2) re-renders the scene at the new
+    // size (the framebuffer is reserved for MAXW x MAXH — clamp).
+    while ev != 1 {
+        if ev == 2 {
+            let mut nw = gfx.width();
+            let mut nh = gfx.height();
+            if nw > MAXW { nw = MAXW; }
+            if nh > MAXH { nh = MAXH; }
+            if nw < 1 { nw = 1; }
+            if nh < 1 { nh = 1; }
+            Gfx.state_init(st, fb, nw, nh);
+            Gfx.clear(st);
+            fill_gradient(st);
+            draw_frame(st);
+            gfx.present(fb, nw, nh);
         }
+        ev = gfx.poll();
     }
 
     gfx.close();
