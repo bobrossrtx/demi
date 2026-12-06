@@ -110,6 +110,11 @@ public:
     uint32_t width() const { return width_; }
     uint32_t height() const { return height_; }
 
+    /// The live WM window size (tracks ConfigureNotify; equals the fb size
+    /// until the WM resizes the window).
+    uint32_t window_width() const { return win_w_; }
+    uint32_t window_height() const { return win_h_; }
+
     /// Polls pending events and updates the mouse state fields.
     /// Returns the event type (Event enum). mouse_x/y/buttons reflect the
     /// latest position/buttons after any motion/button events are drained;
@@ -137,6 +142,8 @@ private:
 
     uint32_t width_ = 0;
     uint32_t height_ = 0;
+    uint32_t win_w_ = 0;   // the live WM window size (tracks ConfigureNotify)
+    uint32_t win_h_ = 0;
     bool window_open_ = false;
 
     // Byte-stream port protocol state (write side)

@@ -1,6 +1,14 @@
 #include "gfx_device.hpp"
 #include "../../debug/debug_handler.hpp"
 
+// Lenient X error handler: protocol errors (BadMatch/BadDrawable races with
+// the WM resizing the window mid-blit) must not exit the process via Xlib's
+// default handler. The error flag (g_x11_error) already reports failures to
+// the caller.
+static int gfx_lenient_xerror_handler(Display*, XErrorEvent*) {
+    return 0;
+}
+
 #include <cstring>
 
 namespace vhw {
@@ -91,6 +99,10 @@ uint64_t GfxDevice::open(uint32_t width, uint32_t height) {
     }
 
     gc_ = XCreateGC(display_, window_, 0, nullptr);
+    // Lenient error handler: protocol errors (BadMatch/BadDrawable races
+    // with the WM resizing the window mid-blit) must not exit the process
+    // via Xlib's default handler. Failures surface through g_x11_error.
+    XSetErrorHandler(gfx_lenient_xerror_handler);
     wm_delete_ = XInternAtom(display_, "WM_DELETE_WINDOW", False);
     XSetWMProtocols(display_, window_, &wm_delete_, 1);
 
@@ -103,6 +115,8 @@ uint64_t GfxDevice::open(uint32_t width, uint32_t height) {
 
     width_ = width;
     height_ = height;
+    win_w_ = width;
+    win_h_ = height;
     window_open_ = true;
     local_fb_.assign(fb_bytes, 0);
 
@@ -152,12 +166,23 @@ int GfxDevice::present(const std::vector<uint8_t>& fb_data) {
             teardown_window();            window_open_ = false;
             return -1;
         }
+        if (ev.type == ConfigureNotify && window_open_) {
+            // the WM resized the window: track the live size (the fb stays
+            // at its own size; the present letterboxes at the top-left)
+            win_w_ = static_cast<uint32_t>(ev.xconfigure.width);
+            win_h_ = static_cast<uint32_t>(ev.xconfigure.height);
+        }
         if (ev.type == Expose && window_open_) {
             XPutImage(display_, window_, gc_, image_, 0, 0, 0, 0,
                 static_cast<int>(width_), static_cast<int>(height_));
         }
     }
     g_x11_error = 0;
+    if (win_w_ != width_ || win_h_ != height_) {
+        // the WM resized the window: the fb blits at the top-left and the
+        // exposed area is cleared (deterministic black, no stale garbage)
+        XClearWindow(display_, window_);
+    }
     XPutImage(display_, window_, gc_, image_, 0, 0, 0, 0,
         static_cast<int>(width_), static_cast<int>(height_));
     XSync(display_, False);
@@ -222,6 +247,12 @@ uint32_t GfxDevice::poll_mouse(int32_t& mouse_x, int32_t& mouse_y,
                 event = EVENT_MMOVE;
             }
             break;
+        case ConfigureNotify:
+            if (window_open_) {
+                win_w_ = static_cast<uint32_t>(ev.xconfigure.width);
+                win_h_ = static_cast<uint32_t>(ev.xconfigure.height);
+            }
+            break;
         case Expose:
             if (window_open_ && image_ != nullptr) {
                 XPutImage(display_, window_, gc_, image_, 0, 0, 0, 0,
@@ -266,6 +297,12 @@ uint32_t GfxDevice::poll_event() {
             XLookupString(&ev.xkey, keys, sizeof(keys), &sym, nullptr);
             return EVENT_KEY | (static_cast<uint32_t>(sym & 0xFF) << 8);
         }
+        case ConfigureNotify:
+            if (window_open_) {
+                win_w_ = static_cast<uint32_t>(ev.xconfigure.width);
+                win_h_ = static_cast<uint32_t>(ev.xconfigure.height);
+            }
+            break;
         default:
             if (ev.type == Expose && window_open_ && image_ != nullptr) {
                 // The window was (re)exposed — blit the last frame again.
@@ -464,6 +501,12 @@ uint32_t GfxDevice::poll_mouse(int32_t& mouse_x, int32_t& mouse_y,
             mouse_y_ = ev.xmotion.y;
             if (event != EVENT_MDOWN && event != EVENT_MUP) {
                 event = EVENT_MMOVE;
+            }
+            break;
+        case ConfigureNotify:
+            if (window_open_) {
+                win_w_ = static_cast<uint32_t>(ev.xconfigure.width);
+                win_h_ = static_cast<uint32_t>(ev.xconfigure.height);
             }
             break;
         case Expose:
