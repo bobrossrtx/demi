@@ -43,7 +43,7 @@ gfx_win_evct:   .resb 4    ; pending size-change flag for poll (1 = report)
 gfx_win_exct2:  .resb 4    ; coalesce-drain budget (storm guard)
 gfx_win_lsec:   .resb 8    ; last geometry-probe CLOCK_MONOTONIC sec
 gfx_win_lnsec:  .resb 8    ; last geometry-probe nanoseconds
-gfx_win_fn:     .resb 256  ; resolved X11 function pointers (32 slots, n31 = 248)
+gfx_win_fn:     .resb 272  ; resolved X11 function pointers (34 slots)
 
 .data
 ; X11 function names, NUL-terminated, in the table order below
@@ -73,6 +73,8 @@ gfx_win_n28: DB "XSetWMNormalHints", 0
 gfx_win_n29: DB "XResizeWindow", 0
 gfx_win_n30: DB "XGetGeometry", 0
 gfx_win_n31: DB "XSetErrorHandler", 0
+gfx_win_n32: DB "XInternAtom", 0
+gfx_win_n33: DB "XSetWMProtocols", 0
 ; the name table holds the ADDRESSES of the name strings; DASM's .dq
 ; takes literals only, so build it from .dd pairs (64-bit = 2 x 32-bit
 ; halves; the strings live in the first 4 GB of the image? No —
@@ -89,6 +91,7 @@ gfx_win_cname:   DB "C", 0
 ; fields used: flags@0, min/max width/height @24..39
 gfx_win_hints:   .resb 128
 gfx_win_title:   DB "DemiEngine", 0
+gfx_win_delatom: DB "WM_DELETE_WINDOW", 0
 
 .text
 ; ---------------------------------------------------------------------------
@@ -317,6 +320,12 @@ gfx_wo_syms_done:
     TEST RAX, RAX
     JS gfx_wo_fail
     MOV [gfx_win_buf], RAX
+    ; the aligned mmap length — stored in the evt scratch's tail (beyond the
+    ; 192 bytes XNextEvent writes): growing .data trips the emitter's
+    ; RIP-relative relocation bug, so the new gfx state lives here
+    LEA RDI, [gfx_win_evt]
+    ADD RDI, 192
+    MOV [RDI], RSI           ; gfx_win_len @ evt+192
     ; store w/h (also the staged-buffer size: identical at open)
     MOV RAX, [RBP-8]
     MOV [gfx_win_w], EAX
@@ -388,6 +397,22 @@ gfx_wo_syms_done:
     ; Window starts RESIZABLE: no size hints. The framebuffer tracks the
     ; WM's size (ConfigureNotify → gfx_win_resize) and the program locks
     ; the size via gfx.resizable(1) when it wants a fixed window.
+    ; WM_DELETE_WINDOW protocol: the WM expects the standard handshake;
+    ; without WM_PROTOCOLS the connection can be torn down (the observed
+    ; silent auto-close)
+    MOV RDI, RBX
+    LEA RSI, [gfx_win_delatom]
+    XOR RDX, RDX
+    CALL [gfx_win_fn+256]    ; XInternAtom(dpy, "WM_DELETE_WINDOW", False)
+    ; the atom @ evt+200 (the evt tail — no new .data globals)
+    LEA RDX, [gfx_win_evt]
+    ADD RDX, 200
+    MOV [RDX], RAX
+    ; XSetWMProtocols(dpy, win, &atom, 1)
+    MOV RDI, RBX
+    MOV RSI, [gfx_win_win]
+    MOV RCX, 1
+    CALL [gfx_win_fn+264]
     ; XMapWindow(dpy, win)
     MOV RDI, RBX
     MOV RSI, [gfx_win_win]
@@ -726,6 +751,18 @@ gfx_win_present:
     MOV R10, [gfx_win_buf]   ; dst base
     MOV [RBP-48], R10
     MOV [RBP-56], RSI        ; fb w (row length, dwords)
+    ; OOB guard: skip the copy when the fb is larger than the staged
+    ; buffer (the len @ evt+192) — a corrupted len would make the copy
+    ; walk off the mapping
+    MOV RAX, RSI
+    MOV R11, [RBP-24]        ; fb h
+    IMUL RAX, R11            ; fb w * fb h
+    LEA R11, [gfx_win_evt]
+    ADD R11, 192
+    MOV R11, [R11]           ; the len
+    SHR R11, 2               ; buffer dwords
+    CMP RAX, R11
+    JA gfx_wp_have_pix
     MOV ECX, [RBP-24]        ; rows remaining
     MOV QWORD [RBP-40], 0    ; y index
 gfx_wp_row:
