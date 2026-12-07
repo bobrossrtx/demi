@@ -266,6 +266,16 @@ gfx_win_open:
     MOV RAX, 0
     CALL dlsym
     MOV [gfx_win_fn+248], RAX
+    MOV RDI, [RBP-24]
+    LEA RSI, [gfx_win_n32]
+    MOV RAX, 0
+    CALL dlsym
+    MOV [gfx_win_fn+256], RAX
+    MOV RDI, [RBP-24]
+    LEA RSI, [gfx_win_n33]
+    MOV RAX, 0
+    CALL dlsym
+    MOV [gfx_win_fn+264], RAX
 gfx_wo_syms_done:
     ; XOpenDisplay(NULL)
     XOR RDI, RDI
@@ -792,8 +802,8 @@ gfx_wp_px:
     ; column strip fb_w..window_w of each copied row
     MOV ECX, [RBP-24]        ; rows = fb h
     MOV R8, [gfx_win_buf]
-    MOV R9, [RBP-16]         ; fb w (dwords)
-    MOV R11, [gfx_win_w]     ; row stride (dwords)
+    MOV R9d, [RBP-16]        ; fb w (dwords; 32-bit — a qword load folds h in)
+    MOV R11d, [gfx_win_w]    ; row stride (dwords; 32-bit — the same hazard)
     MOV R10, R11
     SUB R10, R9              ; clear width (dwords)
     TEST R10, R10
@@ -824,7 +834,7 @@ gfx_wp_botfill:
     CMP EAX, ECX
     JBE gfx_wp_have_pix
     MOV R8, [gfx_win_buf]
-    MOV R9, [gfx_win_w]
+    MOV R9d, [gfx_win_w]     ; win w (32-bit — the qword load folds h in)
     MOV RAX, [RBP-24]        ; fb h
     IMUL RAX, R9
     SHL RAX, 2
