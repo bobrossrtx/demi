@@ -1,0 +1,87 @@
+name: Benchmark Regression
+
+# Scheduled (not per-push): CI runners have noisy performance, so a
+# single run cannot distinguish a 20% regression from runner variance.
+# Weekly runs establish a rolling baseline; a regression that persists
+# across consecutive runs is real. The comparison script validates that
+# all three implementations (VM, native, C) produce identical output,
+# so this job also catches correctness breaks in the compile pipeline.
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch: {}
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential
+
+      - name: Build (debug)
+        run: make debug -j$(nproc)
+
+      - name: Run comparison benchmarks
+        id: compare
+        run: |
+          python3 benchmarks/run_comparison.py --runs 5 \
+            --out benchmarks/results/ci-latest.json | tee compare_output.txt
+
+      - name: Check output equivalence and thresholds
+        run: |
+          python3 - << 'PYEOF'
+          import json
+
+          data = json.load(open("benchmarks/results/ci-latest.json"))
+          kernels = data["kernels"]
+          if not kernels:
+              raise SystemExit("no kernels benchmarked")
+
+          # 1. Output equivalence is mandatory (correctness, not perf).
+          for name, r in kernels.items():
+              if not r["outputs_match"]:
+                  raise SystemExit(f"{name}: native/C output mismatch")
+
+          # 2. Perf deltas are advisory on shared runners: fail only on
+          #    gross regressions (> 2x slower than the committed baseline
+          #    from dedicated hardware), which indicate a real algorithmic
+          #    or codegen break rather than runner noise.
+          import pathlib
+          base_files = sorted(pathlib.Path("benchmarks/results").glob("*.json"))
+          baseline = {}
+          for f in base_files:
+              if f.name in ("ci-latest.json",):
+                  continue
+              d = json.load(open(f))
+              for k, r in d.get("kernels", {}).items():
+                  if "native_s_median" in r:
+                      baseline.setdefault(k, r["native_s_median"])
+
+          for name, r in kernels.items():
+              b = baseline.get(name)
+              if b and r["native_s_median"] > b * 2.0:
+                  raise SystemExit(
+                      f"{name}: native median {r['native_s_median']*1000:.2f}ms "
+                      f"is >2x the committed baseline {b*1000:.2f}ms")
+
+          print(f"OK: {len(kernels)} kernels, outputs identical, no gross regressions")
+          PYEOF
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: |
+            benchmarks/results/ci-latest.json
+            compare_output.txt
