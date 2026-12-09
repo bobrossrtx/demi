@@ -41,6 +41,21 @@ void X86Encoder::emit_mov_reg_reg(X86Register dst, X86Register src) {
     emit_modrm(0b11, reg_to_modrm(src), reg_to_modrm(dst));
 }
 
+// MOV r32, r/m32 (opcode 89 /r with REX.W = 0): writing a 32-bit
+// register zero-extends into the full 64-bit register per x86-64 rules,
+// which is exactly the VM's set_register_32 semantics. REX.W must be 0
+// but the REX.R/REX.B bits are still required when src/dst are R8-R15;
+// a bare 89 /r would silently wrap those encodings onto RAX-RCX.
+void X86Encoder::emit_mov_reg_reg32(X86Register dst, X86Register src) {
+    uint8_t rexr = static_cast<uint8_t>(src) >= 8 ? 1 : 0;
+    uint8_t rexb = static_cast<uint8_t>(dst) >= 8 ? 1 : 0;
+    if (rexr || rexb) {
+        code_buffer.push_back(static_cast<uint8_t>(0x40 | (rexr << 2) | rexb));
+    }
+    code_buffer.push_back(0x89);   // MOV r/m32, r32
+    emit_modrm(0b11, reg_to_modrm(src), reg_to_modrm(dst));
+}
+
 // MOV reg, imm64
 void X86Encoder::emit_mov_reg_imm64(X86Register dst, uint64_t imm) {
     // REX prefix for 64-bit immediate

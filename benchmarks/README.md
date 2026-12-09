@@ -25,17 +25,17 @@ timed runs):
 
 | kernel        |   VM ms | native ms | C ms | VM/native | native/C |
 |---------------|--------:|----------:|-----:|----------:|---------:|
-| alg_fib_rec   |  498.50 |      0.84 | 0.54 |    591.8x |     1.56x |
-| alg_matrix    |  202.59 |      1.23 | 0.48 |    164.4x |     2.55x |
-| alg_mandel_int| 3106.48 |      0.58 | 0.64 |   5377.5x |     0.91x |
-| alg_sort_bubble |  97.20 |     0.77 | 0.69 |    127.0x |     1.11x |
-| alg_primes    |  346.24 |      0.70 | 0.50 |    497.9x |     1.39x |
-| alg_collatz   |  446.88 |      1.02 | 0.55 |    438.4x |     1.87x |
-| lang_while    |  491.91 |      0.75 | 0.52 |    657.5x |     1.43x |
-| lang_calls    |  209.83 |      0.66 | 0.52 |    316.6x |     1.28x |
+| alg_fib_rec   |  522.96 |     1.30 | 0.84 |    403.6x |    1.55x |
+| alg_matrix    |  201.13 |     1.30 | 0.53 |    154.1x |    2.48x |
+| alg_mandel_int | 3124.07 |     2.54 | 0.65 |   1232.3x |    3.93x |
+| alg_sort_bubble |  102.40 |     0.91 | 0.79 |    112.6x |    1.15x |
+| alg_primes    |  331.82 |     0.79 | 0.54 |    417.7x |    1.48x |
+| alg_collatz   |  448.75 |     1.04 | 0.53 |    429.6x |    1.98x |
+| lang_while    |  507.79 |     0.75 | 0.49 |    678.2x |    1.53x |
+| lang_calls    |  217.03 |     0.66 | 0.50 |    328.8x |    1.32x |
 
-Read: native Demi compilation delivers **127-5400x** over the VM and
-lands within **0.91-2.6x** of gcc -O2 on the same algorithms - a
+Read: native Demi compilation delivers **113-1230x** over the VM and
+lands within **1.15-3.9x** of gcc -O2 on the same algorithms - a
 hand-rolled compiler built from this repo's own assembler.
 
 Methodology: whole-process wall clock via `time.perf_counter`, median

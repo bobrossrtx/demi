@@ -35,6 +35,9 @@ public:
 
     // Basic instruction emission
     void emit_mov_reg_reg(X86Register dst, X86Register src);
+    // 32-bit MOV (no REX): zero-extends into the 64-bit register, matching
+    // the VM's set_register_32 semantics after 32-bit-family operations.
+    void emit_mov_reg_reg32(X86Register dst, X86Register src);
     void emit_mov_reg_imm64(X86Register dst, uint64_t imm);
     void emit_mov_reg_imm32(X86Register dst, int32_t imm);
     void emit_add_reg_reg(X86Register dst, X86Register src);

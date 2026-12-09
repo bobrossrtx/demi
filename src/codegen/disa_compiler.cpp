@@ -1558,8 +1558,19 @@ void DISAToX86Compiler::translate_load_imm(uint8_t reg, uint64_t immediate) {
     reg_state_map[reg] = {phys, true, false};
     if (immediate <= 0xFFFFFFFF) {
         // 32-bit immediate form (sign-extended) when the value fits —
-        // 4-6 bytes instead of the 10-byte movabs.
-        encoder.emit_mov_reg_imm32(phys, static_cast<int32_t>(immediate));
+        // 4-6 bytes instead of the 10-byte movabs. The VM's
+        // set_register_32 ZERO-extends the value into the 64-bit register,
+        // so for imm32 >= 2^31 the sign-extended C7 form diverges from the
+        // VM (e.g. 4294967243 loads as 0xFFFFFFFFFFFFFFCB instead of
+        // 0x00000000FFFFFFCB). Restore the VM semantics by re-materializing
+        // the zero-extended value in the full register.
+        uint32_t imm32 = static_cast<uint32_t>(immediate);
+        if (imm32 >= 0x80000000u) {
+            encoder.emit_mov_reg_imm32(phys, static_cast<int32_t>(imm32));
+            encoder.emit_mov_reg_reg32(phys, phys);  // zero-extend
+        } else {
+            encoder.emit_mov_reg_imm32(phys, static_cast<int32_t>(immediate));
+        }
     } else {
         encoder.emit_mov_reg_imm64(phys, immediate);
     }
@@ -1575,6 +1586,7 @@ void DISAToX86Compiler::translate_add(uint8_t dst_reg, uint8_t src_reg) {
         dst = reg_state_map[dst_reg].phys;
     }
     encoder.emit_add_reg_reg(dst, src);
+    truncate32(dst_reg, dst);
 }
 
 void DISAToX86Compiler::translate_sub(uint8_t dst_reg, uint8_t src_reg) {
@@ -1584,6 +1596,7 @@ void DISAToX86Compiler::translate_sub(uint8_t dst_reg, uint8_t src_reg) {
         dst = reg_state_map[dst_reg].phys;
     }
     encoder.emit_sub_reg_reg(dst, src);
+    truncate32(dst_reg, dst);
 }
 
 void DISAToX86Compiler::translate_mov(uint8_t dst_reg, uint8_t src_reg) {
@@ -1640,10 +1653,15 @@ void DISAToX86Compiler::translate_not(uint8_t reg) {
     encoder.emit_not_reg(phys);
 }
 
-void DISAToX86Compiler::translate_mul(uint8_t dst_reg, uint8_t src_reg) {
-    X86Register src = get_loaded_physical(src_reg);
+void DISAToX86Compiler::translate_mul(uint8_t dst_reg, uint8_t src_reg) {    X86Register src = get_loaded_physical(src_reg);
     X86Register dst = get_writable_physical(dst_reg);
     encoder.emit_imul_reg_reg(dst, src);
+    // The VM's handle_mul computes the full product then masks it with
+    // get_operand_mask() (0xFFFFFFFF in the VM's 32-bit mode - the mode
+    // .dem bytecode runs under). The 64-bit IMUL leaves bits 32-63 live,
+    // so a chain like `d * d / 100` with d = -53 divided the unmasked
+    // 64-bit product (0xFFFFFF9600000AF9) where the VM divides 2809.
+    truncate32(dst_reg, dst);
 }
 
 void DISAToX86Compiler::translate_div(uint8_t dst_reg, uint8_t src_reg) {
@@ -1690,18 +1708,21 @@ void DISAToX86Compiler::translate_and(uint8_t dst_reg, uint8_t src_reg) {
     X86Register src = get_loaded_physical(src_reg);
     X86Register dst = get_writable_physical(dst_reg);
     encoder.emit_and_reg_reg(dst, src);
+    truncate32(dst_reg, dst);
 }
 
 void DISAToX86Compiler::translate_or(uint8_t dst_reg, uint8_t src_reg) {
     X86Register src = get_loaded_physical(src_reg);
     X86Register dst = get_writable_physical(dst_reg);
     encoder.emit_or_reg_reg(dst, src);
+    truncate32(dst_reg, dst);
 }
 
 void DISAToX86Compiler::translate_xor(uint8_t dst_reg, uint8_t src_reg) {
     X86Register src = get_loaded_physical(src_reg);
     X86Register dst = get_writable_physical(dst_reg);
     encoder.emit_xor_reg_reg(dst, src);
+    truncate32(dst_reg, dst);
 }
 
 // SHL/SHR encode (dst_reg, imm8) — the second operand is the shift
@@ -1716,6 +1737,7 @@ void DISAToX86Compiler::translate_shl(uint8_t dst_reg, uint8_t amount) {
         encoder.emit_shl_reg_imm8(dst, 1);
         encoder.emit_shl_reg_imm8(dst, static_cast<uint8_t>(amount - 1));
     }
+    truncate32(dst_reg, dst);
 }
 
 void DISAToX86Compiler::translate_shr(uint8_t dst_reg, uint8_t amount) {
@@ -1726,6 +1748,7 @@ void DISAToX86Compiler::translate_shr(uint8_t dst_reg, uint8_t amount) {
         encoder.emit_shr_reg_imm8(dst, 1);
         encoder.emit_shr_reg_imm8(dst, static_cast<uint8_t>(amount - 1));
     }
+    truncate32(dst_reg, dst);
 }
 
 // --- Memory operations ---

@@ -31,17 +31,17 @@ DemiEngine serves as the foundation for the **Demi programming language**. The p
 
 | kernel | VM | native | C (gcc -O2) | VM/native | native/C |
 |---|---:|---:|---:|---:|---:|
-| recursive fib(20) | 498 ms | 0.84 ms | 0.54 ms | 592x | 1.56x |
-| 16x16 matmul | 203 ms | 1.23 ms | 0.48 ms | 164x | 2.55x |
-| mandelbrot (fixed-point) | 3106 ms | 0.58 ms | 0.64 ms | 5378x | 0.91x |
-| bubble sort 64 | 97 ms | 0.77 ms | 0.69 ms | 127x | 1.11x |
-| primes < 2000 | 346 ms | 0.69 ms | 0.50 ms | 498x | 1.39x |
-| collatz 1..500 | 447 ms | 1.02 ms | 0.55 ms | 438x | 1.87x |
-| nested while loops | 492 ms | 0.75 ms | 0.52 ms | 658x | 1.43x |
-| 7000 calls | 210 ms | 0.66 ms | 0.52 ms | 317x | 1.28x |
+| recursive fib(20) | 523 ms | 1.30 ms | 0.84 ms | 404x | 1.55x |
+| 16x16 matmul | 201 ms | 1.31 ms | 0.53 ms | 154x | 2.48x |
+| mandelbrot (fixed-point) | 3124 ms | 2.54 ms | 0.65 ms | 1232x | 3.93x |
+| bubble sort 64 | 102 ms | 0.91 ms | 0.79 ms | 113x | 1.15x |
+| primes < 2000 | 332 ms | 0.79 ms | 0.54 ms | 418x | 1.48x |
+| collatz 1..500 | 449 ms | 1.04 ms | 0.53 ms | 430x | 1.98x |
+| nested while loops | 508 ms | 0.75 ms | 0.49 ms | 678x | 1.53x |
+| 7000 calls | 217 ms | 0.66 ms | 0.50 ms | 329x | 1.32x |
 
-Native compilation runs the same Demi source **127-5400x faster than the
-VM** and within **0.91-2.6x of gcc -O2** on identical algorithms, with
+Native compilation runs the same Demi source **113-1230x faster than the
+VM** and within **1.15-3.9x of gcc -O2** on identical algorithms, with
 output equality verified across all three implementations. Full
 methodology and reproducible results: `benchmarks/README.md`.
 

@@ -87,6 +87,18 @@ public:
     void translate_nop();
     void translate_halt();
     void translate_load_imm(uint8_t reg, uint64_t immediate);
+    // Zero-extend the low 32 bits of a virtual register's physical
+    // location after a 32-bit-family write-back (MOV r32,r32, which
+    // zeroes bits 32-63 per x86-64 rules). The VM masks 32-bit-family
+    // results with get_operand_mask() and zero-extends on write-back
+    // (set_register_32); without this, register-resident chains
+    // (`d * d / 100`) divide on unmasked 64-bit products.
+    void truncate32(uint8_t virt_reg, X86Register phys) {
+        encoder.emit_mov_reg_reg32(phys, phys);
+        // The register content changed in place; keep the cache coherent.
+        mark_dirty(virt_reg);
+    }
+
     void translate_add(uint8_t dst_reg, uint8_t src_reg);
     void translate_sub(uint8_t dst_reg, uint8_t src_reg);
     void translate_mov(uint8_t dst_reg, uint8_t src_reg);

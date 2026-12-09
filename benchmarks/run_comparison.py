@@ -51,12 +51,11 @@ C_BASELINE_STEM = {
 }
 
 # Kernels whose NATIVE build is known-miscompiled (native output != VM/C
-# output). alg_mandel_int triggers a register-allocation bug in the DISA
-# -> x86 pipeline: a multiply product inside a multi-op expression chain
-# (`d * d / 100` with d negative) is never spilled, so both DIV operands
-# reload the same stack slot. Pre-existing (reproduces at b7e34ea); the
-# VM and C columns remain valid. Remove from this set when fixed.
-KNOWN_NATIVE_MISCOMPILES = {"alg_mandel_int"}
+# output). Empty since the 32-bit operand-width fix in the DISA->x86
+# pipeline (translate_mul/translate_load_imm now truncate/zero-extend to
+# the VM's set_register_32 semantics); keep the mechanism for future
+# tracking.
+KNOWN_NATIVE_MISCOMPILES = set()
 
 # kernels in reporting order
 KERNELS = list(C_BASELINE_STEM)
