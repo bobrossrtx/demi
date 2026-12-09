@@ -14,7 +14,7 @@ void X86Encoder::emit_rex(bool w, bool r, bool x, bool b) {
 }
 
 void X86Encoder::emit_rex_if_needed(X86Register reg1, X86Register reg2) {
-    bool need_rex = (static_cast<uint8_t>(reg1) >= 8) || 
+    bool need_rex = (static_cast<uint8_t>(reg1) >= 8) ||
                     (static_cast<uint8_t>(reg2) >= 8);
     if (need_rex) {
         bool r = static_cast<uint8_t>(reg1) >= 8;
@@ -22,6 +22,17 @@ void X86Encoder::emit_rex_if_needed(X86Register reg1, X86Register reg2) {
         emit_rex(true, r, false, b);  // Always use 64-bit mode
     } else {
         emit_rex(true, false, false, false);  // Standard 64-bit prefix
+    }
+}
+
+// REX prefix with W = 0 for a 32-bit operation: only emitted when R8-R15
+// need the R/B extension bits (a bare 32-bit opcode would otherwise wrap
+// those register encodings onto RAX-RCX).
+void X86Encoder::emit_rex32_if_needed(X86Register reg1, X86Register reg2) {
+    bool r = static_cast<uint8_t>(reg1) >= 8;
+    bool b = static_cast<uint8_t>(reg2) >= 8;
+    if (r || b) {
+        emit_rex(false, r, false, b);
     }
 }
 
@@ -78,10 +89,25 @@ void X86Encoder::emit_add_reg_reg(X86Register dst, X86Register src) {
     emit_modrm(0b11, reg_to_modrm(src), reg_to_modrm(dst));
 }
 
-// SUB reg, reg  
+// ADD r32, r32 (REX.W = 0): the 32-bit result zero-extends into the full
+// register per x86-64 rules, matching the VM's masked 32-bit ADD.
+void X86Encoder::emit_add_reg_reg32(X86Register dst, X86Register src) {
+    emit_rex32_if_needed(src, dst);
+    code_buffer.push_back(0x01);   // ADD r/m32, r32
+    emit_modrm(0b11, reg_to_modrm(src), reg_to_modrm(dst));
+}
+
+// SUB reg, reg
 void X86Encoder::emit_sub_reg_reg(X86Register dst, X86Register src) {
     emit_rex_if_needed(src, dst);
     code_buffer.push_back(0x29);   // SUB r/m64, r64
+    emit_modrm(0b11, reg_to_modrm(src), reg_to_modrm(dst));
+}
+
+// SUB r32, r32 (REX.W = 0): zero-extends like the VM's masked 32-bit SUB.
+void X86Encoder::emit_sub_reg_reg32(X86Register dst, X86Register src) {
+    emit_rex32_if_needed(src, dst);
+    code_buffer.push_back(0x29);   // SUB r/m32, r32
     emit_modrm(0b11, reg_to_modrm(src), reg_to_modrm(dst));
 }
 
@@ -100,6 +126,29 @@ void X86Encoder::emit_mov_reg_imm32(X86Register dst, int32_t imm) {
     for (int i = 0; i < 4; i++) {
         code_buffer.push_back((imm >> (i * 8)) & 0xFF);
     }
+}
+
+// REX (W = 0) for a single-register 32-bit op, only when R8-R15 need the
+// B extension bit.
+void X86Encoder::emit_rex32_single(X86Register reg) {
+    if (static_cast<uint8_t>(reg) >= 8) {
+        emit_rex(false, false, false, true);
+    }
+}
+
+// INC r32 (REX.W = 0; the one-byte 0x40+rd INC form is invalid in 64-bit
+// mode where it is a REX prefix)
+void X86Encoder::emit_inc_reg32(X86Register reg) {
+    emit_rex32_single(reg);
+    code_buffer.push_back(0xFF);   // INC r/m32
+    emit_modrm(0b11, 0, reg_to_modrm(reg));  // /0
+}
+
+// DEC r32 (REX.W = 0)
+void X86Encoder::emit_dec_reg32(X86Register reg) {
+    emit_rex32_single(reg);
+    code_buffer.push_back(0xFF);   // DEC r/m32
+    emit_modrm(0b11, 1, reg_to_modrm(reg));  // /1
 }
 
 // INC reg
@@ -158,11 +207,26 @@ void X86Encoder::emit_imul_reg_reg(X86Register dst, X86Register src) {
     code_buffer.push_back(0xAF);   // IMUL r64, r/m64
     emit_modrm(0b11, reg_to_modrm(dst), reg_to_modrm(src));
 }
+// IMUL r32, r/m32 (REX.W = 0): the low 32 bits of the product,
+// zero-extended - exactly the VM's masked MUL semantics.
+void X86Encoder::emit_imul_reg_reg32(X86Register dst, X86Register src) {
+    emit_rex32_if_needed(dst, src);
+    code_buffer.push_back(0x0F);
+    code_buffer.push_back(0xAF);   // IMUL r32, r/m32
+    emit_modrm(0b11, reg_to_modrm(dst), reg_to_modrm(src));
+}
 
 // AND reg, reg
 void X86Encoder::emit_and_reg_reg(X86Register dst, X86Register src) {
     emit_rex_if_needed(src, dst);
     code_buffer.push_back(0x21);   // AND r/m64, r64
+    emit_modrm(0b11, reg_to_modrm(src), reg_to_modrm(dst));
+}
+
+// AND r32, r32 (REX.W = 0)
+void X86Encoder::emit_and_reg_reg32(X86Register dst, X86Register src) {
+    emit_rex32_if_needed(src, dst);
+    code_buffer.push_back(0x21);   // AND r/m32, r32
     emit_modrm(0b11, reg_to_modrm(src), reg_to_modrm(dst));
 }
 
@@ -173,10 +237,24 @@ void X86Encoder::emit_or_reg_reg(X86Register dst, X86Register src) {
     emit_modrm(0b11, reg_to_modrm(src), reg_to_modrm(dst));
 }
 
+// OR r32, r32 (REX.W = 0)
+void X86Encoder::emit_or_reg_reg32(X86Register dst, X86Register src) {
+    emit_rex32_if_needed(src, dst);
+    code_buffer.push_back(0x09);   // OR r/m32, r32
+    emit_modrm(0b11, reg_to_modrm(src), reg_to_modrm(dst));
+}
+
 // XOR reg, reg
 void X86Encoder::emit_xor_reg_reg(X86Register dst, X86Register src) {
     emit_rex_if_needed(src, dst);
     code_buffer.push_back(0x31);   // XOR r/m64, r64
+    emit_modrm(0b11, reg_to_modrm(src), reg_to_modrm(dst));
+}
+
+// XOR r32, r32 (REX.W = 0)
+void X86Encoder::emit_xor_reg_reg32(X86Register dst, X86Register src) {
+    emit_rex32_if_needed(src, dst);
+    code_buffer.push_back(0x31);   // XOR r/m32, r32
     emit_modrm(0b11, reg_to_modrm(src), reg_to_modrm(dst));
 }
 
@@ -241,6 +319,22 @@ void X86Encoder::emit_shr_reg_imm8(X86Register reg, uint8_t imm) {
     code_buffer.push_back(0xC1);   // SHR r/m64, imm8
     emit_modrm(0b11, 5, reg_to_modrm(reg));  // /5
     code_buffer.push_back(imm & 0x1F);       // Imm8 (only low 5 bits used)
+}
+
+// SHL r32, imm8 (REX.W = 0): zero-extends like the VM's masked SHL.
+void X86Encoder::emit_shl_reg_imm8_32(X86Register reg, uint8_t imm) {
+    emit_rex32_single(reg);
+    code_buffer.push_back(0xC1);   // SHL r/m32, imm8
+    emit_modrm(0b11, 4, reg_to_modrm(reg));  // /4
+    code_buffer.push_back(imm & 0x1F);
+}
+
+// SHR r32, imm8 (REX.W = 0)
+void X86Encoder::emit_shr_reg_imm8_32(X86Register reg, uint8_t imm) {
+    emit_rex32_single(reg);
+    code_buffer.push_back(0xC1);   // SHR r/m32, imm8
+    emit_modrm(0b11, 5, reg_to_modrm(reg));  // /5
+    code_buffer.push_back(imm & 0x1F);
 }
 
 // SHL reg, CL

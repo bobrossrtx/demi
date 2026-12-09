@@ -1585,8 +1585,10 @@ void DISAToX86Compiler::translate_add(uint8_t dst_reg, uint8_t src_reg) {
     if (reg_state_map[dst_reg].phys != dst) {
         dst = reg_state_map[dst_reg].phys;
     }
-    encoder.emit_add_reg_reg(dst, src);
-    truncate32(dst_reg, dst);
+    // 32-bit family: the VM masks results with get_operand_mask()
+    // (0xFFFFFFFF in the VM's 32-bit mode) and zero-extends on write-back.
+    // The 32-bit x86 form does both in one instruction.
+    encoder.emit_add_reg_reg32(dst, src);
 }
 
 void DISAToX86Compiler::translate_sub(uint8_t dst_reg, uint8_t src_reg) {
@@ -1595,8 +1597,7 @@ void DISAToX86Compiler::translate_sub(uint8_t dst_reg, uint8_t src_reg) {
     if (reg_state_map[dst_reg].phys != dst) {
         dst = reg_state_map[dst_reg].phys;
     }
-    encoder.emit_sub_reg_reg(dst, src);
-    truncate32(dst_reg, dst);
+    encoder.emit_sub_reg_reg32(dst, src);
 }
 
 void DISAToX86Compiler::translate_mov(uint8_t dst_reg, uint8_t src_reg) {
@@ -1635,12 +1636,12 @@ void DISAToX86Compiler::translate_cmp(uint8_t reg1, uint8_t reg2) {
 
 void DISAToX86Compiler::translate_inc(uint8_t reg) {
     X86Register phys = get_writable_physical(reg);
-    encoder.emit_inc_reg(phys);
+    encoder.emit_inc_reg32(phys);
 }
 
 void DISAToX86Compiler::translate_dec(uint8_t reg) {
     X86Register phys = get_writable_physical(reg);
-    encoder.emit_dec_reg(phys);
+    encoder.emit_dec_reg32(phys);
 }
 
 void DISAToX86Compiler::translate_neg(uint8_t reg) {
@@ -1655,13 +1656,12 @@ void DISAToX86Compiler::translate_not(uint8_t reg) {
 
 void DISAToX86Compiler::translate_mul(uint8_t dst_reg, uint8_t src_reg) {    X86Register src = get_loaded_physical(src_reg);
     X86Register dst = get_writable_physical(dst_reg);
-    encoder.emit_imul_reg_reg(dst, src);
-    // The VM's handle_mul computes the full product then masks it with
-    // get_operand_mask() (0xFFFFFFFF in the VM's 32-bit mode - the mode
-    // .dem bytecode runs under). The 64-bit IMUL leaves bits 32-63 live,
-    // so a chain like `d * d / 100` with d = -53 divided the unmasked
-    // 64-bit product (0xFFFFFF9600000AF9) where the VM divides 2809.
-    truncate32(dst_reg, dst);
+    // 32-bit IMUL: the low 32 bits of the product, zero-extended - exactly
+    // the VM's handle_mul (full product then masked with get_operand_mask()
+    // in the VM's 32-bit mode). The former 64-bit IMUL left bits 32-63
+    // live, so `d * d / 100` with d = -53 divided the unmasked product
+    // 0xFFFFFF9600000AF9 where the VM divides 2809.
+    encoder.emit_imul_reg_reg32(dst, src);
 }
 
 void DISAToX86Compiler::translate_div(uint8_t dst_reg, uint8_t src_reg) {
@@ -1707,22 +1707,19 @@ void DISAToX86Compiler::translate_mod(uint8_t dst_reg, uint8_t src_reg) {
 void DISAToX86Compiler::translate_and(uint8_t dst_reg, uint8_t src_reg) {
     X86Register src = get_loaded_physical(src_reg);
     X86Register dst = get_writable_physical(dst_reg);
-    encoder.emit_and_reg_reg(dst, src);
-    truncate32(dst_reg, dst);
+    encoder.emit_and_reg_reg32(dst, src);
 }
 
 void DISAToX86Compiler::translate_or(uint8_t dst_reg, uint8_t src_reg) {
     X86Register src = get_loaded_physical(src_reg);
     X86Register dst = get_writable_physical(dst_reg);
-    encoder.emit_or_reg_reg(dst, src);
-    truncate32(dst_reg, dst);
+    encoder.emit_or_reg_reg32(dst, src);
 }
 
 void DISAToX86Compiler::translate_xor(uint8_t dst_reg, uint8_t src_reg) {
     X86Register src = get_loaded_physical(src_reg);
     X86Register dst = get_writable_physical(dst_reg);
-    encoder.emit_xor_reg_reg(dst, src);
-    truncate32(dst_reg, dst);
+    encoder.emit_xor_reg_reg32(dst, src);
 }
 
 // SHL/SHR encode (dst_reg, imm8) — the second operand is the shift
@@ -1732,23 +1729,21 @@ void DISAToX86Compiler::translate_xor(uint8_t dst_reg, uint8_t src_reg) {
 void DISAToX86Compiler::translate_shl(uint8_t dst_reg, uint8_t amount) {
     X86Register dst = get_writable_physical(dst_reg);
     if (amount <= 1) {
-        encoder.emit_shl_reg_imm8(dst, static_cast<uint8_t>(amount));
+        encoder.emit_shl_reg_imm8_32(dst, static_cast<uint8_t>(amount));
     } else {
-        encoder.emit_shl_reg_imm8(dst, 1);
-        encoder.emit_shl_reg_imm8(dst, static_cast<uint8_t>(amount - 1));
+        encoder.emit_shl_reg_imm8_32(dst, 1);
+        encoder.emit_shl_reg_imm8_32(dst, static_cast<uint8_t>(amount - 1));
     }
-    truncate32(dst_reg, dst);
 }
 
 void DISAToX86Compiler::translate_shr(uint8_t dst_reg, uint8_t amount) {
     X86Register dst = get_writable_physical(dst_reg);
     if (amount <= 1) {
-        encoder.emit_shr_reg_imm8(dst, static_cast<uint8_t>(amount));
+        encoder.emit_shr_reg_imm8_32(dst, static_cast<uint8_t>(amount));
     } else {
-        encoder.emit_shr_reg_imm8(dst, 1);
-        encoder.emit_shr_reg_imm8(dst, static_cast<uint8_t>(amount - 1));
+        encoder.emit_shr_reg_imm8_32(dst, 1);
+        encoder.emit_shr_reg_imm8_32(dst, static_cast<uint8_t>(amount - 1));
     }
-    truncate32(dst_reg, dst);
 }
 
 // --- Memory operations ---

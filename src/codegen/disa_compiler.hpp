@@ -88,14 +88,11 @@ public:
     void translate_halt();
     void translate_load_imm(uint8_t reg, uint64_t immediate);
     // Zero-extend the low 32 bits of a virtual register's physical
-    // location after a 32-bit-family write-back (MOV r32,r32, which
-    // zeroes bits 32-63 per x86-64 rules). The VM masks 32-bit-family
-    // results with get_operand_mask() and zero-extends on write-back
-    // (set_register_32); without this, register-resident chains
-    // (`d * d / 100`) divide on unmasked 64-bit products.
+    // location after a 32-bit write that did not use a 32-bit opcode form
+    // (e.g. a sign-extending load). MOV r32,r32 zeroes bits 32-63 per
+    // x86-64 rules, matching the VM's set_register_32.
     void truncate32(uint8_t virt_reg, X86Register phys) {
         encoder.emit_mov_reg_reg32(phys, phys);
-        // The register content changed in place; keep the cache coherent.
         mark_dirty(virt_reg);
     }
 
