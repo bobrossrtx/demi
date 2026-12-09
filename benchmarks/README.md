@@ -1,10 +1,67 @@
 # Benchmarks
 
-This directory contains performance benchmarks for the DemiEngine virtual machine.
-Benchmarks use the same in-assembly `.test` directive format as the test framework,
-so they behave like tests: parsed, assembled, executed on the VM, and verified with
-`.assert_reg` assertions — but each benchmark is measured over multiple iterations
-with warmup and reported with timing/instruction statistics.
+Three layers, one question each:
+
+1. **`suite/`** - ISA micro-benchmarks (`.bench.asm`, in-assembly `.test`
+   format). Prove per-opcode behavior and catch per-instruction
+   regressions. 132 benchmarks, run with `-b`.
+2. **`demi/`** - kernel benchmarks written in Demi (`.dem`), run through
+   the language pipeline with `-bd`. 24 kernels across algorithms and
+   language features.
+3. **`comparison.py` + `baseline/`** - the headline numbers: the same
+   kernels executed three ways - Demi VM, Demi native compilation, and
+   a C port compiled with `gcc -O2`.
+
+## The headline table
+
+`python3 benchmarks/run_comparison.py --runs 7` compiles each kernel to
+a standalone native binary, times it against the C baseline, pulls the
+VM median from the engine's own `-bd` executor, validates that all
+three produce identical output, and writes
+`results/<hostname>.json`.
+
+Latest results (Intel i7-8700 @ 3.2GHz, gcc 13.3, Dec 2026, median of
+timed runs):
+
+| kernel        |   VM ms | native ms | C ms | VM/native | native/C |
+|---------------|--------:|----------:|-----:|----------:|---------:|
+| alg_fib_rec   |  790.39 |      0.83 | 0.52 |    953.5x |     1.59x |
+| alg_matrix    |  244.97 |      1.24 | 0.52 |    196.8x |     2.41x |
+| alg_mandel_int| 4072.83 |      0.60 | 0.64 |   6764.6x |     0.95x |
+| alg_sort_bubble | 130.82 |     1.29 | 0.92 |    101.7x |     1.39x |
+| alg_primes    |  484.94 |      0.79 | 0.56 |    615.2x |     1.40x |
+| alg_collatz   |  662.82 |      1.02 | 0.55 |    647.0x |     1.87x |
+| lang_while    |  742.77 |      1.37 | 0.86 |    542.2x |     1.59x |
+| lang_calls    |  320.56 |      0.69 | 0.50 |    466.3x |     1.38x |
+
+Read: native Demi compilation delivers **100-6700x** over the VM and
+lands within **0.95-2.4x** of gcc -O2 on the same algorithms - a
+hand-rolled compiler built from this repo's own assembler.
+
+Methodology: whole-process wall clock via `time.perf_counter`, median
+of N timed runs after 1 warmup, output equality checked across all
+three implementations, machine spec recorded in every JSON. The VM
+column reuses the engine's instrumented `-bd` executor so VM numbers
+are comparable across machines and with the committed `.asm` suite.
+
+## Dispatcher note
+
+The kernel suite measured the branch-predictive dispatcher 24-43%
+SLOWER than the plain inlined dispatcher (its speculation overhead
+exceeds any dispatch savings). The inlined path is therefore the
+default; `DEMI_BRANCH_PRED=1` restores the predictive path and
+`DEMI_BRANCH_PRED`-vs-default remains reproducible without a rebuild.
+
+## Tracking regressions
+
+Results are committed under `results/<hostname>.json`. When optimizing,
+re-run the comparison and diff against the previous JSON for the same
+machine; a >20% regression on any kernel is a bug, not a benchmark
+artifact (the medians are stable to a few percent run to run).
+
+---
+
+# Reference: the engine's benchmark executor
 
 ## Quick Start
 

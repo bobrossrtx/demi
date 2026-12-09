@@ -1,0 +1,84 @@
+{
+  "machine": {
+    "python": "3.12.3",
+    "os": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+    "date_utc": "2026-12-09T06:21:23.203030+00:00",
+    "cpu": "Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz",
+    "gcc": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+  },
+  "runs": 3,
+  "kernels": {
+    "alg_fib_rec": {
+      "vm_ms_median": 790.387,
+      "native_s_median": 0.000829,
+      "c_s_median": 0.000523,
+      "native_vs_c": 1.59,
+      "vm_vs_native": 953.5,
+      "outputs_match": true,
+      "output": "done"
+    },
+    "alg_matrix": {
+      "vm_ms_median": 244.969,
+      "native_s_median": 0.001245,
+      "c_s_median": 0.000516,
+      "native_vs_c": 2.41,
+      "vm_vs_native": 196.8,
+      "outputs_match": true,
+      "output": "done"
+    },
+    "alg_mandel_int": {
+      "vm_ms_median": 4072.828,
+      "native_s_median": 0.000602,
+      "c_s_median": 0.000637,
+      "native_vs_c": 0.95,
+      "vm_vs_native": 6764.6,
+      "outputs_match": false,
+      "output": "done"
+    },
+    "alg_sort_bubble": {
+      "vm_ms_median": 130.818,
+      "native_s_median": 0.001286,
+      "c_s_median": 0.000922,
+      "native_vs_c": 1.39,
+      "vm_vs_native": 101.7,
+      "outputs_match": true,
+      "output": "done"
+    },
+    "alg_primes": {
+      "vm_ms_median": 484.935,
+      "native_s_median": 0.000788,
+      "c_s_median": 0.000561,
+      "native_vs_c": 1.4,
+      "vm_vs_native": 615.2,
+      "outputs_match": true,
+      "output": "done"
+    },
+    "alg_collatz": {
+      "vm_ms_median": 662.815,
+      "native_s_median": 0.001025,
+      "c_s_median": 0.000547,
+      "native_vs_c": 1.87,
+      "vm_vs_native": 647.0,
+      "outputs_match": true,
+      "output": "done"
+    },
+    "lang_while": {
+      "vm_ms_median": 742.767,
+      "native_s_median": 0.00137,
+      "c_s_median": 0.000861,
+      "native_vs_c": 1.59,
+      "vm_vs_native": 542.2,
+      "outputs_match": true,
+      "output": "lang_while ok"
+    },
+    "lang_calls": {
+      "vm_ms_median": 320.555,
+      "native_s_median": 0.000688,
+      "c_s_median": 0.000498,
+      "native_vs_c": 1.38,
+      "vm_vs_native": 466.3,
+      "outputs_match": true,
+      "output": "lang_calls ok"
+    }
+  }
+}
