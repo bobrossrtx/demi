@@ -25,8 +25,8 @@
 #include <errno.h>
 
 #include "cpu.hpp"
-#include "opcodes/opcode_dispatcher_threaded.hpp"  // pins USE_THREADED_CODE before X11: Xlib.h defines __has_feature(x) 0, which would disable the computed-goto dispatcher for this TU
-#include "devices/gfx_device.hpp"  // full type for the GFX syscall handlers (X11 — keep after threaded.hpp, see above)
+#include "opcodes/opcode_dispatcher_inlined.hpp"  // pins USE_THREADED_CODE before X11: Xlib.h defines __has_feature(x) 0, which would disable the computed-goto dispatcher for this TU
+#include "devices/gfx_device.hpp"  // full type for the GFX syscall handlers (X11 — keep after the dispatcher include, see above)
 #include "syscalls.hpp"
 #include "cpu_flags.hpp"
 #include "../debug/debug_handler.hpp"
@@ -39,8 +39,6 @@
 // #include "speculative_execution.hpp"
 #include "../config.hpp"
 #include "opcodes/opcode_dispatcher.hpp"
-#include "opcodes/opcode_dispatcher_threaded.hpp"
-#include "opcodes/opcode_dispatcher_unified.hpp"
 #include "opcodes/opcode_dispatcher_inlined.hpp"
 #include "opcodes/opcode_dispatcher_predictive.hpp"
 #include "opcodes/instruction_fusion.hpp"
