@@ -10,7 +10,6 @@
 #include "../debug/debug_handler.hpp"
 #include "cpu_registers.hpp"  // New extended register architecture
 #include "device_manager.hpp"
-#include "branch_prediction.hpp"  // Branch prediction support
 #include "interrupt_controller.hpp"  // Interrupt system support
 #include "devices/timer_device.hpp"  // Timer device
 // GfxDevice is only held by pointer here — forward-declared to keep the
@@ -374,10 +373,6 @@ public:
     void set_fpu_status_word(uint16_t sw) { fpu_status_word = sw; }
     void fpu_init(); // Initialize FPU state
 
-    // Branch Prediction Support
-    BranchPrediction::BranchPredictor& get_branch_predictor() { return branch_predictor; }
-    const BranchPrediction::BranchPredictor& get_branch_predictor() const { return branch_predictor; }
-
     // Interrupt System Support
     DemiEngine_Interrupts::InterruptController& get_interrupt_controller() { return interrupt_controller_; }
     const DemiEngine_Interrupts::InterruptController& get_interrupt_controller() const { return interrupt_controller_; }
@@ -592,9 +587,6 @@ private:
     uint16_t fpu_control_word = 0x037F; // Default FPU control word
     uint16_t fpu_status_word = 0x0000;  // FPU status word
     uint16_t fpu_tag_word = 0xFFFF;     // Tag word (all empty initially)
-
-    // Branch Prediction Unit
-    BranchPrediction::BranchPredictor branch_predictor;
 
     // Interrupt Controller
     DemiEngine_Interrupts::InterruptController interrupt_controller_;

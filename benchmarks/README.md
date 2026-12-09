@@ -48,9 +48,11 @@ are comparable across machines and with the committed `.asm` suite.
 
 The kernel suite measured the branch-predictive dispatcher 24-43%
 SLOWER than the plain inlined dispatcher (its speculation overhead
-exceeds any dispatch savings). The inlined path is therefore the
-default; `DEMI_BRANCH_PRED=1` restores the predictive path and
-`DEMI_BRANCH_PRED`-vs-default remains reproducible without a rebuild.
+exceeds any dispatch savings). The predictive dispatcher, the branch
+prediction unit, and the consumer-less OpcodeRegistry were therefore
+removed (commit history, Dec 2026); the inlined computed-goto
+dispatcher is the only execute() path, with the step-budget mechanism
+keeping .maxsteps, interrupts and timer ticks enforced.
 
 ## Tracking regressions
 

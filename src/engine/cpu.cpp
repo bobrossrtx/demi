@@ -35,12 +35,9 @@
 #include <iomanip>
 
 #include "cpu_registers.hpp"
-#include "branch_prediction.hpp"
-// #include "speculative_execution.hpp"
 #include "../config.hpp"
 #include "opcodes/opcode_dispatcher.hpp"
 #include "opcodes/opcode_dispatcher_inlined.hpp"
-#include "opcodes/opcode_dispatcher_predictive.hpp"
 #include "opcodes/instruction_fusion.hpp"
 
 using namespace DemiEngine_Registers;
@@ -65,17 +62,6 @@ CPU::CPU(size_t memory_size)
     // the user can opt into 64-bit mode. Intentional, not dead code.
     if (Config::architecture == Architecture::X64) {
         cpu_mode = CPUMode::MODE_64BIT;
-    }
-
-    // Benchmarking escape hatch: DEMI_NO_BRANCH_PRED=1 routes execute()
-    // through the inlined dispatcher instead of the predictive one, so the
-    // two paths can be timed against each other without a rebuild.
-    // (Measured 2026-12-09: the inlined path is 24-43% faster on the kernel
-    // suite, so it is now the default in dispatch_opcode_with_prediction;
-    // DEMI_BRANCH_PRED=1 re-enables the predictive path instead.)
-    if (std::getenv("DEMI_NO_BRANCH_PRED") != nullptr ||
-        std::getenv("DEMI_BRANCH_PRED") == nullptr) {
-        branch_predictor.set_enabled(false);
     }
 
     if (memory_size == 0) {
@@ -503,7 +489,7 @@ void CPU::execute(const std::vector<uint8_t>& program, uint32_t entry_address, s
                 } else {
                     set_dispatch_step_budget(0);
                 }
-                dispatch_opcode_with_prediction(*this, program, running);
+                dispatch_opcode_inlined_optimized(*this, program, running);
                 if (max_steps > 0) {
                     // The dispatcher consumed budget 1:1 with dispatches;
                     // resync the outer counter so the limit holds.

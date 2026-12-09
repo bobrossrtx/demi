@@ -1,7 +1,6 @@
 #include "opcode_dispatcher_inlined.hpp"
 #include "../cpu.hpp"
 #include "../cpu_flags.hpp"
-#include "../branch_prediction.hpp"
 #include "../opcodes/instruction_fusion.hpp"
 #include "../opcodes/opcode_profiler.hpp"
 #include "../../config.hpp"
