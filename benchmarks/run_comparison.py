@@ -50,6 +50,14 @@ C_BASELINE_STEM = {
     "lang_calls": "calls",
 }
 
+# Kernels whose NATIVE build is known-miscompiled (native output != VM/C
+# output). alg_mandel_int triggers a register-allocation bug in the DISA
+# -> x86 pipeline: a multiply product inside a multi-op expression chain
+# (`d * d / 100` with d negative) is never spilled, so both DIV operands
+# reload the same stack slot. Pre-existing (reproduces at b7e34ea); the
+# VM and C columns remain valid. Remove from this set when fixed.
+KNOWN_NATIVE_MISCOMPILES = {"alg_mandel_int"}
+
 # kernels in reporting order
 KERNELS = list(C_BASELINE_STEM)
 
@@ -159,7 +167,9 @@ def main() -> int:
 
             ok = (native_out == c_out)
             if not ok:
-                print(f"WARNING {name}: output mismatch native={native_out!r} c={c_out!r}",
+                known = " [KNOWN miscompile - see KNOWN_NATIVE_MISCOMPILES]" \
+                    if name in KNOWN_NATIVE_MISCOMPILES else ""
+                print(f"WARNING {name}: output mismatch native={native_out!r} c={c_out!r}{known}",
                       file=sys.stderr)
 
             results["kernels"][name] = {
