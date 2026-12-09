@@ -1,4 +1,5 @@
 #include <demi/engine.hpp>
+#include "../isa/opcodes.hpp"
 #include "cpu.hpp"
 #include "sandbox_policy.hpp"
 #include "vfs.hpp"
@@ -120,17 +121,28 @@ public:
             set_error(EngineErrorCode::INVALID_BINARY, "executable binary is empty");
             return false;
         }
-        if (base_address + binary.size() > cpu_.get_memory_size()) {
+
+        // Bytecode container support: strip and version-check the
+        // demi::isa container header when present; legacy raw images pass
+        // through untouched. Embedders can feed either format.
+        std::vector<uint8_t> image(binary);
+        std::string container_error;
+        if (!demi::isa::unpack_bytecode(image, &container_error)) {
+            set_error(EngineErrorCode::INVALID_BINARY, container_error);
+            return false;
+        }
+
+        if (base_address + image.size() > cpu_.get_memory_size()) {
             set_error(EngineErrorCode::MEMORY_OOB, "executable does not fit in VM memory");
             return false;
         }
 
         auto& mem = cpu_.get_memory();
-        std::fill(mem.begin() + base_address, mem.begin() + base_address + binary.size(), 0);
-        std::copy(binary.begin(), binary.end(), mem.begin() + base_address);
+        std::fill(mem.begin() + base_address, mem.begin() + base_address + image.size(), 0);
+        std::copy(image.begin(), image.end(), mem.begin() + base_address);
 
         current_program_.assign(static_cast<size_t>(base_address), 0);
-        current_program_.insert(current_program_.end(), binary.begin(), binary.end());
+        current_program_.insert(current_program_.end(), image.begin(), image.end());
 
         program_base_ = base_address;
         program_end_ = base_address + binary.size();

@@ -71,6 +71,7 @@ public:
     // to 0); forwarded to the DemiBytecode assembler engine.
     void set_base_address(uint32_t base) { base_address_ = base; }
     void set_target(AssemblyTarget target) { target_ = target; }
+    AssemblyTarget get_target() const { return target_; }
 
     // Get bytecode-to-source-line mapping (for DWARF debug info)
     const std::vector<std::pair<size_t, uint32_t>>& get_line_map() const { return bytecode_line_map; }

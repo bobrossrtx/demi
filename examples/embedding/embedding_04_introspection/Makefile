@@ -21,7 +21,7 @@ all: $(TARGET)
 
 $(TARGET): main.cpp $(LIB_STATIC)
 	@echo "🔗 Linking $(TARGET) (mode: $(BUILD_TYPE)) with libdemi..."
-	$(CXX) $(CXXFLAGS) $< $(LIB_STATIC) -pthread -lstdc++fs -o $@
+	$(CXX) $(CXXFLAGS) $< $(LIB_STATIC) -pthread -lstdc++fs -lX11 -o $@
 	@echo "✅ Built $(TARGET) successfully"
 
 $(LIB_STATIC):

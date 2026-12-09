@@ -22,6 +22,7 @@ namespace fs = std::experimental::filesystem;
 #endif
 
 #include "config.hpp"
+#include "isa/opcodes.hpp"
 #include "engine/sandbox_policy.hpp"
 #include "engine/vfs.hpp"
 #include "engine/virtual_disk.hpp"
@@ -1740,8 +1741,10 @@ public:
 
         std::vector<uint8_t> program;
         if (!Config::program_file.empty()) {
-            if (!load_program_file(Config::program_file, program)) {
+            std::string load_error;
+            if (!load_program_file(Config::program_file, program, &load_error)) {
                 std::cerr << "Failed to load program file: " << Config::program_file << std::endl;
+                if (!load_error.empty()) std::cerr << "  " << load_error << std::endl;
                 return;
             }
         } else if (Config::interactive) {
@@ -1865,7 +1868,8 @@ public:
     }
 
     // Helper to load hex bytes from file
-    bool load_program_file(const std::string& path, std::vector<uint8_t>& out) {
+    bool load_program_file(const std::string& path, std::vector<uint8_t>& out,
+                           std::string* container_error = nullptr) {
         std::ifstream file(path);
         if (!file) return false;
         std::string token;
@@ -1880,7 +1884,7 @@ public:
                 return false;
             }
         }
-        return true;
+        return demi::isa::unpack_bytecode(out, container_error);
     }
 
     // Assembly mode: assemble and run .asm file
@@ -2280,11 +2284,20 @@ public:
                     std::cerr << "Error: Could not open output file: " << Config::assembly_output << std::endl;
                     return;
                 }
-                
-                outfile.write(reinterpret_cast<const char*>(bytecode.data()), bytecode.size());
+
+                // Container-wrapped so the file is version-checked on load
+                // (see demi::isa::unpack_bytecode). The VM target is the
+                // 64-bit-mode ISA; the ELF targets carry their own format.
+                const std::vector<uint8_t> image =
+                    demi::isa::pack_bytecode(bytecode,
+                        assembler.get_target() == AssemblyTarget::DemiBytecode);
+                outfile.write(reinterpret_cast<const char*>(image.data()),
+                              static_cast<std::streamsize>(image.size()));
                 outfile.close();
-                
-                std::cout << "Bytecode written to: " << Config::assembly_output << " (" << bytecode.size() << " bytes)" << std::endl;
+
+                std::cout << "Bytecode written to: " << Config::assembly_output << " ("
+                          << bytecode.size() << " bytes + "
+                          << demi::isa::k_bytecode_header_size << " header)" << std::endl;
 
                 // Print symbol table for debugging
                 const auto& symbols = assembler.get_symbols();
@@ -2313,16 +2326,26 @@ public:
                     std::cerr << "Error: Could not open output file: " << Config::hex_out << std::endl;
                     return;
                 }
-                
-                for (size_t i = 0; i < bytecode.size(); ++i) {
-                    outfile << std::hex << std::uppercase << std::setw(2) << std::setfill('0') << static_cast<int>(bytecode[i]);
+
+                // Same container format as -ao, serialized as hex text with
+                // a leading comment line so the version travels with the
+                // artifact and load_program_file can reject stale images.
+                const std::vector<uint8_t> image =
+                    demi::isa::pack_bytecode(bytecode,
+                        assembler.get_target() == AssemblyTarget::DemiBytecode);
+                outfile << "# Demi bytecode container v"
+                        << static_cast<int>(demi::isa::k_isa_version) << "\n";
+                for (size_t i = 0; i < image.size(); ++i) {
+                    outfile << std::hex << std::uppercase << std::setw(2) << std::setfill('0') << static_cast<int>(image[i]);
                     if ((i + 1) % 16 == 0) outfile << std::endl;
                     else outfile << " ";
                 }
-                if (bytecode.size() % 16 != 0) outfile << std::endl;
+                if (image.size() % 16 != 0) outfile << std::endl;
                 outfile.close();
-                
-                std::cout << "Hex output written to: " << Config::hex_out << " (" << bytecode.size() << " bytes)" << std::endl;
+
+                std::cout << "Hex output written to: " << Config::hex_out << " ("
+                          << bytecode.size() << " bytes + "
+                          << demi::isa::k_bytecode_header_size << " header)" << std::endl;
 
                 // Print symbol table for debugging
                 const auto& symbols = assembler.get_symbols();
