@@ -129,6 +129,8 @@ compile_commands.json
 ai_subtasks.md
 session-ses_18fc.md
 opencode.json
+.opencode/agents/
+.opencode/commands/
 examples/embedding/*/embedding_*
 
 # AI tool configs
