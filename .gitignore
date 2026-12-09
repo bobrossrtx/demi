@@ -157,3 +157,4 @@ webpwn.md
 
 # Stray native test binary at repo root (debug leftover)
 /test
+.opencode/board.json
