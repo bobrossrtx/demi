@@ -1704,30 +1704,28 @@ void DISAToX86Compiler::translate_xor(uint8_t dst_reg, uint8_t src_reg) {
     encoder.emit_xor_reg_reg(dst, src);
 }
 
-void DISAToX86Compiler::translate_shl(uint8_t dst_reg, uint8_t src_reg) {
-    X86Register shift_phys = get_loaded_physical(src_reg);
-    if (shift_phys != X86Register::RCX) {
-        encoder.emit_mov_reg_reg(X86Register::RCX, shift_phys);
-    }
-
-    if (src_reg < 32) {
-        // Shift amount is small, use immediate shift
-        X86Register dst = get_writable_physical(dst_reg);
-        encoder.emit_shl_reg_cl(dst);
+// SHL/SHR encode (dst_reg, imm8) — the second operand is the shift
+// AMOUNT, not a register (matches enc_shift in the assembler and the
+// VM's handle_shl/handle_shr). x86 shifts > 1 bit by CL only, so large
+// amounts decompose into two immediate shifts.
+void DISAToX86Compiler::translate_shl(uint8_t dst_reg, uint8_t amount) {
+    X86Register dst = get_writable_physical(dst_reg);
+    if (amount <= 1) {
+        encoder.emit_shl_reg_imm8(dst, static_cast<uint8_t>(amount));
     } else {
-        // Use CL shift
-        X86Register dst = get_writable_physical(dst_reg);
-        encoder.emit_shl_reg_cl(dst);
+        encoder.emit_shl_reg_imm8(dst, 1);
+        encoder.emit_shl_reg_imm8(dst, static_cast<uint8_t>(amount - 1));
     }
 }
 
-void DISAToX86Compiler::translate_shr(uint8_t dst_reg, uint8_t src_reg) {
-    X86Register shift_phys = get_loaded_physical(src_reg);
-    if (shift_phys != X86Register::RCX) {
-        encoder.emit_mov_reg_reg(X86Register::RCX, shift_phys);
-    }
+void DISAToX86Compiler::translate_shr(uint8_t dst_reg, uint8_t amount) {
     X86Register dst = get_writable_physical(dst_reg);
-    encoder.emit_shr_reg_cl(dst);
+    if (amount <= 1) {
+        encoder.emit_shr_reg_imm8(dst, static_cast<uint8_t>(amount));
+    } else {
+        encoder.emit_shr_reg_imm8(dst, 1);
+        encoder.emit_shr_reg_imm8(dst, static_cast<uint8_t>(amount - 1));
+    }
 }
 
 // --- Memory operations ---
@@ -2808,6 +2806,8 @@ void DISAToX86Compiler::emit_int80_runtime() {
     auto label_array_set = encoder.create_label();
     auto label_array_len = encoder.create_label();
     auto label_sys_alloc = encoder.create_label();
+    auto label_sys_argc = encoder.create_label();
+    auto label_sys_argv = encoder.create_label();
     auto label_format_f32 = encoder.create_label();
     auto label_gfx_unsupported = encoder.create_label();
     encoder.emit_cmp_reg_imm32(X86Register::R11, 217);
@@ -2824,6 +2824,10 @@ void DISAToX86Compiler::emit_int80_runtime() {
     encoder.emit_jz_label(label_array_len);
     encoder.emit_cmp_reg_imm32(X86Register::R11, 200);
     encoder.emit_jz_label(label_sys_alloc);
+    encoder.emit_cmp_reg_imm32(X86Register::R11, 222);
+    encoder.emit_jz_label(label_sys_argc);
+    encoder.emit_cmp_reg_imm32(X86Register::R11, 223);
+    encoder.emit_jz_label(label_sys_argv);
     // GFX syscalls (218-221): VM-only (the GfxDevice lives in the engine).
     // A native build draws into the memory buffer but cannot open a
     // window — return -1 so gfx.open/present report failure and poll
@@ -2873,6 +2877,161 @@ void DISAToX86Compiler::emit_int80_runtime() {
         encoder.emit_add_reg_reg(X86Register::RCX, X86Register::RDI);
         encoder.emit_mov_mem_reg(X86Register::RSI, HEAP_TOP_SLOT, X86Register::RCX);
         encoder.emit_mov_mem_reg(X86Register::R10, arg_slot_offset(0), X86Register::RAX);
+        encoder.emit_jmp_label(label_done);
+    }
+
+    // SYS_ARGC (222): the _start stub stashed the process entry RSP at
+    // [RSI+ARGV_SLOT]; at kernel process entry [rsp] = argc. Read the
+    // qword, take its low 32 bits.
+    encoder.bind_label(label_sys_argc);
+    {
+        encoder.emit_mov_reg_mem(X86Register::RAX, X86Register::RSI, ARGV_RSP_SLOT);
+        // argc = dword at the saved rsp
+        encoder.emit_mov_reg_mem32(X86Register::RAX, X86Register::RAX, 0);
+        encoder.emit_mov_mem_reg(X86Register::R10, arg_slot_offset(0), X86Register::RAX);
+        encoder.emit_jmp_label(label_done);
+    }
+
+    // SYS_ARGV (223): copy the argv vector into VM memory. Layout (same as
+    // the VM handler): [(argc+1) i32 pointers][strings]. The heap-top slot
+    // allocates the block. Register plan (R13 = saved VM base throughout):
+    //   RCX = entry rsp (kernel argv block), RDX = argc, R12/R15 scratch
+    encoder.bind_label(label_sys_argv);
+    {
+        encoder.emit_mov_reg_reg(X86Register::R13, X86Register::RSI);   // VM base
+        // RCX = entry rsp
+        encoder.emit_mov_reg_mem(X86Register::RCX, X86Register::R13, ARGV_RSP_SLOT);
+        // RDX = argc
+        encoder.emit_mov_reg_mem32(X86Register::RDX, X86Register::RCX, 0);
+        // Pass 1 — total size in R12: (argc+1)*4 + Σ(strlen+1)
+        encoder.emit_mov_reg_reg(X86Register::R12, X86Register::RDX);
+        encoder.emit_add_reg_imm32(X86Register::R12, 1);
+        encoder.emit_shl_reg_imm8(X86Register::R12, 2);                 // (argc+1)*4
+        {
+            auto p1_done = encoder.create_label();
+            auto p1_loop = encoder.create_label();
+            encoder.emit_xor_reg_reg(X86Register::R9, X86Register::R9);     // Σ len
+            encoder.emit_xor_reg_reg(X86Register::R15, X86Register::R15);   // i
+            encoder.bind_label(p1_loop);
+            encoder.emit_cmp_reg_reg(X86Register::R15, X86Register::RDX);
+            encoder.emit_jnc_label(p1_done);
+            // RDI = argv[i] = qword at [entry_rsp + 8 + i*8]
+            encoder.emit_mov_reg_reg(X86Register::RDI, X86Register::R15);
+            encoder.emit_shl_reg_imm8(X86Register::RDI, 3);
+            encoder.emit_add_reg_reg(X86Register::RDI, X86Register::RCX);
+            encoder.emit_mov_reg_mem(X86Register::RDI, X86Register::RDI, 8);
+            // strlen via 32-bit-safe byte scan (RAX = byte scratch)
+            {
+                auto sl_loop = encoder.create_label();
+                auto sl_done = encoder.create_label();
+                encoder.emit_xor_reg_reg(X86Register::RSI, X86Register::RSI);
+                encoder.bind_label(sl_loop);
+                encoder.emit_movzx_reg_mem8(X86Register::RAX, X86Register::RDI, 0);
+                encoder.emit_test_reg_reg(X86Register::RAX, X86Register::RAX);
+                encoder.emit_jz_label(sl_done);
+                encoder.emit_inc_reg(X86Register::RSI);
+                encoder.emit_inc_reg(X86Register::RDI);
+                encoder.emit_jmp_label(sl_loop);
+                encoder.bind_label(sl_done);
+            }
+            encoder.emit_add_reg_reg(X86Register::R9, X86Register::RSI);
+            encoder.emit_add_reg_imm32(X86Register::R9, 1);                 // + NUL
+            encoder.emit_inc_reg(X86Register::R15);
+            encoder.emit_jmp_label(p1_loop);
+            encoder.bind_label(p1_done);
+            encoder.emit_add_reg_reg(X86Register::R12, X86Register::R9);
+        }
+        // Allocate from the arena (heap-top discipline, align 4, 1 MiB cap)
+        encoder.emit_mov_reg_reg(X86Register::RSI, X86Register::R13);   // restore VM base (strlen clobbered it)
+        encoder.emit_mov_reg_reg(X86Register::RDI, X86Register::R12);
+        encoder.emit_add_reg_imm32(X86Register::RDI, 3);
+        encoder.emit_mov_reg_imm32(X86Register::R14, ~3);
+        encoder.emit_and_reg_reg(X86Register::RDI, X86Register::R14);   // aligned size
+        encoder.emit_mov_reg_mem(X86Register::RCX, X86Register::RSI, HEAP_TOP_SLOT);
+        {
+            auto av_oom = encoder.create_label();
+            encoder.emit_mov_reg_reg(X86Register::R8, X86Register::RCX);
+            encoder.emit_add_reg_reg(X86Register::R8, X86Register::RDI);
+            encoder.emit_cmp_reg_imm32(X86Register::R8, 0x100000);
+            encoder.emit_jc_label(av_oom);
+            encoder.emit_mov_reg_imm32(X86Register::RAX, -1);
+            encoder.emit_mov_mem_reg(X86Register::R10, arg_slot_offset(0), X86Register::RAX);
+            encoder.emit_mov_reg_reg(X86Register::RSI, X86Register::R13);
+            encoder.emit_jmp_label(label_done);
+            encoder.bind_label(av_oom);
+        }
+        // R14 = block VM addr (0x10000 + heap_top); advance heap top
+        encoder.emit_mov_reg_reg(X86Register::R14, X86Register::RCX);
+        encoder.emit_add_reg_imm32(X86Register::R14, static_cast<int32_t>(HEAP_ARENA_BASE));
+        encoder.emit_add_reg_reg(X86Register::RCX, X86Register::RDI);
+        encoder.emit_mov_mem_reg(X86Register::RSI, HEAP_TOP_SLOT, X86Register::RCX);
+        // Pass 2 — copy. RDI = real ptr-area addr; R8 = string-area offset
+        // from the ptr area (VM-space pointers we store point at block+off).
+        // emit_resolve_vm_addr computes dst = RSI + vm_reg, so compute the
+        // real address in RAX (scratch) first, then move it into RDI —
+        // calling it with dst == vm_reg would double the offset.
+        encoder.emit_mov_reg_reg(X86Register::RAX, X86Register::R14);
+        emit_resolve_vm_addr(X86Register::RDI, X86Register::RAX);
+        // R8 = string area VM offset within the block = (argc+1)*4
+        encoder.emit_mov_reg_reg(X86Register::R8, X86Register::RDX);
+        encoder.emit_add_reg_imm32(X86Register::R8, 1);
+        encoder.emit_shl_reg_imm8(X86Register::R8, 2);
+        // reload entry rsp (pass 1 clobbered RCX)
+        encoder.emit_mov_reg_mem(X86Register::R12, X86Register::R13, ARGV_RSP_SLOT);
+        encoder.emit_xor_reg_reg(X86Register::R15, X86Register::R15);       // i
+        {
+            auto cp_done = encoder.create_label();
+            auto cp_loop = encoder.create_label();
+            encoder.bind_label(cp_loop);
+            encoder.emit_cmp_reg_reg(X86Register::R15, X86Register::RDX);
+            encoder.emit_jnc_label(cp_done);
+            // R9 = argv[i]
+            encoder.emit_mov_reg_reg(X86Register::R9, X86Register::R15);
+            encoder.emit_shl_reg_imm8(X86Register::R9, 3);
+            encoder.emit_add_reg_reg(X86Register::R9, X86Register::R12);
+            encoder.emit_mov_reg_mem(X86Register::R9, X86Register::R9, 8);
+            // ptr entry: block + R8 (VM-space string addr), at RDI + i*4
+            {
+                // RAX = &ptrs[i] (real)
+                encoder.emit_mov_reg_reg(X86Register::RAX, X86Register::R15);
+                encoder.emit_shl_reg_imm8(X86Register::RAX, 2);
+                encoder.emit_add_reg_reg(X86Register::RAX, X86Register::RDI);
+                // RCX = block + R8
+                encoder.emit_mov_reg_reg(X86Register::RCX, X86Register::R14);
+                encoder.emit_add_reg_reg(X86Register::RCX, X86Register::R8);
+                encoder.emit_mov_mem32_reg(X86Register::RAX, 0, X86Register::RCX);
+            }
+            // byte-copy argv[i] → real dest = RDI + R8
+            {
+                auto st_done = encoder.create_label();
+                auto st_loop = encoder.create_label();
+                // RCX = dest real addr
+                encoder.emit_mov_reg_reg(X86Register::RCX, X86Register::RDI);
+                encoder.emit_add_reg_reg(X86Register::RCX, X86Register::R8);
+                encoder.bind_label(st_loop);
+                encoder.emit_movzx_reg_mem8(X86Register::RAX, X86Register::R9, 0);
+                encoder.emit_mov_mem8_reg8(X86Register::RCX, 0, X86Register::RAX);
+                encoder.emit_inc_reg(X86Register::R9);
+                encoder.emit_inc_reg(X86Register::RCX);
+                encoder.emit_test_reg_reg(X86Register::RAX, X86Register::RAX);
+                encoder.emit_jnz_label(st_loop);
+                encoder.bind_label(st_done);
+                // advance R8 past the string: R8 = RCX - RDI (dest offset now)
+                encoder.emit_sub_reg_reg(X86Register::RCX, X86Register::RDI);
+                encoder.emit_mov_reg_reg(X86Register::R8, X86Register::RCX);
+            }
+            encoder.emit_inc_reg(X86Register::R15);
+            encoder.emit_jmp_label(cp_loop);
+            encoder.bind_label(cp_done);
+            // trailing null pointer: ptrs[argc] = 0
+            encoder.emit_mov_reg_reg(X86Register::RAX, X86Register::R15);
+            encoder.emit_shl_reg_imm8(X86Register::RAX, 2);
+            encoder.emit_add_reg_reg(X86Register::RAX, X86Register::RDI);
+            encoder.emit_xor_reg_reg(X86Register::RCX, X86Register::RCX);
+            encoder.emit_mov_mem32_reg(X86Register::RAX, 0, X86Register::RCX);
+        }
+        encoder.emit_mov_reg_reg(X86Register::RSI, X86Register::R13);   // restore VM base
+        encoder.emit_mov_mem_reg(X86Register::R10, arg_slot_offset(0), X86Register::R14);
         encoder.emit_jmp_label(label_done);
     }
 

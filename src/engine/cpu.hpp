@@ -732,6 +732,17 @@ public:
     void* abi_block_ = nullptr;
     StdoutHook stdout_hook_;
     StdinHook stdin_hook_;
+    // Host command line (native mode): the _start stub stores the entry
+    // RSP at VM+0x1FF0; the runtime copies argc/argv out through
+    // set_process_args so SYS_ARGC/SYS_ARGV can serve them.
+    int host_argc_ = 0;
+    char** host_argv_ = nullptr;
+
+    // Record the host process's argument vector for SYS_ARGC/SYS_ARGV.
+    void set_process_args(int argc, char** argv) {
+        host_argc_ = argc;
+        host_argv_ = argv;
+    }
 
     void set_hooks(SyscallHook syscall_hook, StdoutHook stdout_hook, StdinHook stdin_hook) {
         syscall_hook_ = std::move(syscall_hook);

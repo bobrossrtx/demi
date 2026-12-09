@@ -234,6 +234,19 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
     const uint32_t vm_mem = static_cast<uint32_t>(vm_memory_size_);
     const uint32_t arena = static_cast<uint32_t>(native_arena_size_);
 
+    // --- stash the process stack pointer (argc/argv block) into the
+    // mmap'd VM region's fixed hand-off slot before anything clobbers
+    // it. At process entry [rsp] = argc, [rsp+8] = argv[0] ... — the
+    // stub reuses that stack area, so save RSP now and let the runtime
+    // copy the vector out later (SYS_ARGC / SYS_ARGV, see cpu.cpp).
+    //   mov [rel dg_argc_slot]... — no fixed data address exists yet;
+    // instead: mov rax, rsp / the VM base is not known until the mmap
+    // below... so push rsp and store after the mmap:
+    //   push rsp                  54
+    {
+        stub.push_back(0x54);                   // push rsp (the argv block)
+    }
+
     // --- VM memory: mmap MAP_FIXED at 0x500000000000 ---
     // The VM memory must not live on the main stack or in the brk: the
     // dynamic linker's own allocations (link_map structures, hash
@@ -333,6 +346,14 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
     // RSI (the mmap's arg setup clobbered it)
     uint8_t store_arena[] = {0x48, 0x89, 0x86, 0xF8, 0x1F, 0x00, 0x00};
     stub.insert(stub.end(), store_arena, store_arena + sizeof(store_arena));
+    // pop rax + store the entry rsp (argc/argv block) at +0x1FD0:
+    //   pop rax                   58
+    //   mov [rsi+0x1FD0], rax     48 89 86 D0 1F 00 00
+    // (+0x1FF0/+0x1FF8 are the heap-top and arena slots; see
+    // disa_compiler.hpp's slot map — 0x1FD0 is free.)
+    stub.push_back(0x58);                       // pop rax
+    uint8_t store_argv[] = {0x48, 0x89, 0x86, 0xD0, 0x1F, 0x00, 0x00};
+    stub.insert(stub.end(), store_argv, store_argv + sizeof(store_argv));
 
     // Seed the VM SP/FP hand-off cells with the top of VM memory — the
     // .dem stack-frame model builds frames below R4 (VM SP), which the VM
@@ -360,6 +381,7 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
     struct FaultInfo { uint32_t signum; uint8_t digit; uint32_t exit_code; };
     static constexpr FaultInfo kFaults[] = {
         {11, '1', 139},   // SIGSEGV
+        {7,  '7', 138},   // SIGBUS (mmap/truncated-buffer faults surface here)
         {4,  '4', 132},   // SIGILL
         {8,  '8', 136},   // SIGFPE
         {5,  '5', 133},   // SIGTRAP

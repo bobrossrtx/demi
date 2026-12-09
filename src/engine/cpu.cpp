@@ -1,5 +1,6 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <cstring>
 #include <algorithm>
 #include <iomanip>
 #include <chrono>
@@ -1926,6 +1927,57 @@ void CPU::handle_syscall(bool& running) {
 
         case Syscall::SYS_GFX_CLOSE: {
             result = gfx_device_ ? gfx_device_->close() : -1;
+            break;
+        }
+
+        case Syscall::SYS_GFX_RESIZABLE: {
+            // arg1 != 0 → lock the window at its current size
+            if (!gfx_device_) { result = -1; break; }
+            result = gfx_device_->set_resizable(arg1 != 0);
+            break;
+        }
+
+        case Syscall::SYS_ARGC: {
+            result = host_argc_;
+            break;
+        }
+
+        case Syscall::SYS_ARGV: {
+            // Copy the host argv strings into VM memory: one i32 pointer
+            // per argument at the block start (NUL-terminated list of
+            // pointers, last entry 0), strings packed after it. The block
+            // is bump-allocated from the VM heap each call.
+            // Layout: [ptr0][ptr1]..[ptrN=0][str0\0][str1\0]...
+            if (host_argc_ <= 0 || !host_argv_) {
+                result = 0;
+                break;
+            }
+            size_t total = 0;
+            for (int i = 0; i < host_argc_; ++i) {
+                total += std::strlen(host_argv_[i]) + 1;
+            }
+            size_t need = (static_cast<size_t>(host_argc_) + 1) * 4 + total;
+            // Bump-allocate from the VM heap (same discipline as SYS_ALLOC).
+            uint64_t block = heap_ptr_;
+            uint64_t aligned_need = (need + 3) & ~3ULL;
+            if (!validate_buffer(block, aligned_need, memory.size())) {
+                result = -1;        // OOM
+                break;
+            }
+            heap_ptr_ = block + aligned_need;
+            uint64_t ptr_area = block;
+            uint64_t str_area = block + (static_cast<size_t>(host_argc_) + 1) * 4;
+            uint64_t cursor = str_area;
+            for (int i = 0; i < host_argc_; ++i) {
+                size_t len = std::strlen(host_argv_[i]) + 1;
+                std::memcpy(&memory[static_cast<size_t>(cursor)], host_argv_[i], len);
+                uint32_t ptr = static_cast<uint32_t>(cursor);
+                std::memcpy(&memory[static_cast<size_t>(ptr_area) + static_cast<size_t>(i) * 4], &ptr, 4);
+                cursor += len;
+            }
+            uint32_t zero = 0;
+            std::memcpy(&memory[static_cast<size_t>(ptr_area) + static_cast<size_t>(host_argc_) * 4], &zero, 4);
+            result = static_cast<long>(block);
             break;
         }
 

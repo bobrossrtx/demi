@@ -478,6 +478,8 @@ void SemanticAnalyzer::declare_module_symbols(DemiModule& mod) {
         {"sys.time_ms", {{}, "i32"}},
         {"sys.random", {{}, "i32"}},
         {"sys.exit", {{"code"}, "void"}},
+        {"sys.argc", {{}, "i32"}},
+        {"sys.argv", {{}, "i32"}},
         {"array.new", {{"size"}, "i32"}},
         {"array.get", {{"arr", "i"}, "i32"}},
         {"array.set", {{"arr", "i", "val"}, "void"}},

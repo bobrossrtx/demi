@@ -1816,6 +1816,40 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                 case BinaryOp::Shr: op = OP_SHR; break;
                 case BinaryOp::Mod: op = is_64bit_op ? 0x5F : OP_MOD; break;   // MOD64
             }
+            // Shifts are the one binary op with an asymmetric VM form:
+            // SHL/SHR encode (reg, imm8) — the second byte is the shift
+            // AMOUNT, not a register index (see enc_shift in the assembler
+            // and handle_shl/handle_shr). Emitting right_reg there shifts
+            // by the register's NUMBER. When the amount is a compile-time
+            // constant, emit the imm form directly. A variable amount has
+            // no VM encoding; the semantic pass flags it as an error, and
+            // here a shift of 0 keeps the bytecode well-formed (value
+            // unchanged) rather than shifting by a register index.
+            if (expr.bin_op == BinaryOp::Shl || expr.bin_op == BinaryOp::Shr) {
+                int64_t amount = 0;
+                if (expr.right->kind == DemiExpr::Kind::LiteralInt) {
+                    amount = expr.right->int_value;
+                    if (amount < 0) amount = 0;
+                    if (amount > 63) amount = 63;
+                } else {
+                    // Still evaluate the right subtree: it may carry side
+                    // effects or a semantic error we already reported.
+                    generate_expr(*expr.right, right_reg);
+                    if (right_reg > dest_reg) {
+                        next_local_reg_ = right_reg;
+                    }
+                    errors_.push_back(
+                        "shift by a non-constant amount is not supported by the VM ISA "
+                        "(SHL/SHR encode an immediate shift); use a constant amount");
+                }
+                emit_opcode(op);
+                emit_byte(static_cast<uint8_t>(left_reg));
+                emit_byte(static_cast<uint8_t>(amount));
+                if (left_reg != dest_reg) {
+                    emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(static_cast<uint8_t>(left_reg));
+                }
+                return;
+            }
             emit_opcode(op); emit_byte(static_cast<uint8_t>(left_reg)); emit_byte(static_cast<uint8_t>(right_reg));
             // Copy result to destination
             if (left_reg != dest_reg) {
@@ -2130,6 +2164,25 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             }
                             break;
                         }
+                        if (obj == "sys" && method == "argc") {
+                            // SYS_ARGC (222): host argument count
+                            emit_load_imm(0, 222);
+                            emit_opcode(0xCD); emit_byte(0x80);
+                            if (dest_reg != 0) {
+                                emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                            }
+                            break;
+                        }
+                        if (obj == "sys" && method == "argv") {
+                            // SYS_ARGV (223): argv block (NUL-terminated i32
+                            // pointer array + packed strings in VM memory)
+                            emit_load_imm(0, 223);
+                            emit_opcode(0xCD); emit_byte(0x80);
+                            if (dest_reg != 0) {
+                                emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                            }
+                            break;
+                        }
                         if (obj == "array" && method == "new") {
                             // array.new(size) — SYS_ARRAY_NEW(208)
                             int sz_reg = alloc_temp();
@@ -2386,9 +2439,15 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                                 if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
                                 break;
                             }
-                            // VM mode: the virtual display has one size — a
-                            // no-op returning 0
-                            if (dest_reg != 0) emit_load_imm(dest_reg, 0);
+                            // VM mode: SYS_GFX_RESIZABLE(224) — the engine's
+                            // gfx device applies the size hints
+                            int vm_lock_reg = alloc_temp();
+                            if (!expr.args.empty()) generate_expr(*expr.args[0], vm_lock_reg);
+                            else emit_load_imm(vm_lock_reg, 1);
+                            emit_load_imm(0, 224);
+                            emit_opcode(OP_MOV); emit_byte(1); emit_byte(static_cast<uint8_t>(vm_lock_reg));
+                            emit_opcode(0xCD); emit_byte(0x80);
+                            if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
                             break;
                         }
                         // Dotted VM-function call. Two shapes:

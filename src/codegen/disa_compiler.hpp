@@ -101,8 +101,8 @@ public:
     void translate_and(uint8_t dst_reg, uint8_t src_reg);
     void translate_or(uint8_t dst_reg, uint8_t src_reg);
     void translate_xor(uint8_t dst_reg, uint8_t src_reg);
-    void translate_shl(uint8_t dst_reg, uint8_t src_reg);
-    void translate_shr(uint8_t dst_reg, uint8_t src_reg);
+    void translate_shl(uint8_t dst_reg, uint8_t amount);
+    void translate_shr(uint8_t dst_reg, uint8_t amount);
 
     // Control flow
     void translate_jmp(uint32_t target_address);
@@ -303,6 +303,14 @@ public:
     // the .dem runtime — the heap lives in VM memory at 0x10000).
     static constexpr int32_t  ARENA_BASE_SLOT = 0x1FF8;
     static constexpr int32_t  HEAP_TOP_SLOT   = 0x1FF0; // [RSI+slot] = heap top (arena offset)
+    // [RSI+slot] = process entry RSP (kernel argv block: [rsp]=argc,
+    // [rsp+8+i*8]=argv[i]) — stashed by the _start stub before it builds
+    // its own stack frames. Consumed by SYS_ARGC/SYS_ARGV.
+    // Placement: 0x300000 = the mmap'd VM region's tail (region size is
+    // vm_mem 0x200000 + arena 0x100000 + guard 4096). Low VM addresses are
+    // program data/scratch, 0x10000..0x110000 is heap, 0x200000 is the
+    // stack top — 0x300000 is mapped but written by nothing else.
+    static constexpr int32_t  ARGV_RSP_SLOT   = 0x300000;
     // VM SP/FP hand-off cells for .dem stack frames (see translate_call):
     // the caller stores its R4/R5 slot values before a VM-function call and
     // the callee prologue imports them — SysV argument registers only cover
