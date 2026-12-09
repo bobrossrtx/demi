@@ -105,8 +105,8 @@ public:
     void translate_neg(uint8_t reg);
     void translate_not(uint8_t reg);
     void translate_mul(uint8_t dst_reg, uint8_t src_reg);
-    void translate_div(uint8_t dst_reg, uint8_t src_reg);
-    void translate_mod(uint8_t dst_reg, uint8_t src_reg);
+    void translate_div(uint8_t dst_reg, uint8_t src_reg, bool is32 = false);
+    void translate_mod(uint8_t dst_reg, uint8_t src_reg, bool is32 = false);
     void translate_and(uint8_t dst_reg, uint8_t src_reg);
     void translate_or(uint8_t dst_reg, uint8_t src_reg);
     void translate_xor(uint8_t dst_reg, uint8_t src_reg);

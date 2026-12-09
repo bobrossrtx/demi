@@ -410,8 +410,8 @@ void DISAToX86Compiler::translate_instruction(Opcode opcode, const uint8_t* oper
         case Opcode::DEC:   translate_dec(operands[0]); break;
         case Opcode::NOT:   translate_not(operands[0]); break;
         case Opcode::MUL:   translate_mul(operands[0], operands[1]); break;
-        case Opcode::DIV:   translate_div(operands[0], operands[1]); break;
-        case Opcode::MOD:   translate_mod(operands[0], operands[1]); break;
+        case Opcode::DIV:   translate_div(operands[0], operands[1], true); break;
+        case Opcode::MOD:   translate_mod(operands[0], operands[1], true); break;
 
         // Logic
         case Opcode::AND:   translate_and(operands[0], operands[1]); break;
@@ -1664,7 +1664,39 @@ void DISAToX86Compiler::translate_mul(uint8_t dst_reg, uint8_t src_reg) {    X86
     encoder.emit_imul_reg_reg32(dst, src);
 }
 
-void DISAToX86Compiler::translate_div(uint8_t dst_reg, uint8_t src_reg) {
+void DISAToX86Compiler::translate_div(uint8_t dst_reg, uint8_t src_reg, bool is32) {
+    // Compile-time divisor peephole (32-bit family only): when the divisor
+    // virtual register holds a known nonzero constant, replace the ~20-40
+    // cycle hardware DIV with multiply-by-reciprocal. With
+    // M = ceil(2^64 / D), (N * M) >> 64 == N / D exactly for every N
+    // < 2^32 (verified exhaustively for boundary values and sampled for a
+    // large divisor set; N < 2^32 is guaranteed by the 32-bit mask below).
+    // The VM computes DIV as unsigned division of zero-extended 32-bit
+    // operands (handle_div via get_register_32).
+    if (is32) {
+        auto cv = constant_values_.find(src_reg);
+        if (cv != constant_values_.end() && cv->second > 0 && cv->second <= 0xFFFFFFFFull) {
+            const uint64_t D = cv->second;
+            flush_all_registers();
+            clear_cached_registers();
+
+            restore_virtual_value(dst_reg, X86Register::RAX);
+            encoder.emit_mov_reg_reg32(X86Register::RAX, X86Register::RAX); // N < 2^32
+
+            if (D == 1) {
+                // N / 1 = N: RAX already holds it.
+                spill_virtual_value(dst_reg, X86Register::RAX);
+                return;
+            }
+            const uint64_t M = ((1ull << 63) / D) * 2 + ((((1ull << 63) % D) * 2 + D - 1) / D);
+            // = ceil(2^64 / D) computed without 128-bit literals
+            encoder.emit_mov_reg_imm64(X86Register::R11, M);
+            encoder.emit_mul_reg(X86Register::R11);          // RDX = (N*M) >> 64 = Q
+            spill_virtual_value(dst_reg, X86Register::RDX);
+            return;
+        }
+    }
+
     // x86 DIV uses RDX:RAX / r/m -> RAX quotient, RDX remainder
     // VM semantics: dst = dst / src (single-width)
     // Save state, load operands into RAX/RCX, execute DIV, store back.
@@ -1674,6 +1706,13 @@ void DISAToX86Compiler::translate_div(uint8_t dst_reg, uint8_t src_reg) {
     // Load dividend into RAX, divisor into RCX
     restore_virtual_value(dst_reg, X86Register::RAX);
     restore_virtual_value(src_reg, X86Register::RCX);
+    if (is32) {
+        // The VM reads 32-bit DIV operands via get_register_32 (zero-
+        // extended low word); 64-bit producers (SUB64 etc.) can leave bits
+        // 32-63 set that the VM would mask away.
+        encoder.emit_mov_reg_reg32(X86Register::RAX, X86Register::RAX);
+        encoder.emit_mov_reg_reg32(X86Register::RCX, X86Register::RCX);
+    }
 
     // Zero-extend into RDX for DIV
     encoder.emit_xor_reg_reg(X86Register::RDX, X86Register::RDX);
@@ -1688,7 +1727,39 @@ void DISAToX86Compiler::translate_div(uint8_t dst_reg, uint8_t src_reg) {
     clear_cached_registers();
 }
 
-void DISAToX86Compiler::translate_mod(uint8_t dst_reg, uint8_t src_reg) {
+void DISAToX86Compiler::translate_mod(uint8_t dst_reg, uint8_t src_reg, bool is32) {
+    // Compile-time divisor peephole (32-bit family): with M = ceil(2^64/D),
+    // Q = (N*M) >> 64 equals N/D exactly (see translate_div), and the
+    // remainder follows as N - Q*D - one IMUL + one SUB instead of a
+    // hardware DIV.
+    if (is32) {
+        auto cv = constant_values_.find(src_reg);
+        if (cv != constant_values_.end() && cv->second > 0 && cv->second <= 0xFFFFFFFFull) {
+            const uint64_t D = cv->second;
+            flush_all_registers();
+            clear_cached_registers();
+
+            restore_virtual_value(dst_reg, X86Register::RAX);
+            encoder.emit_mov_reg_reg32(X86Register::RAX, X86Register::RAX); // N < 2^32
+
+            if (D == 1) {
+                // N % 1 = 0
+                encoder.emit_xor_reg_reg(X86Register::RAX, X86Register::RAX);
+                spill_virtual_value(dst_reg, X86Register::RAX);
+                return;
+            }
+            const uint64_t M = ((1ull << 63) / D) * 2 + ((((1ull << 63) % D) * 2 + D - 1) / D);
+            encoder.emit_mov_reg_imm64(X86Register::R11, M);
+            encoder.emit_mul_reg(X86Register::R11);          // RDX = Q
+            restore_virtual_value(src_reg, X86Register::RCX); // D
+            encoder.emit_imul_reg_reg(X86Register::RDX, X86Register::RCX); // RDX = Q*D
+            restore_virtual_value(dst_reg, X86Register::RAX); // N (slot unchanged)
+            encoder.emit_sub_reg_reg(X86Register::RAX, X86Register::RDX);  // N - Q*D
+            spill_virtual_value(dst_reg, X86Register::RAX);
+            return;
+        }
+    }
+
     // x86 DIV clobbers RDX:RAX — follow translate_div's safe pattern:
     // flush + clear the cache, use RAX/RCX as scratch, store the remainder.
     flush_all_registers();
@@ -1696,6 +1767,12 @@ void DISAToX86Compiler::translate_mod(uint8_t dst_reg, uint8_t src_reg) {
 
     restore_virtual_value(dst_reg, X86Register::RAX);
     restore_virtual_value(src_reg, X86Register::RCX);
+    if (is32) {
+        // Same operand-width mask as translate_div: the VM's 32-bit MOD
+        // divides the zero-extended low words.
+        encoder.emit_mov_reg_reg32(X86Register::RAX, X86Register::RAX);
+        encoder.emit_mov_reg_reg32(X86Register::RCX, X86Register::RCX);
+    }
     encoder.emit_xor_reg_reg(X86Register::RDX, X86Register::RDX);
     encoder.emit_div_reg(X86Register::RCX);
 
