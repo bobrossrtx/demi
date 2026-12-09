@@ -8,6 +8,7 @@
 ; so a namespace can be assembled standalone during development.
 .include "common.asm"
 .include "io/io.asm"
+.include "fs/fs.asm"
 .include "math/math.asm"
 .include "memory/memory.asm"
 .include "text/text.asm"

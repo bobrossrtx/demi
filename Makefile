@@ -310,6 +310,7 @@ stdlib:
 # from anywhere: ~/.local/lib/demi/libraries/stdlib/
 install-stdlib: stdlib
 	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/io
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/fs
 	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/math
 	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/memory
 	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/text
@@ -320,6 +321,7 @@ install-stdlib: stdlib
 	@cp stdlib/*.demh $(HOME)/.local/lib/demi/libraries/stdlib/
 	@cp stdlib/io/console.demh $(HOME)/.local/lib/demi/libraries/stdlib/io/
 	@cp stdlib/io/file.demh $(HOME)/.local/lib/demi/libraries/stdlib/io/
+	@cp stdlib/fs/dir.demh $(HOME)/.local/lib/demi/libraries/stdlib/fs/
 	@cp stdlib/math/math.demh $(HOME)/.local/lib/demi/libraries/stdlib/math/
 	@cp stdlib/memory/block.demh $(HOME)/.local/lib/demi/libraries/stdlib/memory/
 	@cp stdlib/text/str.demh $(HOME)/.local/lib/demi/libraries/stdlib/text/

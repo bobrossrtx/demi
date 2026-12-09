@@ -1,0 +1,25 @@
+// stdlib.fs — filesystem operations
+// Including <stdlib.fs> exposes every fs sub-namespace.
+
+namespace fs {
+    // Open a directory for listing. Returns a dirfd (>= 0), or -errno.
+    // Non-directories fail with -20 (ENOTDIR).
+    fn open(path: string) -> i32;
+    // Read one batch of dirent64 records into buf (up to len bytes).
+    // Returns the byte count (> 0), 0 at end of listing, or -errno.
+    // Record layout: d_reclen (word) at +16, d_type (byte) at +18,
+    // d_name (NUL-terminated) at +19. Walk by d_reclen.
+    fn read(fd: i32, buf: string, len: i32) -> i32;
+    // Close a directory opened with fs.open. Returns 0 or -errno.
+    fn close(fd: i32) -> i32;
+    // 1 when path is a directory, 0 when it is not, -errno on failure
+    // (e.g. -2 ENOENT for a missing path).
+    fn is_dir(path: string) -> i32;
+    // Create a directory with the given mode (e.g. 493 = 0755).
+    // Returns 0 or -errno.
+    fn mkdir(path: string, mode: i32) -> i32;
+    // Remove (unlink) a file. Returns 0 or -errno.
+    fn delete(path: string) -> i32;
+    // Remove an EMPTY directory. Returns 0 or -errno.
+    fn rmdir(path: string) -> i32;
+}

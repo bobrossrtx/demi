@@ -1,0 +1,135 @@
+// test_fs.dem — the fs module: directory listing via dirent64 walking,
+// is_dir, mkdir, delete, rmdir. Builds a fixture tree under /tmp, lists
+// it, verifies entry names and d_type values, then tears it down.
+//
+// Expected Output:
+//   open=-20
+//   is_dir_missing=-2
+//   entries=4
+//   found_dir=1
+//   found_file=1
+//   subdir_names=1
+//   cleanup=0
+#include Console = <stdlib.io>;
+#include Fs = <stdlib.fs>;
+#include File = <stdlib.io.file>;
+#include Mem = <stdlib.memory>;
+#include Str = <stdlib.text>;
+
+// Read one NUL-terminated name out of a dirent64 record into a scratch
+// buffer. Returns the copy's address (buf).
+fn rec_name(rec: i32, buf: string) -> string {
+    let mut i = 19;             // d_name offset
+    let mut j = 0;
+    let mut done = 0;
+    while done == 0 {
+        let c = Mem.block_read_u8(rec + i);
+        if c == 0 {
+            Mem.block_write_u8(buf + j, 0);
+            done = 1;
+        } else {
+            Mem.block_write_u8(buf + j, c);
+            i = i + 1;
+            j = j + 1;
+        }
+    }
+    return buf;
+}
+
+// Count entries in a dirent64 batch and look for a name. Returns a
+// bitmap: bit0 = saw a dir-typed entry, bit1 = saw a file-typed entry,
+// bit2 = saw `want` by name. Also writes the entry count to count_out.
+fn scan_batch(buf: i32, nbytes: i32, want: string, count_out: i32) -> i32 {
+    let mut off = 0;
+    let mut bits = 0;
+    let mut n = 0;
+    let name = sys.alloc(64);
+    while off < nbytes {
+        let rec = buf + off;
+        let reclen = Mem.block_read_u8(rec + 16) + Mem.block_read_u8(rec + 17) * 256;
+        let dtype = Mem.block_read_u8(rec + 18);
+        rec_name(rec, name);
+        if dtype == 4 { bits = bits | 1; }
+        if dtype == 8 { bits = bits | 2; }
+        if Str.eq(name, want) { bits = bits | 4; }
+        n = n + 1;
+        if reclen == 0 {
+            off = nbytes;       // corrupt record guard: stop scanning
+        } else {
+            off = off + reclen;
+        }
+    }
+    Mem.block_write_u32(count_out, n);
+    return bits;
+}
+
+pub fn main() -> i32 {
+    let dir = "/tmp/demi_fs_demo";
+    let sub = "/tmp/demi_fs_demo/sub";
+    let file = "/tmp/demi_fs_demo/f.txt";
+
+    // clean leftovers from a previous crashed run, then build the tree
+    Fs.delete(file);
+    Fs.rmdir(sub);
+    Fs.rmdir(dir);
+    Console.print("mkdir=");
+    Console.print_int(Fs.mkdir(dir, 493));
+    Console.print_i32(10);
+    Console.print("mkdir_sub=");
+    Console.print_int(Fs.mkdir(sub, 493));
+    Console.print_i32(10);
+
+    // create a file via io.file so the fixture has a regular file
+    Console.print("create=");
+    Console.print_int(File.open(file, 65));
+    Console.print_i32(10);
+
+    // fs.open on a regular file must fail with -ENOTDIR (-20)
+    Console.print("open=");
+    Console.print_int(Fs.open(file));
+    Console.print_i32(10);
+
+    // is_dir on a missing path must fail with -ENOENT (-2)
+    Console.print("is_dir_missing=");
+    Console.print_int(Fs.is_dir("/tmp/demi_fs_demo_nope"));
+    Console.print_i32(10);
+
+    // list the fixture dir
+    let fd = Fs.open(dir);
+    let buf = sys.alloc(1024);
+    let total = 0;
+    let bits = 0;
+    let count_out = sys.alloc(4);
+    let mut reading = 1;
+    while reading == 1 {
+        let n = Fs.read(fd, buf, 1024);
+        if n <= 0 {
+            reading = 0;
+        } else {
+            bits = bits | scan_batch(buf, n, "sub", count_out);
+            total = total + Mem.block_read_u32(count_out);
+        }
+    }
+    Fs.close(fd);
+
+    Console.print("entries=");
+    Console.print_int(total);
+    Console.print_i32(10);
+    Console.print("found_dir=");
+    Console.print_int(bits & 1);
+    Console.print_i32(10);
+    Console.print("found_file=");
+    Console.print_int((bits >> 1) & 1);
+    Console.print_i32(10);
+    Console.print("found_sub=");
+    Console.print_int((bits >> 2) & 1);
+    Console.print_i32(10);
+
+    // teardown
+    Fs.delete(file);
+    Fs.rmdir(sub);
+    Console.print("cleanup=");
+    Console.print_int(Fs.rmdir(dir));
+    Console.print_i32(10);
+    return 0;
+}
