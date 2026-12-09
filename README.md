@@ -12,7 +12,7 @@ _Complete custom toolchain for the Demi programming language - the Vim of progra
 
 **Demi is the Vim of programming languages** - infinitely customizable, with every aspect configurable to match your exact needs. Just as Vim lets you tailor your editor to perfection, Demi lets you customize syntax, semantics, behavior, and tooling on a per-project basis.
 
-DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 138 registers, 256 defined opcodes (163 dispatchable at runtime — see `./bin/demi-engine-debug --version` and `docs/reference/OPCODE_STATUS.md`), and a combined suite of 415 unit tests and 583 assembly tests with 0 failures (13 intentionally skipped without `--sandbox`: 10 sandbox/vdisk tests + 3 `.skip` markers), DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
+DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 138 registers, 256 defined opcodes (163 dispatchable at runtime — see `./bin/demi-engine-debug --version` and `docs/reference/OPCODE_STATUS.md`), and a combined suite of 415 unit tests and 588 assembly tests with 0 failures (20 intentionally skipped: 14 sandbox/vdisk tests without `--sandbox` + 3 `.skip` markers + 3 framework demos; 585/588 with `--sandbox`), DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
 
 ---
 
@@ -25,7 +25,25 @@ DemiEngine serves as the foundation for the **Demi programming language**. The p
 - 🎭 **Total Language Customization**: Project-specific syntax, keywords, and behaviors (planned, `demi.toml`)
 - ⚡ **Dual-Mode Execution**: Interpretation for development + native compilation for production (shipped)
 - 🌍 **Project-Specific Dialects**: Different language variants per project without touching core (planned)
-- 🚀 **Performance**: Native x86-64 codegen instead of interpretation (shipped; see `benchmarks/`)
+- 🚀 **Performance**: Native x86-64 codegen instead of interpretation (shipped; measured below)
+
+### 📊 **Measured performance** (benchmarks/comparison.py, i7-8700, gcc 13.3)
+
+| kernel | VM | native | C (gcc -O2) | VM/native | native/C |
+|---|---:|---:|---:|---:|---:|
+| recursive fib(20) | 790 ms | 0.83 ms | 0.52 ms | 953x | 1.59x |
+| 16x16 matmul | 245 ms | 1.24 ms | 0.52 ms | 197x | 2.41x |
+| mandelbrot (fixed-point) | 4073 ms | 0.60 ms | 0.64 ms | 6765x | 0.95x |
+| bubble sort 64 | 131 ms | 1.29 ms | 0.92 ms | 102x | 1.39x |
+| primes < 2000 | 485 ms | 0.79 ms | 0.56 ms | 615x | 1.40x |
+| collatz 1..500 | 663 ms | 1.02 ms | 0.55 ms | 647x | 1.87x |
+| nested while loops | 743 ms | 1.37 ms | 0.86 ms | 542x | 1.59x |
+| 7000 calls | 321 ms | 0.69 ms | 0.50 ms | 466x | 1.38x |
+
+Native compilation runs the same Demi source **100-6700x faster than the
+VM** and within **0.95-2.4x of gcc -O2** on identical algorithms, with
+output equality verified across all three implementations. Full
+methodology and reproducible results: `benchmarks/README.md`.
 
 ### 📈 **Development Roadmap**
 
@@ -613,7 +631,7 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 | ---------------------- | -------------------- | --------------------- |
 | **Core Backend**       | ✅ Complete          | ✅ Complete           |
 | **Opcode Implementation** | 🚧 163/256 (64%)  | 256/256               |
-| **Tests**              | ✅ 0 failing (415 unit + 578 asm) | Full coverage  |
+| **Tests**              | ✅ 0 failing (415 unit + 588 asm) | Full coverage  |
 | **Native Codegen**     | ✅ Working (x86/x64 ELF) | Broader coverage  |
 | **Demi Language**      | 🚧 Frontend working  | Full language         |
 | **AVX/MMX Ops**        | 🔜 Registered, not dispatched | VM dispatch        |
