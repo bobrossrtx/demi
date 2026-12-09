@@ -29,7 +29,7 @@ static constexpr uint32_t PF_X      = 1;
 
 // Toolchain provenance marker written into .comment so RE tooling (readelf,
 // strings, hashes) can identify Demi-produced binaries.
-static constexpr const char* DEMI_COMMENT = "Demi native codegen v1.0.0";
+static constexpr const char* DEMI_COMMENT = "Demi native codegen v0.1.0-alpha";
 
 // Write a little-endian uint16
 static void le16(uint8_t* buf, uint16_t val) {
