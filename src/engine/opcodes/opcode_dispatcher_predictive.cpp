@@ -10,13 +10,16 @@
 void dispatch_opcode_with_prediction(CPU& cpu, 
                                    const std::vector<uint8_t>& program, 
                                    bool& running) {
-    DEBUG_TRACE(Logging::DebugCategory::CPU_DISPATCHER, "Dispatcher entry at PC=0x{:04X}", cpu.get_pc());
-    
-    // Use predictive dispatcher if branch prediction is enabled
+    // The inlined dispatcher is the default execute() path. Measured on the
+    // Phase-2 kernel suite (benchmarks/results/, 2026-12-09), the predictive
+    // path is 24-43% SLOWER across fib_rec/primes/mandel_int: its branch
+    // speculation overhead exceeds any dispatch savings on this workload
+    // mix. DEMI_BRANCH_PRED=1 opts back into the predictive path so the
+    // comparison stays reproducible without a rebuild.
     if (cpu.get_branch_predictor().is_enabled()) {
         dispatch_opcode_predictive(cpu, program, running);
     } else {
-        // Fall back to standard optimized dispatcher
+        // Standard optimized dispatcher
         dispatch_opcode_inlined_optimized(cpu, program, running);
     }
 }

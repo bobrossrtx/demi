@@ -15,6 +15,14 @@
         if (!running || cpu.get_pc() >= program.size()) { \
             return; \
         } \
+        if (cpu.get_dispatch_step_budget() != 0) { \
+            if (cpu.get_dispatch_step_budget() == 1) { \
+                cpu.set_dispatch_step_budget(0); \
+                cpu.note_dispatch_budget_exhausted(); \
+                return; \
+            } \
+            cpu.set_dispatch_step_budget(cpu.get_dispatch_step_budget() - 1); \
+        } \
         if (InstructionFusion::try_instruction_fusion(cpu, program, running)) { \
             if (!running || cpu.get_pc() >= program.size()) { \
                 return; \
@@ -463,271 +471,18 @@ void dispatch_opcode_inlined(CPU& cpu, const std::vector<uint8_t>& program, bool
 
     // Inlined DEBUG operation
     op_debug: {
-        uint32_t pc = cpu.get_pc();
-        
-        #ifndef NDEBUG
-        if (__builtin_expect(pc + 2 >= program.size(), 0)) {
-            running = false;
-            return;
-        }
-        #endif
-        
-        uint8_t sub_opcode = program[pc + 1];
-        uint32_t next_pc = pc + 2;
-        
-        if (sub_opcode == 0) { // PRINT
-            if (Config::debug) {
-                uint8_t type = program[pc + 2];
-                if (type == 1) { // String
-                    uint8_t len = program[pc + 3];
-                    std::string s;
-                    for (int i = 0; i < len; ++i) s += (char)program[pc + 4 + i];
-                    std::cout << s << std::endl;
-                    next_pc = pc + 4 + len;
-                } else if (type == 0) { // Register
-                    uint8_t reg = program[pc + 3];
-                    std::cout << cpu.get_registers()[reg] << std::endl;
-                    next_pc = pc + 4;
-                }
-            } else {
-                uint8_t type = program[pc + 2];
-                if (type == 1) { // String
-                    uint8_t len = program[pc + 3];
-                    next_pc = pc + 4 + len;
-                } else {
-                    next_pc = pc + 4;
-                }
-            }
-        } else if (sub_opcode == 1) { // BREAK
-            if (Config::debug) {
-                std::cout << "BREAKPOINT at 0x" << std::hex << pc << std::dec << std::endl;
-            }
-        } else if (sub_opcode == 2) { // DUMP
-            if (Config::debug) {
-                cpu.print_state("DUMP");
-            }
-        } else if (sub_opcode == 3) { // MEMDUMP
-            // Start (4 bytes), Length (4 bytes)
-            uint32_t start = 0;
-            start |= (uint32_t)program[pc + 2];
-            start |= (uint32_t)program[pc + 3] << 8;
-            start |= (uint32_t)program[pc + 4] << 16;
-            start |= (uint32_t)program[pc + 5] << 24;
-            
-            uint32_t len = 0;
-            len |= (uint32_t)program[pc + 6];
-            len |= (uint32_t)program[pc + 7] << 8;
-            len |= (uint32_t)program[pc + 8] << 16;
-            len |= (uint32_t)program[pc + 9] << 24;
-            
-            if (Config::debug) {
-                const auto& mem = cpu.get_memory();
-                std::cout << "Memory dump [0x" << std::hex << std::uppercase << start << " - 0x" << (start + len - 1) << "]:" << std::dec << std::endl;
-                
-                // 16-byte wide hex dump with ASCII
-                for (uint32_t i = 0; i < len; i += 16) {
-                    // Address
-                    std::cout << "  0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << (start + i) << ": ";
-                    
-                    // Hex bytes
-                    for (uint32_t j = 0; j < 16; ++j) {
-                        uint32_t addr = start + i + j;
-                        if (i + j < len && addr < mem.size()) {
-                            std::cout << std::setw(2) << std::setfill('0') << std::hex << (int)mem[addr];
-                        } else {
-                            std::cout << "  ";
-                        }
-                        std::cout << " ";
-                        if (j == 7) std::cout << " "; // Extra space in middle
-                    }
-                    
-                    // ASCII representation
-                    std::cout << " |";
-                    for (uint32_t j = 0; j < 16; ++j) {
-                        uint32_t addr = start + i + j;
-                        if (i + j < len && addr < mem.size()) {
-                            unsigned char c = mem[addr];
-                            std::cout << (char)((c >= 32 && c <= 126) ? c : '.');
-                        } else {
-                            std::cout << " ";
-                        }
-                    }
-                    std::cout << "|" << std::dec << std::endl;
-                }
-            }
-            
-            next_pc = pc + 10;
-        } else if (sub_opcode == 4) { // TRACE
-            uint8_t val = program[pc + 2];
-            if (val == 2) {
-                Config::trace = !Config::trace;
-            } else {
-                Config::trace = (val != 0);
-            }
-            next_pc = pc + 3;
-        } else if (sub_opcode == 5) { // ASSERT
-            uint8_t type = program[pc + 2];
-            uint64_t actual = 0;
-            if (type == 0) { // Register
-                uint8_t reg = program[pc + 3];
-                actual = cpu.get_registers()[reg];
-                next_pc = pc + 4;
-            } else { // Memory
-                uint32_t addr = 0;
-                addr |= (uint32_t)program[pc + 3];
-                addr |= (uint32_t)program[pc + 4] << 8;
-                addr |= (uint32_t)program[pc + 5] << 16;
-                addr |= (uint32_t)program[pc + 6] << 24;
-                const auto& mem = cpu.get_memory();
-                if (addr + 7 < mem.size()) {
-                    actual = *(uint64_t*)(&mem[addr]);
-                }
-                next_pc = pc + 7;
-            }
-            uint64_t expected = 0;
-            for (int i = 0; i < 8; ++i) {
-                expected |= ((uint64_t)program[next_pc + i]) << (i * 8);
-            }
-            next_pc += 8;
-            
-            if (Config::debug) {
-                if (actual != expected) {
-                    std::cout << "ASSERTION FAILED at 0x" << std::hex << pc << ": expected 0x" << expected 
-                              << ", got 0x" << actual << std::dec << std::endl;
-                } else {
-                    std::cout << "ASSERTION PASSED at 0x" << std::hex << pc << std::dec << std::endl;
-                }
-            }
-        } else if (sub_opcode == 6) { // DUMPSTACK
-            uint32_t depth = 0;
-            depth |= (uint32_t)program[pc + 2];
-            depth |= (uint32_t)program[pc + 3] << 8;
-            depth |= (uint32_t)program[pc + 4] << 16;
-            depth |= (uint32_t)program[pc + 5] << 24;
-            
-            if (Config::debug) {
-                const auto& regs = cpu.get_registers();
-                uint32_t sp = regs[6]; // RSP
-                const auto& mem = cpu.get_memory();
-                
-                std::cout << "Stack dump (depth=" << depth << ", SP=0x" << std::hex << sp << "):" << std::dec << std::endl;
-                for (uint32_t i = 0; i < depth && (sp + i * 8) < mem.size(); ++i) {
-                    uint64_t val = 0;
-                    uint32_t addr = sp + i * 8;
-                    if (addr + 7 < mem.size()) {
-                        val = *(uint64_t*)(&mem[addr]);
-                    }
-                    std::cout << "  [SP+" << (i * 8) << "] 0x" << std::hex << addr << ": 0x" << val << std::dec << std::endl;
-                }
-            }
-            next_pc = pc + 6;
-        } else if (sub_opcode == 7) { // WATCH
-            uint32_t addr = 0;
-            addr |= (uint32_t)program[pc + 2];
-            addr |= (uint32_t)program[pc + 3] << 8;
-            addr |= (uint32_t)program[pc + 4] << 16;
-            addr |= (uint32_t)program[pc + 5] << 24;
-            
-            uint32_t len = 0;
-            len |= (uint32_t)program[pc + 6];
-            len |= (uint32_t)program[pc + 7] << 8;
-            len |= (uint32_t)program[pc + 8] << 16;
-            len |= (uint32_t)program[pc + 9] << 24;
-            
-            if (Config::debug) {
-                std::cout << "WATCHPOINT set at 0x" << std::hex << addr << " (length " << std::dec << len << ")" << std::endl;
-                // Note: Full implementation would require tracking watchpoints
-            }
-            next_pc = pc + 10;
-        } else if (sub_opcode == 8) { // UNWATCH
-            uint32_t addr = 0;
-            addr |= (uint32_t)program[pc + 2];
-            addr |= (uint32_t)program[pc + 3] << 8;
-            addr |= (uint32_t)program[pc + 4] << 16;
-            addr |= (uint32_t)program[pc + 5] << 24;
-            
-            if (Config::debug) {
-                std::cout << "WATCHPOINT removed at 0x" << std::hex << addr << std::dec << std::endl;
-            }
-            next_pc = pc + 6;
-        } else if (sub_opcode == 9) { // CHECKPOINT
-            uint8_t len = program[pc + 2];
-            std::string label;
-            for (int i = 0; i < len; ++i) label += (char)program[pc + 3 + i];
-            
-            if (Config::debug) {
-                std::cout << "CHECKPOINT: " << label << " at 0x" << std::hex << pc << std::dec << std::endl;
-            }
-            next_pc = pc + 3 + len;
-        } else if (sub_opcode == 10) { // LOG
-            uint8_t level = program[pc + 2];
-            uint8_t len = program[pc + 3];
-            std::string message;
-            for (int i = 0; i < len; ++i) message += (char)program[pc + 4 + i];
-            
-            if (Config::debug) {
-                const char* level_names[] = {"DEBUG", "INFO", "WARN", "ERROR"};
-                const char* level_name = (level < 4) ? level_names[level] : "UNKNOWN";
-                std::cout << "[" << level_name << "] " << message << std::endl;
-            }
-            next_pc = pc + 4 + len;
-        } else if (sub_opcode == 11) { // DUMPREG
-            uint8_t reg = program[pc + 2];
-            
-            if (Config::debug) {
-                const auto& regs = cpu.get_registers();
-                const char* reg_names[] = {"RAX", "RBX", "RCX", "RDX", "RSI", "RDI", "RSP", "RBP", 
-                                          "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15"};
-                const char* name = (reg < 16) ? reg_names[reg] : "UNKNOWN";
-                std::cout << name << " = 0x" << std::hex << regs[reg] << " (" << std::dec << regs[reg] << ")" << std::endl;
-            }
-            next_pc = pc + 3;
-        } else if (sub_opcode == 12) { // MEMSET
-            uint32_t addr = 0;
-            addr |= (uint32_t)program[pc + 2];
-            addr |= (uint32_t)program[pc + 3] << 8;
-            addr |= (uint32_t)program[pc + 4] << 16;
-            addr |= (uint32_t)program[pc + 5] << 24;
-            
-            uint32_t len = 0;
-            len |= (uint32_t)program[pc + 6];
-            len |= (uint32_t)program[pc + 7] << 8;
-            len |= (uint32_t)program[pc + 8] << 16;
-            len |= (uint32_t)program[pc + 9] << 24;
-            
-            uint8_t value = program[pc + 10];
-            
-            if (Config::debug) {
-                auto& mem = cpu.get_memory();
-                for (uint32_t i = 0; i < len && (addr + i) < mem.size(); ++i) {
-                    mem[addr + i] = value;
-                }
-                std::cout << "MEMSET: filled " << len << " bytes at 0x" << std::hex << addr 
-                          << " with 0x" << (int)value << std::dec << std::endl;
-            }
-            next_pc = pc + 11;
-        } else if (sub_opcode == 13) { // STEP
-            uint32_t count = 0;
-            count |= (uint32_t)program[pc + 2];
-            count |= (uint32_t)program[pc + 3] << 8;
-            count |= (uint32_t)program[pc + 4] << 16;
-            count |= (uint32_t)program[pc + 5] << 24;
-            
-            if (Config::debug) {
-                std::cout << "STEP: executing " << count << " instruction(s) starting at 0x" 
-                          << std::hex << pc << std::dec << std::endl;
-                // Note: Full implementation would require step-mode control
-            }
-            next_pc = pc + 6;
-        }
-        
-        cpu.set_pc(next_pc);
-        
+        // 0x42 is the exception family (THROW/TRY_PUSH/TRY_POP) per the
+        // consolidated dispatcher's authority; the debug-directive
+        // semantics this block used to duplicate were stale and diverged
+        // (THROW never fired on this path). Delegate to the one handler.
+        extern void handle_exception_family(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+        handle_exception_family(cpu, program, running);
+        if (__builtin_expect(!running, 0)) return;
         if (__builtin_expect(cpu.get_pc() >= program.size(), 0)) {
             running = false;
             return;
         }
-        goto *dispatch_table[program[cpu.get_pc()]];
+        DISPATCH_WITH_FUSION();
     }
 
     // Generic handler for non-inlined operations

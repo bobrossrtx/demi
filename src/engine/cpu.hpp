@@ -551,6 +551,21 @@ public:
     uint64_t get_executed_instructions() const { return executed_instructions_; }
     void reset_executed_instructions() { executed_instructions_ = 0; }
 
+    // Step budget consumed by the inlined dispatcher's internal loop. The
+    // computed-goto dispatcher executes many instructions per call, so
+    // execute() arms this budget before dispatching and re-checks
+    // max_steps when the dispatcher returns with budget exhausted. 0 =
+    // unlimited (debugger single-step paths).
+    uint64_t dispatch_step_budget_ = 0;
+    uint64_t get_dispatch_step_budget() const { return dispatch_step_budget_; }
+    void set_dispatch_step_budget(uint64_t budget) { dispatch_step_budget_ = budget; }
+    // Set by the dispatcher when it stopped because the budget ran out
+    // (as opposed to program end, !running, or a fault).
+    bool dispatch_budget_exhausted_ = false;
+    void note_dispatch_budget_exhausted() { dispatch_budget_exhausted_ = true; }
+    bool dispatch_budget_exhausted() const { return dispatch_budget_exhausted_; }
+    void clear_dispatch_budget_exhausted() { dispatch_budget_exhausted_ = false; }
+
     // Register synchronization (public for opcode handlers)
     void sync_legacy_registers();
 

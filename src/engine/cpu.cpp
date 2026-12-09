@@ -67,6 +67,17 @@ CPU::CPU(size_t memory_size)
         cpu_mode = CPUMode::MODE_64BIT;
     }
 
+    // Benchmarking escape hatch: DEMI_NO_BRANCH_PRED=1 routes execute()
+    // through the inlined dispatcher instead of the predictive one, so the
+    // two paths can be timed against each other without a rebuild.
+    // (Measured 2026-12-09: the inlined path is 24-43% faster on the kernel
+    // suite, so it is now the default in dispatch_opcode_with_prediction;
+    // DEMI_BRANCH_PRED=1 re-enables the predictive path instead.)
+    if (std::getenv("DEMI_NO_BRANCH_PRED") != nullptr ||
+        std::getenv("DEMI_BRANCH_PRED") == nullptr) {
+        branch_predictor.set_enabled(false);
+    }
+
     if (memory_size == 0) {
         memory_size = CPU_DEFAULT_MEMORY_SIZE;
     }
@@ -455,40 +466,61 @@ void CPU::execute(const std::vector<uint8_t>& program, uint32_t entry_address, s
 
     while (get_pc() < program.size() && running) {
         DEBUG_DETAIL(Logging::DebugCategory::CPU_EXECUTION, "Execution loop iteration: running={}, step_count={}", running, step_count);
-        
+
         // Check step limit if provided (0 means unlimited)
         if (max_steps > 0 && step_count >= max_steps) {
             throw std::runtime_error("Test exceeded maximum execution steps (possible infinite loop)");
         }
-        
+
         // Handle pending interrupts before executing next instruction
         if (handle_pending_interrupts(program, running)) {
             DEBUG_INFO(Logging::DebugCategory::CPU_EXECUTION, "Interrupt handled, PC now at 0x{:04X}", get_pc());
         }
         if (!running) {
             DEBUG_INFO(Logging::DebugCategory::CPU_EXECUTION, "Execution stopped by interrupt handler{}", "");
-        
+
         // Tick the timer device (fires periodic interrupts)
         if (has_timer_device()) {
             timer_device_->tick();
         }
             break;
         }
-        
+
         try {
             uint32_t dispatch_pc = get_pc();
             DEBUG_INFO(Logging::DebugCategory::CPU_DISPATCHER, "[PRE-DISPATCH] PC=0x{:04X} step_count={}", dispatch_pc, step_count);
             // Try instruction fusion first for performance
-            // If fusion doesn't apply, use branch-predictive dispatcher
+            // If fusion doesn't apply, use the optimized dispatcher. The
+            // computed-goto dispatcher runs many instructions per call, so
+            // arm it with the remaining step budget and enforce max_steps
+            // when it returns having consumed it (keeps the .maxsteps
+            // watchdog, interrupt checks and timer ticks live on the fast
+            // path while leaving the batched dispatch intact).
             if (!InstructionFusion::try_instruction_fusion(*this, program, running)) {
-                // Use branch-predictive dispatcher with speculative execution
+                if (max_steps > 0) {
+                    clear_dispatch_budget_exhausted();
+                    set_dispatch_step_budget(max_steps - step_count);
+                } else {
+                    set_dispatch_step_budget(0);
+                }
                 dispatch_opcode_with_prediction(*this, program, running);
+                if (max_steps > 0) {
+                    // The dispatcher consumed budget 1:1 with dispatches;
+                    // resync the outer counter so the limit holds.
+                    step_count = max_steps - get_dispatch_step_budget();
+                    if (dispatch_budget_exhausted()) {
+                        if (step_count >= max_steps) {
+                            throw std::runtime_error(
+                                "Test exceeded maximum execution steps (possible infinite loop)");
+                        }
+                    }
+                }
             }
         } catch (const std::exception& e) {
             DEBUG_CRITICAL(Logging::DebugCategory::CPU_DISPATCHER, "[DISPATCH_ERROR] PC=0x{:04X} step_count={} error={}", get_pc(), step_count, e.what());
             throw;
         }
-        
+
         step_count++;
         executed_instructions_++;
     }
