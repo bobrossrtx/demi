@@ -6,6 +6,8 @@
 #include <fmt/format.h>
 #include <algorithm>
 
+using demi::isa::Opcode;
+
 namespace BranchPrediction {
 
 BranchPredictor::BranchPredictor()

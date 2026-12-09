@@ -4,8 +4,10 @@
 #include <cstdint>
 #include <array>
 
+// The opcode enum's canonical home is demi::isa (see ../isa/opcodes.hpp).
+#include "../isa/opcodes.hpp"
+
 // Forward declarations
-enum class Opcode : uint8_t;
 
 /**
  * Branch Prediction Unit for the DemiEngine CPU

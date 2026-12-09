@@ -1,4 +1,5 @@
 #include "ir_generator.hpp"
+#include "../../isa/opcodes.hpp"
 #include "../../assembler/demi_assembler.hpp"
 #include "../../config.hpp"
 #include <algorithm>
@@ -26,48 +27,50 @@ static bool valid_local_reg(int reg) {
            (reg >= 102 && reg < 134);
 }
 
-// Demi VM opcodes (match opcodes.hpp)
-enum : uint8_t {
-    OP_NOP = 0x00,
-    OP_LOAD_IMM = 0x01,
-    OP_ADD = 0x02,
-    OP_SUB = 0x03,
-    OP_MOV = 0x04,
-    OP_JMP = 0x05,
-    OP_LOAD = 0x06,
-    OP_STORE = 0x07,
-    OP_PUSH = 0x08,
-    OP_POP = 0x09,
-    OP_CMP = 0x0A,
-    OP_JZ = 0x0B,
-    OP_JNZ = 0x0C,
-    OP_JS = 0x0D,
-    OP_JNS = 0x0E,
-    OP_JC = 0x0F,
-    OP_JNC = 0x22,
-    OP_JG = 0x25,
-    OP_JL = 0x26,
-    OP_JGE = 0x27,
-    OP_JLE = 0x28,
-    OP_CALL = 0x1A,
-    OP_RET = 0x1B,
-    OP_MUL = 0x10,
-    OP_DIV = 0x11,
-    OP_MOD = 0x29,
-    OP_SUB64 = 0x51,
-    OP_ADD64 = 0x50,
-    OP_INC = 0x12,
-    OP_DEC = 0x13,
-    OP_AND = 0x14,
-    OP_OR = 0x15,
-    OP_XOR = 0x16,
-    OP_NOT = 0x17,
-    OP_SHL = 0x18,
-    OP_SHR = 0x19,
-    OP_LEA_RODATA = 0xDE,  // native-only: reg ← &rodata[imm32]
-    OP_WIDE = 0xDF,        // prefix: next LOAD/STORE/LOADR/STORER/SWAP is a dword access
-    OP_HALT = 0xFF,
-};
+// VM opcode constants: aliases into the single ISA table
+// (src/isa/opcodes.hpp). Kept as OP_-prefixed names so emission sites
+// stay unchanged; the values live only in demi::isa now.
+namespace {
+constexpr uint8_t OP_NOP = static_cast<uint8_t>(demi::isa::Opcode::NOP);
+constexpr uint8_t OP_LOAD_IMM = static_cast<uint8_t>(demi::isa::Opcode::LOAD_IMM);
+constexpr uint8_t OP_ADD = static_cast<uint8_t>(demi::isa::Opcode::ADD);
+constexpr uint8_t OP_SUB = static_cast<uint8_t>(demi::isa::Opcode::SUB);
+constexpr uint8_t OP_MOV = static_cast<uint8_t>(demi::isa::Opcode::MOV);
+constexpr uint8_t OP_JMP = static_cast<uint8_t>(demi::isa::Opcode::JMP);
+constexpr uint8_t OP_LOAD = static_cast<uint8_t>(demi::isa::Opcode::LOAD);
+constexpr uint8_t OP_STORE = static_cast<uint8_t>(demi::isa::Opcode::STORE);
+constexpr uint8_t OP_PUSH = static_cast<uint8_t>(demi::isa::Opcode::PUSH);
+constexpr uint8_t OP_POP = static_cast<uint8_t>(demi::isa::Opcode::POP);
+constexpr uint8_t OP_CMP = static_cast<uint8_t>(demi::isa::Opcode::CMP);
+constexpr uint8_t OP_JZ = static_cast<uint8_t>(demi::isa::Opcode::JZ);
+constexpr uint8_t OP_JNZ = static_cast<uint8_t>(demi::isa::Opcode::JNZ);
+constexpr uint8_t OP_JS = static_cast<uint8_t>(demi::isa::Opcode::JS);
+constexpr uint8_t OP_JNS = static_cast<uint8_t>(demi::isa::Opcode::JNS);
+constexpr uint8_t OP_JC = static_cast<uint8_t>(demi::isa::Opcode::JC);
+constexpr uint8_t OP_JNC = static_cast<uint8_t>(demi::isa::Opcode::JNC);
+constexpr uint8_t OP_JG = static_cast<uint8_t>(demi::isa::Opcode::JG);
+constexpr uint8_t OP_JL = static_cast<uint8_t>(demi::isa::Opcode::JL);
+constexpr uint8_t OP_JGE = static_cast<uint8_t>(demi::isa::Opcode::JGE);
+constexpr uint8_t OP_JLE = static_cast<uint8_t>(demi::isa::Opcode::JLE);
+constexpr uint8_t OP_CALL = static_cast<uint8_t>(demi::isa::Opcode::CALL);
+constexpr uint8_t OP_RET = static_cast<uint8_t>(demi::isa::Opcode::RET);
+constexpr uint8_t OP_MUL = static_cast<uint8_t>(demi::isa::Opcode::MUL);
+constexpr uint8_t OP_DIV = static_cast<uint8_t>(demi::isa::Opcode::DIV);
+constexpr uint8_t OP_MOD = static_cast<uint8_t>(demi::isa::Opcode::MOD);
+constexpr uint8_t OP_SUB64 = static_cast<uint8_t>(demi::isa::Opcode::SUB64);
+constexpr uint8_t OP_ADD64 = static_cast<uint8_t>(demi::isa::Opcode::ADD64);
+constexpr uint8_t OP_INC = static_cast<uint8_t>(demi::isa::Opcode::INC);
+constexpr uint8_t OP_DEC = static_cast<uint8_t>(demi::isa::Opcode::DEC);
+constexpr uint8_t OP_AND = static_cast<uint8_t>(demi::isa::Opcode::AND);
+constexpr uint8_t OP_OR = static_cast<uint8_t>(demi::isa::Opcode::OR);
+constexpr uint8_t OP_XOR = static_cast<uint8_t>(demi::isa::Opcode::XOR);
+constexpr uint8_t OP_NOT = static_cast<uint8_t>(demi::isa::Opcode::NOT);
+constexpr uint8_t OP_SHL = static_cast<uint8_t>(demi::isa::Opcode::SHL);
+constexpr uint8_t OP_SHR = static_cast<uint8_t>(demi::isa::Opcode::SHR);
+constexpr uint8_t OP_LEA_RODATA = static_cast<uint8_t>(demi::isa::Opcode::LEA_RODATA);
+constexpr uint8_t OP_WIDE = static_cast<uint8_t>(demi::isa::Opcode::WIDE);
+constexpr uint8_t OP_HALT = static_cast<uint8_t>(demi::isa::Opcode::HALT);
+} // namespace
 
 IRGenerator::IRGenerator() {}
 
