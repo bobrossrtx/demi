@@ -1631,7 +1631,12 @@ void DISAToX86Compiler::translate_mov(uint8_t dst_reg, uint8_t src_reg) {
 void DISAToX86Compiler::translate_cmp(uint8_t reg1, uint8_t reg2) {
     X86Register r2 = get_loaded_physical(reg2);
     X86Register r1 = get_loaded_physical(reg1);
-    encoder.emit_cmp_reg_reg(r1, r2);
+    // 32-bit CMP: the VM's handle_cmp masks the subtraction to 32 bits and
+    // derives ZERO/SIGN/CARRY from the 32-bit result - CMP r32 reproduces
+    // those flag semantics exactly. The 64-bit CMP made signed comparisons
+    // of i32 values >= 2^31 (negative i32 held zero-extended) invert: e.g.
+    // `let big = 4294967243; if big > 100` was TRUE natively, FALSE on the VM.
+    encoder.emit_cmp_reg_reg32(r1, r2);
 }
 
 void DISAToX86Compiler::translate_inc(uint8_t reg) {

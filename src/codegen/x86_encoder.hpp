@@ -49,6 +49,8 @@ public:
     void emit_sub_reg_reg(X86Register dst, X86Register src);
     void emit_sub_reg_reg32(X86Register dst, X86Register src);
     void emit_cmp_reg_reg(X86Register left, X86Register right);
+    // 32-bit CMP (REX.W = 0): flag semantics match the VM's masked CMP.
+    void emit_cmp_reg_reg32(X86Register left, X86Register right);
 
     // One-operand arithmetic (unsigned)
     void emit_inc_reg(X86Register reg);

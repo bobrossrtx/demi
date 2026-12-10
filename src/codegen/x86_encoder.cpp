@@ -118,6 +118,15 @@ void X86Encoder::emit_cmp_reg_reg(X86Register left, X86Register right) {
     emit_modrm(0b11, reg_to_modrm(right), reg_to_modrm(left));
 }
 
+// CMP r32, r32 (REX.W = 0): flags from a 32-bit subtraction - ZERO, SIGN
+// (bit 31), and CARRY (unsigned borrow) then match the VM's handle_cmp
+// exactly (masked result, bit-31 sign, uint32 borrow).
+void X86Encoder::emit_cmp_reg_reg32(X86Register left, X86Register right) {
+    emit_rex32_if_needed(right, left);
+    code_buffer.push_back(0x39);   // CMP r/m32, r32
+    emit_modrm(0b11, reg_to_modrm(right), reg_to_modrm(left));
+}
+
 // MOV reg, imm32 (sign-extended to 64-bit)
 void X86Encoder::emit_mov_reg_imm32(X86Register dst, int32_t imm) {
     emit_rex(true, false, false, static_cast<uint8_t>(dst) >= 8);
