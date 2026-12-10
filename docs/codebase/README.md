@@ -30,7 +30,7 @@ DemiEngine is organized into clearly defined modules, each with comprehensive do
 
 - Entry point and system initialization
 - Command-line argument parsing with validation
-- Execution mode management (hex, assembly, testing, REPL)
+- Execution mode management (hex, assembly, testing; the REPL is unavailable in v0.1.0)
 - Integration of all subsystems
 
 ### [🧠 CPU Core System (`engine/cpu.*`)](modules/cpu.md)

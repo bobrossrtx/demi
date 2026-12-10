@@ -71,7 +71,7 @@ Execution Options:
   -W                    -w      Enable assembler warnings (default: on)
   --Werror                      Treat warnings as errors
   --shared                      Generate shared library (.so) instead of executable
-  --interactive         -i      Start interactive REPL (Demi language)
+  --interactive         -i      Start interactive REPL (unavailable in v0.1.0)
   --entry-point         -e      Specify entry point symbol (default: _start)
   --architecture        -arch   Set CPU architecture (x86, x64, auto)
   --max-steps                   Set instruction budget for execution (0 = unlimited; default: 1000000000)

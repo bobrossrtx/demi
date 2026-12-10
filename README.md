@@ -67,12 +67,12 @@ pub fn main() -> i32 {
 }
 ```
 
-Run it in the VM with `-A`, compile it natively with `-o`, or explore it in the REPL with `-i`. `sys.*` and `array.*` intrinsics need no include; everything else comes from the stdlib via `#include` (console, file, fs, math, memory, text, net, crypto, gfx).
+Run it in the VM with `-A` or compile it natively with `-o`. `sys.*` and `array.*` intrinsics need no include; everything else comes from the stdlib via `#include` (console, file, fs, math, memory, text, net, crypto, gfx).
 
 ## What's inside
 
 - **Virtual machine**: 138 registers, 256 defined opcodes (222 dispatchable - see `--version` and [OPCODE_STATUS.md](docs/reference/OPCODE_STATUS.md)), device I/O system, sandbox with VFS jail and virtual disk
-- **Demi language frontend**: lexer, parser, semantic analysis, codegen, REPL, exceptions (`throw`/`try`/`catch`), namespaces and classes
+- **Demi language frontend**: lexer, parser, semantic analysis, codegen, exceptions (`throw`/`try`/`catch`), namespaces and classes (the interactive REPL is unavailable in v0.1.0)
 - **DASM cross-assembler**: one `.asm` source targets VM bytecode, x86-32 ELF, or x86-64 ELF - with DWARF debug info ([details](docs/usage/DASM.md))
 - **Native codegen**: bytecode to standalone x86-64 ELF with the stdlib linked in directly
 - **Standard library**: 8 namespaces (io, fs, math, memory, text, net, crypto, gfx), written in Demi's own assembly

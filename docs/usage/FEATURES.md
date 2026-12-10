@@ -695,7 +695,7 @@ DemiEngine provides comprehensive error handling with categorized error codes:
 - Assembly toolchain (lexer, parser, assembler) with test support
 - Step debugger
 - DASM native x86/x64 code generation with ELF output
-- Demi language frontend with REPL and native compilation
+- Demi language frontend with native compilation (the interactive REPL is unavailable in v0.1.0)
 
 ### Planned
 

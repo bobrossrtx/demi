@@ -105,7 +105,7 @@ docs/
 
 - Backend: 138 registers, 222 dispatchable opcodes (256 defined), SSE, FPU, and custom SIMD dispatched; AVX-packed and MMX families defined but not yet dispatched
 - Native codegen: x86/x64 ELF output functional for arithmetic, control flow, memory, INT 0x80 I/O bridging, and x87 FPU operations
-- Demi language: Frontend working (REPL and native compilation), under active development
+- Demi language: Frontend working (native compilation; the interactive REPL is unavailable in v0.1.0), under active development
 
 ## External Resources
 

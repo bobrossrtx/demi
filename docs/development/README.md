@@ -46,7 +46,7 @@ on top of the working language frontend
 2. Assembly language expansion (SIMD, FPU, SSE)
 3. DASM x86/x64 cross-assembler with ELF output
 4. Native code generation (VM bytecode → x86-64 executables)
-5. Demi language frontend: REPL (`-i`) and native compilation (`-o`)
+5. Demi language frontend: native compilation (`-o`; the REPL (`-i`) is unavailable in v0.1.0)
 
 ### Remaining
 

@@ -121,13 +121,22 @@ deferred below -- nothing in between. Ordered by severity.
       can read/write engine-owned fds (bytecode file, log, device fds).
       Align read/write/close on one fd-policy predicate.
 
-- [ ] 🟠 **G6. REPL: unavailable in v0.1.0** (maintainer decision) --
-      keep the flag registered (main.cpp:1094) but print "The REPL is not
-      available in v0.1.0" and exit non-zero instead of reaching run_repl()
-      (main.cpp:1748-1749). Remove REPL mentions from README/FEATURES.
-      Known REPL bugs (import dropping parser.cpp:143-148; typo-poisoning +
-      whole-program re-execution repl.cpp:231-283) are deferred WITH the
-      feature, not left as surprise bugs. §6b stays deferred.
+- [x] ✅ **G6. REPL: unavailable in v0.1.0** (maintainer decision) -- DONE
+      2026-12-10. The `-i`/`--interactive` flag stays registered (help text
+      says "unavailable in v0.1.0") but invoking it prints "The REPL is not
+      available in v0.1.0." to stderr and exits 1 instead of reaching
+      run_repl() (which is now unreachable; src/repl.cpp stays in the tree
+      dormant). REPL mentions removed from README (quickstart + features
+      list), docs/usage/FEATURES.md, docs/usage/README.md flag table,
+      docs/README.md and docs/development/README.md status lines.
+      Known REPL bugs deferred WITH the feature, not left as surprise
+      bugs: (1) `import` statements dropped by Parser::parse_import
+      (src/language/parser/parser.cpp:143-148 -- imports are recorded on
+      the module but never resolved before execution); (2) typo-poisoning
+      + whole-program re-execution in the REPL input loop
+      (src/repl.cpp:231-283 -- every line is appended to one growing
+      program and re-run from the top). Fixed when the REPL returns;
+      section 6b stays deferred.
 
 - [ ] 🟠 **G7. Provable performance numbers** (maintainer decision:
       accurate and provable, or not printed) --

@@ -1096,7 +1096,7 @@ public:
 
         // Memory dump argument
         parser.add_bool_arg("memdump", "--memdump", "-m", "Print memory dump after execution", "Debugging", [this](bool value) { Config::memdump = value; });
-        parser.add_bool_arg("interactive", "--interactive", "-i", "Start interactive REPL (Demi language)", "Execution", [this](bool value) { Config::interactive = value; });
+        parser.add_bool_arg("interactive", "--interactive", "-i", "Start interactive REPL (unavailable in v0.1.0)", "Execution", [this](bool value) { Config::interactive = value; });
         parser.add_bool_arg("debug_step", "--debug-step", "-ds", "Run with step-through debugger", "Debugging", [this](bool value) { Config::debug_step = value; });
         parser.add_bool_arg("debug_cli", "--debug-cli", "-dc", "Run with interactive GDB-style CLI debugger (breakpoints, step, inspect)", "Debugging", [this](bool value) { Config::debug_cli = value; });
 
@@ -1755,7 +1755,12 @@ public:
                 return;
             }
         } else if (Config::interactive) {
-            run_repl();
+            // G6 (maintainer decision): the REPL is unavailable in
+            // v0.1.0. Known defects (import dropping in Parser::parse_import,
+            // typo-poisoning + whole-program re-execution in the REPL loop)
+            // are deferred with the feature -- see TODO.md section 6b.
+            std::cerr << "The REPL is not available in v0.1.0." << std::endl;
+            had_failure_ = true;
             return;
         } else {
             // No file specified, show help
