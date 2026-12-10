@@ -1098,59 +1098,13 @@ void dispatch_opcode_inlined_fallback(CPU& cpu, const std::vector<uint8_t>& prog
             
             // Inlined DEBUG
             case 0x42: {
-                #ifndef NDEBUG
-                if (__builtin_expect(pc + 2 >= program.size(), 0)) {
-                    running = false;
-                    break;
-                }
-                #endif
-                
-                uint8_t sub_opcode = program[pc + 1];
-                uint32_t next_pc = pc + 2;
-                
-                if (sub_opcode == 0) { // PRINT
-                    uint8_t type = program[pc + 2];
-                    if (type == 1) { // String
-                        uint8_t len = program[pc + 3];
-                        std::string s;
-                        for (int i = 0; i < len; ++i) s += (char)program[pc + 4 + i];
-                        std::cout << s << std::endl;
-                        next_pc = pc + 4 + len;
-                    } else if (type == 0) { // Register
-                        uint8_t reg = program[pc + 3];
-                        std::cout << cpu.get_registers()[reg] << std::endl;
-                        next_pc = pc + 4;
-                    }
-                } else if (sub_opcode == 1) { // BREAK
-                    std::cout << "BREAKPOINT at 0x" << std::hex << pc << std::dec << std::endl;
-                } else if (sub_opcode == 2) { // DUMP
-                    cpu.print_state("DUMP");
-                } else if (sub_opcode == 3) { // MEMDUMP
-                    uint32_t start = 0;
-                    start |= (uint32_t)program[pc + 2];
-                    start |= (uint32_t)program[pc + 3] << 8;
-                    start |= (uint32_t)program[pc + 4] << 16;
-                    start |= (uint32_t)program[pc + 5] << 24;
-                    
-                    uint32_t len = 0;
-                    len |= (uint32_t)program[pc + 6];
-                    len |= (uint32_t)program[pc + 7] << 8;
-                    len |= (uint32_t)program[pc + 8] << 16;
-                    len |= (uint32_t)program[pc + 9] << 24;
-                    
-                    cpu.print_memory(start, start + len);
-                    next_pc = pc + 10;
-                } else if (sub_opcode == 4) { // TRACE
-                    uint8_t val = program[pc + 2];
-                    if (val == 2) {
-                        Config::debug = !Config::debug;
-                    } else {
-                        Config::debug = (val != 0);
-                    }
-                    next_pc = pc + 3;
-                }
-                
-                cpu.set_pc(next_pc);
+                // 0x42 is the exception family (THROW/TRY_PUSH/TRY_POP) -
+                // delegate to the consolidated dispatcher's authoritative
+                // handler, exactly like the computed-goto path's op_debug.
+                // (The debug-directive semantics this block used to duplicate
+                // silently swallowed THROW under sanitizer builds.)
+                extern void handle_exception_family(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
+                handle_exception_family(cpu, program, running);
                 break;
             }
 
