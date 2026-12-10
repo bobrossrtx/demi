@@ -34,7 +34,7 @@ timed runs):
 | lang_while      |  499.43 |     0.78 | 0.50 |    644.3x |    1.55x |
 | lang_calls      |  205.97 |     0.67 | 0.53 |    308.6x |    1.27x |
 
-Read: native Demi compilation delivers **179-2164x** over the VM and
+Read: native Demi compilation delivers **156-2164x** over the VM and
 lands within **1.25-2.3x** of gcc -O2 on the same algorithms - a
 hand-rolled compiler built from this repo's own assembler.
 
