@@ -12,7 +12,7 @@ _Complete custom toolchain for the Demi programming language - the Vim of progra
 
 Infinitely customizable: every aspect configurable to match your exact needs. Just as Vim lets you tailor your editor to perfection, Demi lets you customize syntax, semantics, behavior, and tooling on a per-project basis.
 
-DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 138 registers, 256 defined opcodes (163 dispatchable at runtime — see `./bin/demi-engine-debug --version` and `docs/reference/OPCODE_STATUS.md`), and a combined suite of 415 unit tests and 588 assembly tests with 0 failures (17 intentionally skipped without `--sandbox`: 14 sandbox/vdisk tests + 3 `.skip` markers; 585/588 with `--sandbox`), DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
+DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 138 registers, 256 defined opcodes (222 dispatchable at runtime — see `./bin/demi-engine-debug --version` and `docs/reference/OPCODE_STATUS.md`), and a combined suite of 415 unit tests and 588 assembly tests with 0 failures (17 intentionally skipped without `--sandbox`: 14 sandbox/vdisk tests + 3 `.skip` markers; 585/588 with `--sandbox`), DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
 
 ---
 
@@ -31,14 +31,14 @@ DemiEngine serves as the foundation for the **Demi programming language**. The p
 
 | kernel | VM | native | C (gcc -O2) | VM/native | native/C |
 |---|---:|---:|---:|---:|---:|
-| recursive fib(20) | 502 ms | 1.40 ms | 0.82 ms | 359x | 1.70x |
-| 16x16 matmul | 197 ms | 1.17 ms | 0.53 ms | 168x | 2.20x |
-| mandelbrot (fixed-point) | 2941 ms | 1.50 ms | 0.64 ms | 1964x | 2.33x |
-| bubble sort 64 | 99 ms | 0.57 ms | 0.49 ms | 172x | 1.16x |
-| primes < 2000 | 339 ms | 0.74 ms | 0.51 ms | 459x | 1.46x |
-| collatz 1..500 | 451 ms | 0.82 ms | 0.55 ms | 551x | 1.48x |
-| nested while loops | 494 ms | 0.76 ms | 0.54 ms | 654x | 1.41x |
-| 7000 calls | 210 ms | 0.64 ms | 0.51 ms | 331x | 1.25x |
+| recursive fib(20) | 518 ms | 0.86 ms | 0.55 ms | 604x | 1.55x |
+| 16x16 matmul | 211 ms | 1.35 ms | 0.56 ms | 156x | 2.42x |
+| mandelbrot (fixed-point) | 3295 ms | 1.52 ms | 0.63 ms | 2164x | 2.42x |
+| bubble sort 64 | 100 ms | 0.56 ms | 0.52 ms | 179x | 1.07x |
+| primes < 2000 | 335 ms | 0.72 ms | 0.48 ms | 465x | 1.49x |
+| collatz 1..500 | 465 ms | 0.82 ms | 0.54 ms | 569x | 1.51x |
+| nested while loops | 499 ms | 0.78 ms | 0.50 ms | 644x | 1.55x |
+| 7000 calls | 206 ms | 0.67 ms | 0.53 ms | 309x | 1.27x |
 
 Native compilation runs the same Demi source **172-1964x faster than the
 VM** and within **1.25-2.3x of gcc -O2** on identical algorithms. Native
@@ -255,7 +255,7 @@ DB, `.dw`, `.dd`, `.dq`, `.string`/`.asciz`, `.resb`/`.zero`/`.bss`, `.align`
 ### 🖥️ **Advanced Virtual Machine**
 
 - **138-Register Architecture**: Comprehensive register set with x86-64 style registers
-- **Opcode Instruction Set**: Arithmetic, logic, memory, I/O, control flow, SIMD, SSE, FPU, and 64-bit extensions (256 defined, 163 dispatchable; see `--version`)
+- **Opcode Instruction Set**: Arithmetic, logic, memory, I/O, control flow, SIMD, SSE, FPU, and 64-bit extensions (256 defined, 222 dispatchable; see `--version`)
 - **Custom SIMD Operations**: 8 fundamental vector instructions for parallel computation (VADD, VMUL, VDOT, VMAX, etc.)
 - **SSE/SSE2 Operations**: 26 packed single/double floating-point operations (MOVAPS-CMPPD)
 - **FPU Arithmetic Operations**: 23 floating-point instructions (FADD, FSIN, FSQRT, etc.) with full mathematical support
@@ -338,7 +338,7 @@ DB, `.dw`, `.dd`, `.dq`, `.string`/`.asciz`, `.resb`/`.zero`/`.bss`, `.align`
 
 | Component           | Status      | Description                                      |
 | ------------------- | ----------- | ------------------------------------------------ |
-| **CPU Engine**      | ✅ Complete | 138 registers, 256 defined opcodes (163 dispatchable) |
+| **CPU Engine**      | ✅ Complete | 138 registers, 256 defined opcodes (222 dispatchable) |
 | **Memory System**   | ✅ Complete | 1MB default, up to 4GB per process (64-bit addressing) |
 | **Device Manager**  | ✅ Complete | Console, Counter, Serial, File, RAM Disk, Timer, Gfx Display |
 | **Assembly Tools**  | ✅ Complete | Full lexer → parser → assembler pipeline         |
@@ -426,7 +426,7 @@ benchmarks/      # 132 .asm benchmarks + 24 .dem benchmarks
 
 ### Current Capabilities and Limitations
 
-**Fully Implemented** (163 dispatchable opcodes per `--version`):
+**Fully Implemented** (222 dispatchable opcodes per `--version`):
 
 - ✅ Core arithmetic: ADD, SUB, MUL, DIV, INC, DEC, MOD
 - ✅ Bitwise logic: AND, OR, XOR, NOT, SHL, SHR
@@ -444,11 +444,13 @@ benchmarks/      # 132 .asm benchmarks + 24 .dem benchmarks
 - ✅ Interrupts: INT, IRET, CLI, STI
 - ✅ DB, HALT, NOP
 
-**Not Yet Dispatchable** (93 defined opcodes the VM rejects at runtime — see `docs/reference/OPCODE_STATUS.md`):
+**Not Yet Dispatchable** (34 defined opcodes the VM rejects at runtime — see `docs/reference/OPCODE_STATUS.md`):
 
-- ⚠️ All AVX (0xC0-0xDF range) and MMX (0xE0-0xEA) ops — handlers registered, dispatcher unreachable
-- ⚠️ MODEFLAG (0x73)
-- ⚠️ x86 fill-ins the assembler accepts but the VM rejects: BT family, CMPXCHG, XADD, SAL/SAR, SBB, IDIV/IMUL, MOVSX/MOVZX, XCHG, BSWAP, CMOV family, string ops, SETcc — native compilation (`-o`) supports these
+- ⚠️ AVX packed family (20): VADDPS-class two/three-operand vector ops (0xC0-0xDD range, excluding INT/IRET/custom SIMD)
+- ⚠️ MMX family (11): MOVQ, PADDB..PCMPEQD, EMMS (0xE0-0xEA)
+- ⚠️ ENTER (0x2E), REP (0x2F), MODEFLAG (0x73)
+
+None are reachable from the Demi language, and native compilation (`-o`) emits real x86 for the corresponding mnemonics. The SETcc, CMOV, BT, and string-op families listed as missing in older documents dispatch since the December 2026 dispatcher consolidation.
 
 ---
 
@@ -631,7 +633,7 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 | Metric                 | Current Status       | Target                |
 | ---------------------- | -------------------- | --------------------- |
 | **Core Backend**       | ✅ Complete          | ✅ Complete           |
-| **Opcode Implementation** | 🚧 163/256 (64%)  | 256/256               |
+| **Opcode Implementation** | 🚧 222/256 (87%)  | 256/256               |
 | **Tests**              | ✅ 0 failing (415 unit + 588 asm) | Full coverage  |
 | **Native Codegen**     | ✅ Working (x86/x64 ELF) | Broader coverage  |
 | **Demi Language**      | 🚧 Frontend working  | Full language         |

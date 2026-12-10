@@ -1952,11 +1952,11 @@ All packed double operations (MOVAPD, MOVUPD, ADDPD, SUBPD, MULPD, DIVPD, SQRTPD
 
 ## Conclusion
 
-The DemiEngine has **163 dispatchable opcodes** (of 256 defined) with a current test coverage of:
-- ✅ 12% fully tested with comprehensive edge cases
-- ⚠️ 51% partially tested with basic functionality
-- ❌ 33% minimally tested
-- 🔴 4% untested
+The DemiEngine has **222 dispatchable opcodes** (of 256 defined; re-measured
+2026-12-10 - see [OPCODE_STATUS.md](OPCODE_STATUS.md) for the live census
+method). The per-opcode coverage percentages above are from the January 2026
+snapshot and are not maintained; the edge-case material itself remains the
+useful part of this document.
 
 ### Test Suite Statistics
 

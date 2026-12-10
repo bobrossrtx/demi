@@ -3,9 +3,9 @@
 > **Last Updated:** December 1, 2026
 > **Project Status:** Demi language expansion — the language frontend (REPL +
 > native compilation), DASM cross-assembler (x86/x64 ELF), and sandboxed
-> embedding C API are functional. VM dispatches 163 of 256 defined opcodes
-> (see `docs/reference/OPCODE_STATUS.md`); remaining AVX/MMX/x86-fill-in
-> handlers are registered but not yet on the dispatch path.
+> embedding C API are functional. VM dispatches 222 of 256 defined opcodes
+> (see `docs/reference/OPCODE_STATUS.md`); the remaining 34 are the
+> AVX-packed and MMX families plus ENTER/REP/MODEFLAG.
 
 > **Note:** the phase sections below are historical records with their
 > original dates and counts; test/opcode numbers in them are not maintained.
@@ -38,7 +38,7 @@ The DASM assembler now supports three backends from the same source:
 
 ## Project Overview
 
-DemiEngine is the backend for **Demi**, a programmable language with customizable syntax and execution models. The core infrastructure is complete (138 registers, 163 dispatchable opcodes of 256 defined including 8 custom SIMD operations, 26 SSE operations, and 23 FPU operations; 415 unit + 583 assembly tests with 0 failures), and the project has delivered **SIMD vector processing**, **FPU floating-point arithmetic**, **structured error handling**, **mode-aware architecture support (x86/x64)**, **native code generation**, **a sandboxed embedding C API**, and a **working Demi language frontend**.
+DemiEngine is the backend for **Demi**, a programmable language with customizable syntax and execution models. The core infrastructure is complete (138 registers, 222 dispatchable opcodes of 256 defined including 8 custom SIMD operations, 26 SSE operations, and 23 FPU operations; 415 unit + 588 assembly tests with 0 failures), and the project has delivered **SIMD vector processing**, **FPU floating-point arithmetic**, **structured error handling**, **mode-aware architecture support (x86/x64)**, **native code generation**, **a sandboxed embedding C API**, and a **working Demi language frontend**.
 
 ### Current Status
 
@@ -457,10 +457,10 @@ deepening the surface (demi.toml customization, richer stdlib) — see
 **🏗️ Backend Foundation:**
 
 - 138-register architecture with SIMD/FPU support
-- 163 dispatchable opcodes for language implementation
+- 222 dispatchable opcodes for language implementation
 - Assembler: lexer, parser, assembler toolchain
 - Structured error system for language error reporting
-- 415 unit + 583 assembly tests validating the backend
+- 415 unit + 588 assembly tests validating the backend
 
 **Design Principles:**
 
@@ -617,7 +617,6 @@ parallelism_model = "data_parallel" # task_parallel, data_parallel, actor
 optimization_level = "balanced"   # none, speed, size, balanced
 inlining_threshold = 100          # Function inlining limits
 tail_call_optimization = true     # Enable TCO
-branch_prediction = "adaptive"    # static, adaptive, profile_guided
 instruction_scheduling = true     # Reorder for performance
 
 [runtime.io]

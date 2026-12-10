@@ -37,7 +37,7 @@ DemiEngine is organized into clearly defined modules, each with comprehensive do
 
 **Virtual processor implementation and execution engine**
 
-- Complete instruction set architecture (163 dispatchable opcodes of 256 defined)
+- Complete instruction set architecture (222 dispatchable opcodes of 256 defined)
 - Extended register system (138 registers including XMM and x87 stack)
 - Memory management with 1MB default memory
 - Flag system for conditional operations and status tracking

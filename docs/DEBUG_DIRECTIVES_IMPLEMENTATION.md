@@ -1,5 +1,12 @@
 # Debug Directives Implementation Summary
 
+> **Historical document (pre-exception-family).** The implementation described
+> here encoded debug directives to opcode 0x42; that opcode has since been
+> repurposed as the exception family (THROW/TRY_PUSH/TRY_POP), and the
+> assembler's debug-directive migration to a different opcode is tracked in
+> TODO.md. Debug directives currently misfire in VM-mode programs. For
+> current behavior see `docs/reference/OPCODE_STATUS.md`.
+
 ## Overview
 
 Successfully implemented 14 debug directives for the Demi VM/assembler system. All directives only produce output when the `-d` (debug) flag is used.

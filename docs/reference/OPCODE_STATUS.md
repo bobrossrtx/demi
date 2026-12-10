@@ -1,51 +1,50 @@
 # DemiEngine Opcode Implementation Status
 
-**Last Updated:** December 1, 2026  
-**Total Opcodes Defined:** 256  
-**Total Opcodes Dispatchable:** 163 (measured: every byte value executed; anything that raises "Invalid opcode" does not dispatch)  
-**Total Opcodes Registered:** 226 handlers in the opcode registry — 58 of them are unreachable through the active dispatcher chain (AVX, MMX, string ops, SETcc, BT family, CMOV family)  
-**Total Opcodes Reserved:** 0 (all byte values assigned; 0xDE=LEA_RODATA, 0xDF=WIDE)  
+**Last Updated:** December 10, 2026
+**Total Opcodes Defined:** 256 (every byte value 0x00-0xFF is assigned; 0xDE = LEA_RODATA, 0xDF = WIDE)
+**Total Opcodes Dispatchable:** 222 - measured two ways with identical results: static analysis of the dispatch table in `opcode_dispatcher_inlined.cpp`, and a live census executing every byte value via `--hex` under the sandbox. Anything that raises "Invalid opcode" does not dispatch.
+**Re-measure:** `python3 scripts/opcode_census.py` prints the count and the ready-to-paste constant.
+**Not Dispatchable:** 34 (see "Non-Dispatching Opcodes" below)
+**Test Coverage:** 415 unit tests passing; 588 assembly tests (585 with `--sandbox`, 3 intentional `.skip`). Run the runners for live counts.
 
----
+## Dispatch Summary
 
-## Table of Contents
+| Family | Range | Dispatchable | Notes |
+|---|---|---|---|
+| Basic operations, jumps, stack | 0x00-0x2F | all except ENTER (0x2E), REP (0x2F) | core ISA, fully covered by unit + asm tests |
+| Memory/IO + data | 0x30-0x44 | all except MODEFLAG (0x73) | |
+| 64-bit ops (ADD64..MOD64) | 0x50-0x5F | all | |
+| Extended register ops | 0x60-0x6F | all | MOVEX..POPEX |
+| Mode control | 0x70-0x7F | all except MODEFLAG (0x73) | |
+| SSE packed single/double | 0x80-0x99 | all | dispatch to handlers; XMM operands are VM register indices |
+| String ops | 0x9A-0x9F | all | MOVSB..STOSD |
+| FPU | 0xA0-0xB6 | all | FLD..FUCOMPP |
+| String + bit ops | 0xB7-0xBF | all | LODSB..LODSD, BT family, CMPXCHG, XADD |
+| AVX packed (VADDPS-class) | 0xC0-0xDD (excl. INT/IRET/VADD-class) | 0 of 20 | dead dispatch slots - no handler behind them |
+| Custom SIMD vector ops | 0xD4-0xDB | all | VADD, VMUL, VDOT, VMAX, VBROADCAST, VCMPGT, PACKB, UNPACKB |
+| Native-image support | 0xDE-0xDF | all | LEA_RODATA (native only), WIDE prefix |
+| MMX | 0xE0-0xEA | 0 of 11 | dead dispatch slots |
+| SETcc + x86 fill-ins | 0xEB-0xFE | all | SETZ..SETLE, XCHG, BSWAP, MOVSX, MOVZX, CMOVA/BE |
+| HALT | 0xFF | yes | |
 
-1. [Implementation Summary](#implementation-summary)
-2. [Implemented Opcodes by Category](#implemented-opcodes-by-category)
-3. [Unimplemented Opcodes](#unimplemented-opcodes)
-4. [Opcode Roadmap](#opcode-roadmap)
+The 34 non-dispatching values: ENTER (0x2E), REP (0x2F), MODEFLAG (0x73), the
+AVX packed family (0xC0-0xCC, 0xCE, 0xD0-0xD3, 0xDC, 0xDD), and MMX
+(0xE0-0xEA). Their dispatch slots route to the generic handler, but no
+switch case or consolidated-dispatcher case exists behind them, so they end
+as "Invalid opcode". None of them is reachable from the Demi language (the
+frontend emits only the 32-bit integer family, strings, and arrays), and
+native compilation (`-o`) emits real x86 for the corresponding mnemonics.
 
----
+## Architecture Note
 
-## Implementation Summary
-
-### Current Status (November 2026)
-
-| Category | Defined | Dispatchable | Not Dispatchable | Completion % |
-|----------|---------|-------------|------------------|--------------|
-| **Basic Operations** | 48 (0x00-0x2F) | 48 | 0 | 100% |
-| **Memory/IO + Data** | 20 (0x30-0x44) | 20 | 0 | 100% |
-| **64-bit Operations** | 16 | 16 | 0 | 100% |
-| **Extended Register Ops** | 10 | 10 (MOVEX, ADDEX, SUBEX, MULEX, DIVEX, CMPEX, LOADEX, STOREX, PUSHEX, POPEX) | 0 | 100% |
-| **CMOV family** | 16 | 0 (handlers registered, not dispatched) | 16 | 0% |
-| **CPU Mode Control** | 4 | 3 (MODEFLAG raises Invalid opcode) | 1 | 75% |
-| **SSE Operations** | 26 | 26 | 0 | 100% |
-| **String ops (MOVSB..)** | 6 | 0 | 6 | 0% |
-| **Bit tests / SETcc / misc x86** | ~20 | 0 (BT/BTS/BTR/BTC/CMPXCHG/XADD/SAL/SAR/SBB/IDIV/IMUL, SETcc 0xEB-0xF6, XCHG, BSWAP, MOVSX, MOVZX, CMOVA/BE) | ~20 | 0% |
-| **FPU Operations** | 23 | 23 | 0 | 100% |
-| **AVX Operations** | 23 | 0 (handlers registered, not dispatched) | 23 | 0% |
-| **SIMD Vector Ops** | 8 | 8 | 0 | 100% |
-| **MMX Operations** | 11 | 0 (handlers registered, not dispatched) | 11 | 0% |
-| **System** | INT, IRET, SYSCALL, SYSENTER, CPUID, RDTSC, DEBUG(exception family), WIDE, LEA_RODATA | 9 | 0 | 100% |
-| **TOTAL** | **256** | **163** | **93** | **64%** |
-
-### Test Coverage
-
-- **Unit Tests:** 415 passing (`./bin/demi-engine-debug -t`)
-- **Assembly Tests:** 580 passing / 583 total (3 intentionally skipped; run the runner for live counts)
-- **Coverage:** every dispatchable opcode category has test coverage
-
----
+There is exactly one active dispatcher: the inlined computed-goto dispatcher
+in `opcode_dispatcher_inlined.cpp` (`CPU::execute` and `CPU::step` both route
+through it; the predictive, threaded, and unified dispatchers were removed in
+December 2026). Slots assigned `&&op_handler` fall through to the per-opcode
+switch and then to the consolidated dispatcher in
+`opcodes_consolidated.cpp`; a slot whose opcode appears in neither raises
+"Invalid opcode". The former OpcodeRegistry was deleted with the dispatchers
+that consumed it.
 
 ## Implemented Opcodes by Category
 
@@ -169,7 +168,7 @@ unlike the 3-byte form of the arithmetic 64-bit ops — see `src/engine/opcodes/
 | MODE32 | 0x70 | Switch to 32-bit | ✅ | Enable 32-bit mode |
 | MODE64 | 0x71 | Switch to 64-bit | ✅ | Enable 64-bit mode |
 | MODECMP | 0x72 | Mode Compare | ✅ | Compare current CPU mode |
-| MODEFLAG | 0x73 | Mode Flag | ❌ Registered, not dispatched | Set mode flag in RFLAGS |
+| MODEFLAG | 0x73 | Mode Flag | ❌ No handler behind the dispatch slot | Set mode flag in RFLAGS |
 
 ### SSE Operations (26/26) - 100% Complete ✅
 
@@ -281,132 +280,66 @@ unlike the 3-byte form of the arithmetic 64-bit ops — see `src/engine/opcodes/
 
 ---
 
-## Unimplemented / Non-Dispatching Opcodes
+## Non-Dispatching Opcodes (34)
 
-Every opcode below either has no handler or has a handler that the active
-dispatcher chain never reaches. "Registered, not dispatched" means a handler
-exists in `opcode_registry.cpp` (the registry is used by the unified
-dispatcher, which is compiled but not called — `CPU::execute` calls
-`dispatch_opcode_inlined_optimized`), but the inlined dispatcher falls
-through to the consolidated switch, which does not handle it, so executing
-the byte raises "Invalid opcode".
+These byte values have dispatch slots, but no handler exists behind them:
+executing one raises "Invalid opcode". They are not reachable from the Demi
+language frontend (which emits only the 32-bit integer family, strings, and
+arrays), and native compilation (`-o`) emits real x86 instructions for the
+corresponding mnemonics, so `-o` programs are unaffected.
 
-### AVX (0xC0-0xDF except 0xCD INT / 0xCF IRET / 0xD4-0xDB custom SIMD) 🔜
+### AVX packed family (20) - 0xC0-0xCC, 0xCE, 0xD0-0xD3, 0xDC, 0xDD
 
-Handlers `handle_VADDPS` … `handle_VSQRTPD` are registered (0xC0-0xCC,
-0xCE, 0xD0-0xD1, 0xDC, 0xDD) but never dispatched.
+VADDPS, VSUBPS, VMULPS, VDIVPS, VSQRTPS, VMAXPS, VMINPS, VANDPS, VORPS,
+VXORPS, VADDPD, VSUBPD, VMULPD, VDIVPD, VMINPD, VANDPD, VORPD, VXORPD,
+VMAXPD, VSQRTPD. No handler exists behind their slots (the former registry
+entries were deleted with the registry itself). The custom vector ops in the
+same range (VADD/VMUL/VDOT/VMAX/VBROADCAST/VCMPGT/PACKB/UNPACKB, 0xD4-0xDB)
+do dispatch, as do INT (0xCD) and IRET (0xCF).
 
-**Status**: Registered, not dispatched
-**Use Case**: 256-bit vector operations (AVX)
+### MMX family (11) - 0xE0-0xEA
 
-### MMX (0xE0-0xEA) 🔜
+MOVQ, PADDB, PADDW, PADDD, PSUBB, PSUBW, PSUBD, PCMPEQB, PCMPEQW, PCMPEQD,
+EMMS. No handlers exist. The assembler rejects these mnemonics, so the only
+way to reach them is raw `.byte` emission.
 
-Handlers `handle_MMX_ADD/SUB/MUL/AND/OR/XOR` are registered for 0xE0-0xE5;
-0xE6-0xEA (PSUBD, PCMPEQB/W/D, EMMS) have no handler at all. None dispatch.
+### Stragglers (3)
 
-**Status**: Registered (0xE0-0xE5) / no handler (0xE6-0xEA), none dispatched
-**Use Case**: Multimedia/integer SIMD operations (legacy)
+ENTER (0x2E), REP (0x2F), MODEFLAG (0x73). Slots exist in the inlined
+dispatcher's table, but no handler was ever written for them.
 
-### Extended Register Complete (MOVEX/ADDEX/SUBEX/MULEX/DIVEX/CMPEX/LOADEX/STOREX/PUSHEX/POPEX) ✅
+### DEBUG (0x42) - repurposed ⚠️
 
-**Status**: All 10 dispatch (MULEX/DIVEX/CMPEX/PUSHEX/POPEX landed 2026-12-01;
-MULEX/DIVEX/CMPEX use 3-byte `op reg1 reg2`, PUSHEX/POPEX 2-byte `op reg`).
-
-### MODEFLAG (0x73) 🎯
-
-**Status**: Registered, not dispatched — raises "Invalid opcode 0x73".
-
-### x86 fill-ins registered but not dispatched ⚠️
-
-The assembler accepts these mnemonics (native codegen supports them), but
-the VM does not dispatch their bytecode: `BT` `BTS` `BTR` `BTC`
-`CMPXCHG` `XADD` `SAL` `SAR` `SBB` `IDIV` `IMUL` `MOVSX` `MOVZX` `XCHG`
-`BSWAP`, the `CMOV*` family (16 mnemonics), the string ops `MOVSB/W/D`,
-`STOSB/W/D`, `LODSB/W/D`, and the `SETcc` family (0xEB-0xF6).
-
-**Impact**: programs assembled for the VM that use these mnemonics fail at
-runtime with "Invalid opcode". They work when compiled to native code with
-`-o` (the DASM x86/x64 backends emit real x86). Running them in the VM
-requires hand-registering dispatch entries.
-
-### DEBUG (0x42) — repurposed ⚠️
-
-Opcode 0x42 is now the **exception family** (THROW/TRY_PUSH/TRY_POP) used by
-the Demi language's throw/try/catch. The 14 assembler debug directives
-(`.print`, `.dump`, `.memdump`, …) still emit opcode 0x42 with sub-opcode
-bytes, so using them in VM mode raises
-`THROW: invalid exception object address` instead of performing the debug
-action. Avoid debug directives in VM-mode programs until the assembler emits
-a different opcode for them (native compilation skips them entirely).
+Opcode 0x42 is the **exception family** (THROW/TRY_PUSH/TRY_POP) used by the
+Demi language's throw/try/catch; both dispatch paths delegate it to
+`handle_exception_family`. The assembler's debug directives (`.print`,
+`.dump`, `.memdump`, ...) still encode to 0x42 with sub-opcode bytes, so
+using them in VM mode raises the family's error instead of performing the
+debug action. Avoid debug directives in VM-mode programs until the assembler
+emits a different opcode for them; native compilation skips them entirely.
 
 ## Opcode Roadmap
 
-### Phase 3 — Core completion 🎯 (High priority)
-
-1. Dispatch the five extended-register ops (MULEX, DIVEX, CMPEX, PUSHEX, POPEX)
-   — handlers already exist, only dispatcher cases are missing.
-2. Dispatch MODEFLAG (0x73) — trivial.
-3. Move the AVX and MMX handlers onto the active dispatch path (they exist and
-   are tested at the registry level).
-
-**Estimated effort:** small per-opcode (dispatcher cases + tests)
-
-### Phase 4 — x86 fill-ins 🔜 (Medium priority)
-
-Dispatch the registered-but-unreachable string ops (MOVSB/W/D, STOSB/W/D,
-LODSB/W/D), SETcc family, BT/BTS/BTR/BTC, CMPXCHG, XADD, SAL/SAR, SBB,
-IDIV/IMUL, MOVSX/MOVZX, XCHG, BSWAP, and the CMOV family. All have handlers;
-all need dispatcher wiring plus assembly tests.
-
-### Phase 5 — Future expansion 🌟 (Low priority)
-
-1. AVX-512 operations (512-bit SIMD)
-2. ARM NEON operations (cross-platform)
-3. Custom domain-specific operations
-
----
-
-## Quick Statistics
-
-```
-✅ Dispatchable: 163 opcodes (64%)
-   - Basic (0x00-0x2F): 48 (100%)
-   - Memory/IO/Data (0x30-0x44): 20 (100%)
-   - 64-bit: 16 (100%)
-   - Extended regs: 5 of 10
-   - Mode: 3 of 4
-   - SSE: 26 (100%)
-   - FPU: 23 (100%)
-   - Custom SIMD: 8 (100%)
-   - System (INT/IRET/SYSCALL/.../WIDE/exceptions): 9
-
-❌ Not Dispatchable: 93 opcodes (36%)
-   - AVX: 17 registered handlers unreachable
-   - MMX: 6 registered + 5 undefined, all unreachable
-   - String ops, SETcc, BT family, CMOV family, x86 fill-ins: ~65
-   - MODEFLAG: 1
-
-📊 Test Coverage: 415 unit + 583 assembly (0 failing; 3 skipped by design)
-```
-
-To re-measure the dispatchable count, execute every byte value as
-`OP R0, R1 ... HALT` bytecode via `-H` and count "Invalid opcode" results;
-`src/config.hpp` OPCODES_DISPATCHABLE records the last measurement.
-
----
+1. Wire the three stragglers (ENTER, REP, MODEFLAG) - requires writing their
+   handlers, not just dispatch cases. MODEFLAG is the smallest.
+2. AVX packed family - implement the 20 handlers (256-bit vector semantics)
+   and add assembler operand forms. No current consumer; schedule with the
+   golden-vector differential harness so the new handlers are validated
+   against the native backend.
+3. MMX family - same shape as AVX; lower value (legacy target).
 
 ## Implementation Guidelines
 
 ### Adding New Opcodes
 
-1. **Define in enum** (`src/assembler/opcodes.hpp`) and register a handler
-   in `src/engine/opcodes/opcode_registry.cpp`
+1. **Define in enum** (`src/isa/opcodes.hpp` - the single ISA table)
 2. **Create opcode file** (`src/engine/opcodes/<name>.hpp` or `.cpp`)
-3. **Add a dispatcher case in BOTH active paths**:
-   `src/engine/opcodes/opcode_dispatcher_inlined.cpp` (the computed-goto
-   dispatcher `CPU::execute` actually uses) and, if not handled there,
-   `src/engine/opcodes/opcodes_consolidated.cpp` (its fallback). A registry
-   entry alone is NOT reachable at runtime.
+3. **Add a dispatch-table entry** in
+   `src/engine/opcodes/opcode_dispatcher_inlined.cpp` (the only active
+   dispatcher) and a handler: either an inline label, a case in its
+   `op_handler` switch, or a case in `src/engine/opcodes/opcodes_consolidated.cpp`
+   (which `op_handler` falls through to). A table slot with no handler behind
+   it raises "Invalid opcode" at runtime.
 4. **Write unit tests** (`src/test/`)
 5. **Write assembly tests** (`tests/<category>.test.asm`)
 6. **Verify with raw bytecode** that the opcode no longer raises
@@ -423,6 +356,6 @@ Every new opcode must have:
 
 ---
 
-**Last Updated:** December 1, 2026  
+**Last Updated:** December 10, 2026  
 **Maintainer:** Demi Development Team  
 **See Also:** [QUICK_REFERENCE.md](QUICK_REFERENCE.md), [opcode_edgecases.md](opcode_edgecases.md)

@@ -2,6 +2,41 @@
 
 All notable changes to DemiEngine will be documented in this file.
 
+## [Unreleased] — dispatcher consolidation, native codegen fixes, measured performance
+
+### 🚀 Performance (all measured on the 8-kernel benchmark suite,
+### `benchmarks/results/`)
+- **Native code within 1.16-2.4x of gcc -O2** and **172-1964x faster than
+  the VM** on the same kernels, with native/VM/C output verified identical
+- Fixed three native-codegen miscompiles: 64-bit IMUL on 32-bit ops
+  (unmasked products), sign-extending LOAD_IMM for imm32 >= 2^31, and
+  64-bit CMP (signed i32 comparisons inverted natively)
+- 32-bit opcode forms (ADD/SUB/AND/OR/XOR/IMUL r32, SHL/SHR r32, INC/DEC
+  r32) replace 64-bit-op-plus-truncate pairs
+- Compile-time divisor -> multiply-by-reciprocal for DIV/MOD by constants
+- The inlined computed-goto dispatcher is the only execute() path; the
+  predictive dispatcher, branch-prediction unit, and the consumer-less
+  OpcodeRegistry were removed (~1,300 lines). The VM itself runs ~30%
+  faster with the speculation work gone.
+- A dispatch step budget keeps .maxsteps, interrupts, and timer ticks
+  enforced inside the batched computed-goto loop
+
+### 🏗️ ISA
+- Single opcode table (`src/isa/opcodes.hpp`, namespace `demi::isa`) - the
+  engine, assembler, and IR generator now derive from one definition with
+  a compile-time duplicate-value guard
+- Versioned bytecode container (DBC1): persisted .hex artifacts carry
+  magic + version + size; the loader rejects stale or truncated images
+- Live opcode census: 222 of 256 opcodes dispatch (34 dead slots: AVX-packed
+  family, MMX family, ENTER/REP/MODEFLAG)
+
+### 📚 Documentation + benchmarks
+- benchmarks/comparison.py: compiles kernels to native, times them against
+  C baselines (gcc -O2), validates output equality, writes JSON results
+- docs/reference/OPCODE_STATUS.md, QUICK_REFERENCE.md, README, and roadmap
+  rewritten against the live census and the one-dispatcher architecture
+- CI: weekly VM/native/C comparison job; output mismatches fail the run
+
 ## [Unreleased] — Documentation accuracy pass + sandbox VirtualDisk fix
 
 ### 🗑️ Removed

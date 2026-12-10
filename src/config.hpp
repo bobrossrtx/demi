@@ -43,15 +43,16 @@ constexpr size_t REGISTER_COUNT = 138; // see cpu_registers.hpp Register::REGIST
 constexpr size_t OPCODES_DEFINED = 256; // enum entries in cpu.hpp enum Opcode
 constexpr size_t OPCODES_RESERVED = 0;  // no unassigned byte values remain
 
-// Opcodes with an executable dispatch path somewhere in the engine
-// (opcode registry, consolidated dispatcher, or inlined dispatch table).
-// Measured by executing every byte value 0x00-0xFF via raw --hex execution
-// and counting the ones that do not raise "Invalid opcode" (2026-12-01,
-// re-measured after MULEX/DIVEX/CMPEX/PUSHEX/POPEX landed: 158 → 163).
-// The registry alone registers 226 handlers, but many registered handlers
-// (AVX, MMX, string ops, SETcc, BT family, CMOV family) are not reachable
-// through the active inlined dispatcher chain.
-constexpr size_t OPCODES_DISPATCHABLE = 163;
+// Opcodes with an executable dispatch path in the active dispatcher chain
+// (inlined computed-goto table; op_handler slots count only when the
+// switch or the consolidated dispatcher backs them). Measured 2026-12-10
+// two ways with identical results: static analysis of the dispatch table
+// and a live census executing every byte value 0x00-0xFF via raw --hex
+// execution. The 34 non-dispatching values are ENTER/REP/MODEFLAG (no
+// handler behind their slots) and the AVX-packed/MMX families (slots
+// route to op_handler but no handler exists) - see
+// docs/reference/OPCODE_STATUS.md for the per-family breakdown.
+constexpr size_t OPCODES_DISPATCHABLE = 222;
 
 // FPU operations registered (0xA0-0xB6: FLD..FUCOMPP)
 constexpr size_t FPU_OPERATIONS = 23;

@@ -2,29 +2,30 @@
 
 ## Overview
 
-**Currently dispatchable**: 163 opcodes of 256 defined
+**Currently dispatchable**: 222 opcodes of 256 defined
 (measured at runtime; `--version` prints the same number; see
 [OPCODE_STATUS.md](OPCODE_STATUS.md) for the categorized table)
 
 - Core opcodes: arithmetic, memory, control flow, stack, bitwise, I/O
 - 16 64-bit opcodes (ADD64 through MOD64, all dispatch)
-- 5 extended register opcodes (MOVEX, ADDEX, SUBEX, LOADEX, STOREX)
+- 10 extended register opcodes (MOVEX through POPEX)
 - 26 SSE opcodes (128-bit packed float operations)
 - 23 FPU opcodes (floating-point arithmetic and control)
 - 8 custom SIMD vector opcodes
 - 3 CPU mode control opcodes (MODE32, MODE64, MODECMP)
+- SETcc family, CMOV family, BT/BTS/BTR/BTC, CMPXCHG, XADD, string ops
+  (MOVSB/W/D, STOS*, LODS*), MOVSX/MOVZX, XCHG, BSWAP
 
-**Not dispatchable**: 98 opcodes — raising "Invalid opcode" when executed in
+**Not dispatchable**: 34 opcodes — raising "Invalid opcode" when executed in
 the VM:
 
-- 23 AVX opcodes (handlers registered, dispatcher never reaches them)
-- 11 MMX opcodes (same)
-- 5 extended register ops (MULEX, DIVEX, CMPEX, PUSHEX, POPEX)
-- MODEFLAG
-- x86 fill-ins the assembler accepts but the VM rejects at runtime:
-  BT/BTS/BTR/BTC, CMPXCHG, XADD, SAL/SAR, SBB, IDIV/IMUL, MOVSX/MOVZX,
-  XCHG, BSWAP, the CMOV family, string ops (MOVSB/W/D, STOS*, LODS*),
-  and SETcc. These compile fine to native code with `-o`.
+- 20 AVX packed opcodes (VADDPS through VSQRTPD class, 0xC0-0xDD excluding
+  INT/IRET/custom SIMD) - no handler behind the dispatch slot
+- 11 MMX opcodes (MOVQ, PADDB..PCMPEQD, EMMS)
+- ENTER (0x2E), REP (0x2F), MODEFLAG (0x73)
+
+None are reachable from the Demi language, and native compilation (`-o`)
+emits real x86 for the corresponding mnemonics.
 
 **For comprehensive opcode status, see [OPCODE_STATUS.md](OPCODE_STATUS.md)**
 
@@ -394,15 +395,16 @@ PSUBD, PCMPEQB, PCMPEQW, PCMPEQD, EMMS (0xE6-0xEA, no handlers)
 MULEX, DIVEX, CMPEX, PUSHEX, POPEX
 ```
 
-**Status**: Handlers registered; not dispatched (MOVEX, ADDEX, SUBEX,
-LOADEX, STOREX are dispatched)
+**Status**: All 10 dispatch (MOVEX through POPEX)
 
-### x86 fill-ins ⚠️
+### AVX packed + MMX ⚠️
 
-`BT/BTS/BTR/BTC`, `CMPXCHG`, `XADD`, `SAL/SAR`, `SBB`, `IDIV/IMUL`,
-`MOVSX/MOVZX`, `XCHG`, `BSWAP`, the `CMOV*` family, string ops
-(`MOVSB/W/D`, `STOS*`, `LODS*`), and `SETcc` — all assemble, all fail with
-"Invalid opcode" in VM mode. Use native compilation (`-o`) for these.
+The AVX packed family (VADDPS through VSQRTPD class) and the MMX family
+(MOVQ, PADDB..PCMPEQD, EMMS) have dispatch slots but no handler behind
+them - they raise "Invalid opcode" in VM mode. Native compilation (`-o`)
+emits real x86 for the corresponding mnemonics. The assembler rejects
+most of these mnemonics outright; the only way to reach them is raw
+`.byte` emission.
 
 ---
 
