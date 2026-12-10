@@ -148,6 +148,11 @@ public:
 
     // Architecture detection and warning state
     inline static Architecture architecture = Architecture::AUTO;
+    // DBC1 container mode flag (G2), set by the bytecode loader from
+    // container byte 5: -1 = no container seen, 0 = 32-bit payload,
+    // 1 = 64-bit payload. Used for VM mode selection only when
+    // architecture is AUTO (explicit -x86/-x64 override it).
+    inline static int dbc1_mode = -1;
     inline static AssemblyTarget assembly_target = AssemblyTarget::DemiBytecode;
     inline static bool debug_info = false;         // Emit DWARF debug sections in compiled binaries
     inline static bool listing = false;            // Generate .lst listing file

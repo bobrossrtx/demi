@@ -89,19 +89,12 @@ TEST_CASE(bytecode_validator_accepts_all_modes_and_prefixes, "bytecode_validatio
     img32.push_back(0xFF);
     expect_valid(img32, {}, "LOAD 32-bit");
 
-    // MODE64 then LOAD: the VM reads a 10-byte form; image provides it.
+    // Encodings are mode-invariant (G2): LOAD is always the 6-byte imm32
+    // form, in both VM address modes.
     std::vector<uint8_t> img64 = {0x71, 0x06, 0x00};
-    for (int i = 0; i < 8; ++i) img64.push_back(0x00);
+    append_imm32(img64, 0x100);
     img64.push_back(0xFF);
-    expect_valid(img64, {}, "MODE64 + 10-byte LOAD");
-
-    // Starting in 64-bit mode via the validation options.
-    std::vector<uint8_t> img64b = {0x06, 0x00};
-    for (int i = 0; i < 8; ++i) img64b.push_back(0x00);
-    img64b.push_back(0xFF);
-    ValidationOptions opt64;
-    opt64.initial_64bit = true;
-    expect_valid(img64b, opt64, "initial 64-bit LOAD");
+    expect_valid(img64, {}, "MODE64 + 6-byte LOAD");
 
     // WIDE + LOADR (the IR generator's local-access idiom).
     std::vector<uint8_t> wide = {0xDF, 0x41, 0x00, 0x05, 0xFF};
@@ -114,11 +107,8 @@ TEST_CASE(bytecode_validator_rejects_truncated_operands, "bytecode_validation") 
     expect_invalid({0x53, 0x00, 0x01, 0x02}, {}, "truncated LOAD_IMM64");
     expect_invalid({0x66, 0x00, 0x01, 0x02}, {}, "truncated LOADEX");
     expect_invalid({0x40, 0x10, 200, 0x01}, {}, "DB data past image end");
-    // 64-bit mode reads 10 bytes for LOAD; 6 present -> truncated there.
-    std::vector<uint8_t> short64 = {0x06, 0x00, 0x01, 0x02, 0x03, 0x04, 0xFF};
-    ValidationOptions opt64;
-    opt64.initial_64bit = true;
-    expect_invalid(short64, opt64, "LOAD truncated in 64-bit mode");
+    // LOAD is 6 bytes in every mode: 5 bytes cannot hold the imm32.
+    expect_invalid({0x06, 0x00, 0x01, 0x02, 0x03}, {}, "LOAD missing imm32");
 }
 
 TEST_CASE(bytecode_validator_rejects_out_of_range_registers, "bytecode_validation") {
@@ -246,7 +236,6 @@ TEST_CASE(bytecode_validator_fuzz_mutated_payloads, "bytecode_validation") {
             }
             ValidationOptions opts;
             opts.entry = (next() % 8 == 0) ? static_cast<uint32_t>(next() % 64) : 0;
-            opts.initial_64bit = (next() % 2) == 1;
             std::string err;
             // The only contract: a verdict, no crash, no hang.
             validate_bytecode(mutated, opts, &err);

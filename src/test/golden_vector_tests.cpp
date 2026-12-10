@@ -321,6 +321,25 @@ GoldenProgram wide_memory() {
     return {"wide_memory", c};
 }
 
+// G2 mode-coverage pin: memory ops in 64-bit mode WITHOUT a MODE32 pin.
+// Addresses are imm32 in every mode, so this program must produce the same
+// final state whether the VM starts in 32-bit or 64-bit mode -- the exact
+// property the old mode-dependent 8-byte address read broke.
+GoldenProgram memory_in_64bit_mode() {
+    std::vector<uint8_t> c;
+    emit_load_imm(c, 1, 0x0200);            // buffer address
+    emit_load_imm(c, 2, 0x40);
+    c.push_back(0x07); c.push_back(0x02); append_imm32(c, 0x0300);  // STORE R2 -> [0x300]
+    c.push_back(0x06); c.push_back(0x03); append_imm32(c, 0x0300);  // LOAD R3 <- [0x300]
+    c.push_back(0x02); c.push_back(0x03); c.push_back(0x01);        // R3 += R1
+    emit_load_imm(c, 4, 0x01020304);
+    emit_load_imm(c, 5, 0x0400);
+    c.push_back(0xDF); c.push_back(0x43); c.push_back(0x05); c.push_back(0x04);  // WIDE STORER [R5], R4
+    c.push_back(0xDF); c.push_back(0x41); c.push_back(0x06); c.push_back(0x05);  // WIDE LOADR R6, [R5]
+    emit_halt(c);
+    return {"memory_in_64bit_mode", c, /*mode_neutral=*/true};
+}
+
 // CALL/RET with a return value: stack memory is part of the comparison.
 GoldenProgram call_ret() {
     std::vector<uint8_t> c;
@@ -364,6 +383,7 @@ TEST_CASE(golden_vector_inc_dec_cmp, "golden_vector") { check_program(inc_dec_cm
 TEST_CASE(golden_vector_add_store, "golden_vector") { check_program(add_store()); }
 TEST_CASE(golden_vector_load_mov_arith, "golden_vector") { check_program(load_mov_arith()); }
 TEST_CASE(golden_vector_wide_memory, "golden_vector") { check_program(wide_memory()); }
+TEST_CASE(golden_vector_memory_in_64bit_mode, "golden_vector") { check_program(memory_in_64bit_mode()); }
 TEST_CASE(golden_vector_call_ret, "golden_vector") { check_program(call_ret()); }
 TEST_CASE(golden_vector_exceptions, "golden_vector") { check_program(exceptions()); }
 
@@ -373,7 +393,7 @@ TEST_CASE(golden_vector_all_programs, "golden_vector") {
          {add_carry_32(), add_carry_64(), add_overflow_signed(), sub_borrow(),
           mul_wide(), logic_flags(), load_imm_cmp(), cmp_branch_taken(),
           inc_dec_cmp(), add_store(), load_mov_arith(), wide_memory(),
-          call_ret(), exceptions()}) {
+          memory_in_64bit_mode(), call_ret(), exceptions()}) {
         check_program(p);
     }
 }

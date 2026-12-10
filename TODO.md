@@ -44,21 +44,38 @@ deferred below -- nothing in between. Ordered by severity.
       Closing that needs unconditional hot-path bounds checks -- deferred;
       the C API watchdog caps the damage window.
 
-- [ ] 🔴 **G2. 64-bit default + wire the DBC1 64-bit flag** --
-      pack_bytecode writes k_bytecode_flag_64bit into container byte 5
-      (src/isa/opcodes.hpp:350,368) but NOTHING consumes it: unpack_bytecode
-      never reads byte 5 (:405-418) and VM mode comes only from
-      Config::architecture (AUTO -> 32-bit, src/engine/cpu.cpp:57-65,
-      :235-237). Maintainer decisions: VM defaults to 64-bit; mode-coverage
-      testing across VM/native/x86/x64.
-      1. Loader reads byte 5 -> sets MODE_64BIT; -x86/-x64 flags override.
-      2. Flip AUTO default to MODE_64BIT (cpu.cpp:237).
-      3. Run the FULL suite in BOTH modes (415 unit, 588 asm, 38 Demi
-         VM+native, regression_x64, regression_libraries, regression_dynamics).
-         Expect a small breakage list of 32-bit-idiom examples; each break
-         becomes a pinned mode-coverage test.
-      Fix the stale comment at main.cpp:2288-2289 ("VM target is the
-      64-bit-mode ISA" -- aspirational until this lands).
+- [x] ✅ **G2. 64-bit default + wire the DBC1 64-bit flag** -- DONE
+      2026-12-10. Mode resolution (cpu.cpp ctor + reset): explicit
+      -x86/-x64 win, then the DBC1 container's byte-5 flag, then the
+      64-bit default (AUTO no longer means 32-bit). unpack_bytecode
+      reports the flag via UnpackInfo {had_container, needs_64bit}; the
+      hex loader feeds it into Config::dbc1_mode. Precedence and
+      pack/unpack flag round-trip pinned by mode_resolution_precedence +
+      dbc1_flag_pack_unpack_roundtrip unit tests. The stale
+      "VM target is the 64-bit-mode ISA" comment (main.cpp -ao writer) is
+      now true: DemiBytecode-target containers carry flag=1.
+      ENCODINGS MADE MODE-INVARIANT (the enabler for the flip): the old
+      64-bit handlers read 8-byte addresses from LOAD/STORE/SWAP/FPU/
+      FSTCW/FLDCW forms that the assembler only ever emits as 6/5-byte
+      imm32 forms (audit conflicts C4/C5), and memory is capped at 4 GB --
+      the imm32 space. read_address_from_program and all 18 handler/
+      fusion sites now decode the fixed imm32 form; LOADEX/STOREX remain
+      the 64-bit-address opcodes. Consequence: an image decodes
+      identically in both modes, the G1 validator needed no mode
+      dimension at all, and the codegen length walk needs no mode
+      parameter. Pinned by golden_vector_memory_in_64bit_mode (same
+      final state from both initial modes, fusion on and off).
+      Mode-coverage runs: unit 444/444 + asm 571+17skip/588 + all four
+      regression suites in the DEFAULT (64-bit) config, debug AND
+      sanitize builds; -x64 asm run identical; -x86 asm run differs only
+      by inc64_in_loop, which fails identically on pre-G2 code (verified
+      via stash build) -- pre-existing -x86 gap, not a G2 regression.
+      32-bit-width unit tests pin MODE32 explicitly via
+      TestContext::pin_cpu_mode (12 arithmetic/bitwise/setcc tests, the
+      two interrupt-frame tests; 64-bit interrupt-frame coverage is
+      mode-coverage follow-up). Known semantic gap documented: guest
+      code relying on 32-bit wrap/flag idioms must carry MODE32 (the
+      assembler's own artifacts are width-neutral or MODE32-pinned).
 
 - [x] ✅ **G3. Fusion flag divergence + golden-vector harness** -- DONE
       2026-12-10. (a) One shared mode-aware flag family now lives in
@@ -219,9 +236,9 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
   Remaining: debugger status boxes if still stale; benchmark-number drift
   (README vs CHANGELOG) -> G7.
 - [ ] 🟠 **Migrate DEBUG directive off 0x42** -- pick a free byte, update
-  assembler syntax + docs + tests (5+1 sites). POST-ALPHA (G2's container
+  assembler syntax + docs + tests (5+1 sites). POST-ALPHA (an ISA-version
   bump is the natural vehicle: k_isa_version++ forces reassembly anyway).
-- [ ] 🟠 **Golden-vector differential harness** -- promoted to G3(b).
+- [x] ✅ **Golden-vector differential harness** -- DONE as G3(b).
 
 ---
 
@@ -456,12 +473,9 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
 
 1. ~~**G4** CI regression wiring + harness fail-on-mismatch~~ DONE (2026-12-10)
 2. ~~**G3(a)** fusion flags fix~~ DONE; ~~**G3(b)** golden-vector harness~~
-   DONE (2026-12-10) -- mode dimension already in the harness for G2
-3. **G2** wire the 64-bit flag, flip the default, full-suite both modes
-   -- NOTE: G1's validator, the codegen length walk, and the golden-vector
-   harness all carry a mode dimension; G2 must switch the validator and
-   the codegen walk to the image's declared mode (the harness already
-   runs both)
+   DONE (2026-12-10)
+3. ~~**G2** 64-bit default + DBC1 flag~~ DONE (2026-12-10); follow-ups:
+   64-bit interrupt-frame coverage, inc64_in_loop under -x86 (pre-existing)
 4. ~~**G1** load-time bytecode validation + fuzz tests~~ DONE (2026-12-10)
 5. **G6** REPL flag disabled + docs scrub
 6. **G7** harness timing fix, then stamp README/CHANGELOG from one JSON

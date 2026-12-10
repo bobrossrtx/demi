@@ -76,7 +76,9 @@ Execution Options:
   --architecture        -arch   Set CPU architecture (x86, x64, auto)
   --max-steps                   Set instruction budget for execution (0 = unlimited; default: 1000000000)
   -x86                          Force x86 (32-bit) mode
-  -x64                          Force x64 (64-bit) mode
+  -x64                          Force x64 (64-bit mode; also the default -- the VM runs
+                                64-bit unless -x86 is given, or a DBC1 container flags
+                                its payload 32-bit)
 
 Debugging Options:
   --debug               -d      Enable debug mode

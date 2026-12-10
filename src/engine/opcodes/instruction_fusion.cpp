@@ -452,7 +452,7 @@ bool FusionEngine::fuse_arithmetic_store(CPU& cpu, const std::vector<uint8_t>& p
     uint32_t pc = cpu.get_pc();
     // Arithmetic: opcode(1) + reg1(1) + reg2(1) = 3 bytes
     // STORE: opcode(1) + reg(1) + addr(4 for 32-bit) = 6 bytes
-    size_t addr_size = cpu.get_address_size();
+    constexpr size_t addr_size = 4;  // encoded address width: imm32, mode-invariant (G2)
     size_t total_size = 3 + 1 + 1 + addr_size;
     if (!can_lookahead(cpu, program, total_size)) return false;
 
@@ -609,7 +609,7 @@ bool FusionEngine::fuse_load_arithmetic(CPU& cpu, const std::vector<uint8_t>& pr
     uint32_t pc = cpu.get_pc();
     // LOAD: opcode(1) + reg(1) + addr(4) = 6 bytes
     // Arithmetic: opcode(1) + reg1(1) + reg2(1) = 3 bytes
-    size_t addr_size = cpu.get_address_size();
+    constexpr size_t addr_size = 4;  // encoded address width: imm32, mode-invariant (G2)
     size_t total_size = 1 + 1 + addr_size + 3;
     if (!can_lookahead(cpu, program, total_size)) {
         FUSION_DEBUG("    LOAD+arith: cannot_lookahead({}), pc={}, prog_size={}", total_size, pc, program.size());
@@ -904,7 +904,7 @@ bool FusionEngine::fuse_load_imm_store(CPU& cpu, const std::vector<uint8_t>& pro
     uint32_t pc = cpu.get_pc();
     // LOAD_IMM: opcode(1) + reg(1) + imm(4) = 6 bytes
     // STORE: opcode(1) + reg(1) + addr(4 for 32-bit) = 2 + addr_size bytes
-    size_t addr_size = cpu.get_address_size();
+    constexpr size_t addr_size = 4;  // encoded address width: imm32, mode-invariant (G2)
     size_t total_size = 6 + 2 + addr_size;
     if (!can_lookahead(cpu, program, total_size)) {
         FUSION_DEBUG("    LOAD_IMM+STORE: cannot_lookahead({}), pc={}, prog_size={}", total_size, pc, program.size());

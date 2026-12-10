@@ -41,11 +41,11 @@ constexpr size_t k_bytecode_register_count = 138;
 
 // How the decoder derives an instruction's length.
 enum class OpKind : uint8_t {
-    // Fixed length in each address mode (fixed_len32 / fixed_len64).
+    // Fixed length. Every encoding in the ISA is mode-invariant: memory
+    // addresses are imm32 in all forms (the 4 GB memory ceiling is the
+    // whole address space; LOADEX/STOREX carry the 64-bit forms), so an
+    // image decodes identically in 32-bit and 64-bit modes (G2).
     kFixed = 0,
-    // Length = addr_base + address size (4 in 32-bit mode, 8 in 64-bit):
-    // LOAD, STORE, FSTCW, FLDCW.
-    kAddrSize,
     // FPU memory forms: a variant byte at pc+1 selects the length
     // (family rules in decode_instruction).
     kFpuMem,
@@ -63,9 +63,7 @@ enum class OpKind : uint8_t {
 
 struct OpEncoding {
     OpKind kind;
-    uint8_t fixed_len32;  // kFixed: total bytes in 32-bit mode
-    uint8_t fixed_len64;  // kFixed: total bytes in 64-bit mode
-    uint8_t addr_base;    // kAddrSize: length = addr_base + address size
+    uint8_t length;  // total bytes, opcode included
     // Bit i set: the byte at pc+1+i is a register operand. Only offsets
     // 1..4 occur in the ISA.
     uint8_t reg_mask;
@@ -90,8 +88,6 @@ struct Decoded {
     uint32_t target;   // code target (has_target)
     bool has_target;
     bool is_call;
-    // MODE32/MODE64: the following instructions decode in the other mode.
-    bool flips_mode;
     // Unconditional control transfer: no fallthrough edge exists.
     bool no_fallthrough;
 };
@@ -114,20 +110,15 @@ constexpr uint8_t reg_at(unsigned operand_index) {
 
 constexpr OpEncoding fixed(uint8_t len, uint8_t regs = 0, uint8_t target = k_no_target,
                            bool call = false, bool no_fallthrough = false) {
-    return OpEncoding{OpKind::kFixed, len, len, 0, regs, target, call, no_fallthrough};
-}
-
-// Same length in both modes today; kept explicit for future divergence.
-constexpr OpEncoding addr_size(uint8_t base, uint8_t regs = 0) {
-    return OpEncoding{OpKind::kAddrSize, 0, 0, base, regs, k_no_target, false, false};
+    return OpEncoding{OpKind::kFixed, len, regs, target, call, no_fallthrough};
 }
 
 constexpr OpEncoding fpu(uint8_t regs = 0) {
-    return OpEncoding{OpKind::kFpuMem, 0, 0, 0, regs, k_no_target, false, false};
+    return OpEncoding{OpKind::kFpuMem, 0, regs, k_no_target, false, false};
 }
 
 constexpr OpEncoding unroutable() {
-    return OpEncoding{OpKind::kUnroutable, 0, 0, 0, 0, k_no_target, false, false};
+    return OpEncoding{OpKind::kUnroutable, 0, 0, k_no_target, false, false};
 }
 
 // Build the 256-entry encoding table from the ISA audit of the handlers.
@@ -231,8 +222,10 @@ constexpr std::array<OpEncoding, 256> make_encoding_table() {
         set(op, fixed(5, 0, 1));
     set(0x1A, fixed(5, 0, 1, true));                        // CALL
 
-    // -- 6-byte: register + imm32 data address (not a code target) ------
+    // -- fixed 6-byte: register + imm32 data address ---------------------
     set(0x01, fixed(6, reg_at(1)));                         // LOAD_IMM
+    set(0x06, fixed(6, reg_at(1)));                         // LOAD
+    set(0x07, fixed(6, reg_at(1)));                         // STORE
     set(0x20, fixed(6, reg_at(1)));                         // LEA
     set(0x21, fixed(6, reg_at(1)));                         // SWAP
     set(0xDE, fixed(6, reg_at(1)));                         // LEA_RODATA
@@ -243,10 +236,9 @@ constexpr std::array<OpEncoding, 256> make_encoding_table() {
     set(0x67, fixed(10, reg_at(1)));                        // STOREX
 
     // -- address-size forms ----------------------------------------------
-    set(0x06, addr_size(2, reg_at(1)));                     // LOAD
-    set(0x07, addr_size(2, reg_at(1)));                     // STORE
-    set(0xB2, addr_size(1));                                // FSTCW (no variant byte)
-    set(0xB3, addr_size(1));                                // FLDCW (no variant byte)
+    // -- fixed 5-byte FPU control: opcode + imm32 address ----------------
+    set(0xB2, fixed(5));                                    // FSTCW (no variant byte)
+    set(0xB3, fixed(5));                                    // FLDCW (no variant byte)
 
     // -- FPU memory forms (variant byte at pc+1) --------------------------
     set(0xA0, fpu());                                       // FLD
@@ -262,9 +254,9 @@ constexpr std::array<OpEncoding, 256> make_encoding_table() {
     set(0xB4, fpu());                                       // FSTSW
 
     // -- variable families -------------------------------------------------
-    set(0x40, OpEncoding{OpKind::kDb, 0, 0, 0, 0, k_no_target, false, false});
-    set(0x42, OpEncoding{OpKind::kDebug, 0, 0, 0, 0, 2, false, false});  // TRY_PUSH target @+2
-    set(0x2F, OpEncoding{OpKind::kRep, 0, 0, 0, 0, k_no_target, false, false});
+    set(0x40, OpEncoding{OpKind::kDb, 0, 0, k_no_target, false, false});
+    set(0x42, OpEncoding{OpKind::kDebug, 0, 0, 2, false, false});  // TRY_PUSH target @+2
+    set(0x2F, OpEncoding{OpKind::kRep, 0, 0, k_no_target, false, false});
 
     // -- 1-byte mode switches (mode handled by the walker) ----------------
     set(0x70, fixed(1));                                    // MODE32
@@ -287,30 +279,23 @@ constexpr std::array<OpEncoding, 256> k_op_encodings = make_encoding_table();
 }  // namespace detail
 
 // Decode one instruction at `pos`. Never reads out of bounds: every
-// program access is guarded by `size`. `mode64` selects the address-size
-// forms' lengths (LOAD/STORE/FPU memory variants/FSTCW/FLDCW).
-inline Decoded decode_instruction(const uint8_t* program, size_t pos, size_t size,
-                                  bool mode64) {
+// program access is guarded by `size`. Encodings are mode-invariant (see
+// OpKind::kFixed), so no mode parameter is needed.
+inline Decoded decode_instruction(const uint8_t* program, size_t pos, size_t size) {
     Decoded d{};
     d.valid = false;
     d.has_target = false;
     d.is_call = false;
     d.halts = false;
-    d.flips_mode = false;
     d.no_fallthrough = false;
     d.length = 1;
 
     const uint8_t op = program[pos];
     const OpEncoding& e = detail::k_op_encodings[op];
 
-    // Fixed / address-size forms.
-    if (e.kind == OpKind::kFixed || e.kind == OpKind::kAddrSize) {
-        size_t len;
-        if (e.kind == OpKind::kFixed) {
-            len = mode64 ? e.fixed_len64 : e.fixed_len32;
-        } else {
-            len = e.addr_base + (mode64 ? 8u : 4u);
-        }
+    // Fixed-length forms.
+    if (e.kind == OpKind::kFixed) {
+        const size_t len = e.length;
         if (pos + len > size) {
             return d;  // truncated: operand bytes run past the image
         }
@@ -331,7 +316,6 @@ inline Decoded decode_instruction(const uint8_t* program, size_t pos, size_t siz
             d.has_target = true;
             d.is_call = e.is_call;
         }
-        d.flips_mode = (op == 0x70 || op == 0x71);
         d.no_fallthrough = e.no_fallthrough;
         d.halts = (op == 0xFF || op == 0x1B || op == 0xCF);
         return d;
@@ -341,7 +325,7 @@ inline Decoded decode_instruction(const uint8_t* program, size_t pos, size_t siz
     if (e.kind == OpKind::kFpuMem) {
         if (pos + 2 > size) return d;  // variant byte missing
         const uint8_t v = program[pos + 1];
-        const size_t addr = mode64 ? 8u : 4u;
+        const size_t addr = 4;  // encoded addresses are imm32 (mode-invariant)
         size_t len;
         switch (op) {
             case 0xA0:  // FLD: 0/1 mem, 2 imm64, 3 ST(i); unknown halts
@@ -451,9 +435,8 @@ inline Decoded decode_instruction(const uint8_t* program, size_t pos, size_t siz
 // Decode without register/target semantics: total length only. Used by
 // linear walkers (native codegen, debugger listing) that must never
 // fail; unknown or malformed bytes keep the historical length 1.
-inline size_t instruction_length_at(const uint8_t* program, size_t pos, size_t size,
-                                    bool mode64 = false) {
-    Decoded d = decode_instruction(program, pos, size, mode64);
+inline size_t instruction_length_at(const uint8_t* program, size_t pos, size_t size) {
+    Decoded d = decode_instruction(program, pos, size);
     if (!d.valid || d.unroutable) return 1;
     return d.length;
 }
@@ -461,15 +444,13 @@ inline size_t instruction_length_at(const uint8_t* program, size_t pos, size_t s
 struct ValidationOptions {
     // Where execution starts (offset into `program`).
     uint32_t entry = 0;
-    // Initial VM address mode (Config::architecture / DBC1 64-bit flag).
-    bool initial_64bit = false;
 };
 
 // Load-time bytecode validator (G1). Walks every instruction boundary
 // reachable from `entry` -- via fallthrough, static jump/call targets,
-// CALL return sites, and TRY_PUSH landing pads -- in both address modes
-// where a boundary is reachable in both. Rejects the image when any
-// reachable instruction:
+// CALL return sites, and TRY_PUSH landing pads. Encodings are
+// mode-invariant (G2), so one walk covers both VM address modes. Rejects
+// the image when any reachable instruction:
 //   - is truncated (its operand bytes would run past the image),
 //   - names a register index outside the CPU's register array,
 //   - has an unroutable opcode (always CPUException at runtime),
@@ -502,19 +483,17 @@ inline bool validate_bytecode(const std::vector<uint8_t>& program,
         return false;
     }
 
-    // Visited map over (boundary, mode).
-    std::vector<uint8_t> visited(size * 2, 0);
-    std::vector<std::pair<uint32_t, bool>> stack;
-    stack.push_back({opts.entry, opts.initial_64bit});
+    std::vector<uint8_t> visited(size, 0);
+    std::vector<uint32_t> stack;
+    stack.push_back(opts.entry);
 
     while (!stack.empty()) {
-        const auto [pc, mode64] = stack.back();
+        const uint32_t pc = stack.back();
         stack.pop_back();
-        const size_t state = static_cast<size_t>(pc) * 2 + (mode64 ? 1 : 0);
-        if (visited[state]) continue;
-        visited[state] = 1;
+        if (visited[pc]) continue;
+        visited[pc] = 1;
 
-        const Decoded d = decode_instruction(program.data(), pc, size, mode64);
+        const Decoded d = decode_instruction(program.data(), pc, size);
         if (d.unroutable) {
             char buf[80];
             std::snprintf(buf, sizeof(buf), "opcode 0x%02X has no handler (always faults)",
@@ -529,18 +508,17 @@ inline bool validate_bytecode(const std::vector<uint8_t>& program,
                                 " is outside the image");
         }
 
-        const bool next_mode = d.flips_mode ? !mode64 : mode64;
         if (!d.halts && !d.no_fallthrough) {
             const size_t next = static_cast<size_t>(pc) + d.length;
-            if (next < size) stack.push_back({static_cast<uint32_t>(next), next_mode});
+            if (next < size) stack.push_back(static_cast<uint32_t>(next));
             // next == size: fell off the end, the dispatcher halts cleanly.
         }
         if (d.has_target) {
-            stack.push_back({d.target, next_mode});
+            stack.push_back(d.target);
         }
         if (d.is_call) {
             const size_t ret = static_cast<size_t>(pc) + 5;  // CALL is 5 bytes
-            if (ret < size) stack.push_back({static_cast<uint32_t>(ret), next_mode});
+            if (ret < size) stack.push_back(static_cast<uint32_t>(ret));
         }
     }
     return true;

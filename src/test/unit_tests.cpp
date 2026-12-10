@@ -251,7 +251,7 @@ TEST_CASE(add_instruction, "arithmetic") {
     ctx.assert_overflow_flag_clear(); // No signed overflow
     
     // Mode assertions
-    ctx.assert_32bit_mode();          // Should be in 32-bit mode
+    ctx.assert_64bit_mode();         // G2: the default VM mode is 64-bit          // Should be in 32-bit mode
     ctx.assert_register_upper_bits_zero(0);  // Upper 32 bits should be zero
 }
 
@@ -280,7 +280,7 @@ TEST_CASE(sub_instruction, "arithmetic") {
     ctx.assert_sign_flag_clear();    // Result is positive
     
     // Mode assertions
-    ctx.assert_32bit_mode();          // Should be in 32-bit mode
+    ctx.assert_64bit_mode();         // G2: the default VM mode is 64-bit          // Should be in 32-bit mode
     ctx.assert_register_upper_bits_zero(0);  // Upper 32 bits should be zero
 }
 
@@ -306,7 +306,7 @@ TEST_CASE(cmp_instruction_flags, "flags") {
     ctx.assert_register_eq(1, 5);       // EBX unchanged
     
     // Mode assertion
-    ctx.assert_32bit_mode();
+    ctx.assert_64bit_mode();         // G2: the default VM mode is 64-bit
 }
 
 TEST_CASE(cmp_instruction_different, "flags") {
@@ -330,7 +330,7 @@ TEST_CASE(cmp_instruction_different, "flags") {
     ctx.assert_register_eq(1, 5);       // EBX unchanged
     
     // Mode assertion
-    ctx.assert_32bit_mode();
+    ctx.assert_64bit_mode();         // G2: the default VM mode is 64-bit
 }
 
 TEST_CASE_EXPECT_ERROR(division_by_zero, "arithmetic") {
@@ -2223,14 +2223,14 @@ TEST_CASE(modecmp_64bit_greater_than, "mode_operations") {
 
 // ==================== Comprehensive Mode-Aware Tests ====================
 
-TEST_CASE(mode_default_is_32bit, "mode_awareness") {
-    // Test that CPU defaults to 32-bit mode
+TEST_CASE(mode_default_is_64bit, "mode_awareness") {
+    // G2: the VM defaults to 64-bit mode (-x86 forces 32-bit).
     ctx.load_program({
         0xFF  // HALT
     });
     ctx.execute_program();
-    
-    ctx.assert_32bit_mode();
+
+    ctx.assert_64bit_mode();
 }
 
 TEST_CASE(mode_switch_32_to_64, "mode_awareness") {
@@ -2243,6 +2243,68 @@ TEST_CASE(mode_switch_32_to_64, "mode_awareness") {
     ctx.execute_program();
     
     ctx.assert_64bit_mode();
+}
+
+// G2 mode-resolution precedence: explicit -x86/-x64 win over everything,
+// then the DBC1 container's mode flag, then the 64-bit default.
+TEST_CASE(mode_resolution_precedence, "mode_awareness") {
+    struct Saved {
+        Architecture arch;
+        int dbc1;
+    } saved{Config::architecture, Config::dbc1_mode};
+
+    auto mode_for = [](Architecture arch, int dbc1) {
+        Config::architecture = arch;
+        Config::dbc1_mode = dbc1;
+        CPU cpu;
+        return cpu.get_cpu_mode();
+    };
+
+    // Explicit flags override the container flag.
+    ctx.assert_eq(static_cast<int>(CPUMode::MODE_32BIT), static_cast<int>(mode_for(Architecture::X86, 1)), "-x86 beats flag=1");
+    ctx.assert_eq(static_cast<int>(CPUMode::MODE_64BIT), static_cast<int>(mode_for(Architecture::X64, 0)), "-x64 beats flag=0");
+    // Container flag decides under AUTO.
+    ctx.assert_eq(static_cast<int>(CPUMode::MODE_32BIT), static_cast<int>(mode_for(Architecture::AUTO, 0)), "flag=0 -> 32-bit");
+    ctx.assert_eq(static_cast<int>(CPUMode::MODE_64BIT), static_cast<int>(mode_for(Architecture::AUTO, 1)), "flag=1 -> 64-bit");
+    // No container: the VM default is 64-bit.
+    ctx.assert_eq(static_cast<int>(CPUMode::MODE_64BIT), static_cast<int>(mode_for(Architecture::AUTO, -1)), "no container -> 64-bit default");
+
+    Config::architecture = saved.arch;
+    Config::dbc1_mode = saved.dbc1;
+}
+
+// G2: the DBC1 container's byte 5 travels through pack/unpack.
+TEST_CASE(dbc1_flag_pack_unpack_roundtrip, "mode_awareness") {
+    std::string err;
+    std::vector<uint8_t> payload = {0xFF};
+
+    auto unpack_flags = [&](const std::vector<uint8_t>& image) {
+        std::vector<uint8_t> img = image;
+        demi::isa::UnpackInfo info;
+        if (!demi::isa::unpack_bytecode(img, &err, &info)) {
+            throw AssertionFailure("unpack_bytecode failed: " + err);
+        }
+        return info;
+    };
+
+    auto packed64 = demi::isa::pack_bytecode(payload, true);
+    demi::isa::UnpackInfo info64 = unpack_flags(packed64);
+    if (!info64.had_container || !info64.needs_64bit) {
+        throw AssertionFailure("flag=1 container did not round-trip");
+    }
+
+    auto packed32 = demi::isa::pack_bytecode(payload, false);
+    demi::isa::UnpackInfo info32 = unpack_flags(packed32);
+    if (!info32.had_container || info32.needs_64bit) {
+        throw AssertionFailure("flag=0 container did not round-trip");
+    }
+
+    // Legacy raw images report no container and no flag.
+    std::vector<uint8_t> raw = payload;
+    demi::isa::UnpackInfo info_raw = unpack_flags(raw);
+    if (info_raw.had_container || info_raw.needs_64bit) {
+        throw AssertionFailure("legacy raw image misreported container info");
+    }
 }
 
 TEST_CASE(mode_switch_64_to_32, "mode_awareness") {
@@ -3672,6 +3734,7 @@ TEST_CASE(vm_int_iret_roundtrip, "interrupts") {
     });
     
     ctx.load_program(prog);
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: interrupt-frame layout is exercised in 32-bit mode; 64-bit frame coverage is mode-coverage follow-up
     ctx.set_max_steps(100);
     ctx.execute_program();
     
@@ -3731,6 +3794,7 @@ TEST_CASE(fz002_timer_isr_preserves_registers, "interrupts") {
     ctx.cpu.set_timer_device(timer);
     timer->write(8);
 
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: interrupt-frame layout is exercised in 32-bit mode; 64-bit frame coverage is mode-coverage follow-up
     ctx.set_max_steps(5000);
     ctx.execute_program();
 
@@ -4705,6 +4769,7 @@ TEST_CASE(adc_instruction, "arithmetic") {
 }
 TEST_CASE(adc_with_carry, "arithmetic") {
     ctx.load_program({0x01,0x00,0xFF,0xFF,0xFF,0xFF,0x01,0x01,0x01,0x00,0x00,0x00,0x02,0x00,0x01,0x01,0x02,0x05,0x00,0x00,0x00,0x44,0x02,0x02,0xFF});
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: pin 32-bit width semantics
     ctx.execute_program(); ctx.assert_register_eq(2,11);
 }
 TEST_CASE(sbb_instruction, "arithmetic") {
@@ -4721,6 +4786,7 @@ TEST_CASE(imul_instruction, "arithmetic") {
 }
 TEST_CASE(imul_negative, "arithmetic") {
     ctx.load_program({0x01,0x00,0xFD,0xFF,0xFF,0xFF,0x01,0x01,0x04,0x00,0x00,0x00,0x46,0x00,0x01,0xFF});
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: pin 32-bit width semantics
     ctx.execute_program(); ctx.assert_register_eq(0,static_cast<uint32_t>(-12)); ctx.assert_sign_flag_set();
 }
 TEST_CASE(idiv_instruction, "arithmetic") {
@@ -4729,10 +4795,12 @@ TEST_CASE(idiv_instruction, "arithmetic") {
 }
 TEST_CASE(idiv_negative, "arithmetic") {
     ctx.load_program({0x01,0x00,0xEC,0xFF,0xFF,0xFF,0x01,0x01,0x03,0x00,0x00,0x00,0x47,0x00,0x01,0xFF});
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: pin 32-bit width semantics
     ctx.execute_program(); ctx.assert_register_eq(0,static_cast<uint32_t>(-6)); ctx.assert_sign_flag_set();
 }
 TEST_CASE(idiv_negative_divisor, "arithmetic") {
     ctx.load_program({0x01,0x00,0x14,0x00,0x00,0x00,0x01,0x01,0xFD,0xFF,0xFF,0xFF,0x47,0x00,0x01,0xFF});
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: pin 32-bit width semantics
     ctx.execute_program(); ctx.assert_register_eq(0,static_cast<uint32_t>(-6)); ctx.assert_sign_flag_set();
 }
 TEST_CASE(sal_instruction, "bitwise") {
@@ -4745,6 +4813,7 @@ TEST_CASE(sar_instruction, "bitwise") {
 }
 TEST_CASE(sar_negative, "bitwise") {
     ctx.load_program({0x01,0x00,0xF0,0xFF,0xFF,0xFF,0x49,0x00,0x02,0xFF});
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: pin 32-bit width semantics
     ctx.execute_program(); ctx.assert_register_eq(0,static_cast<uint32_t>(-4)); ctx.assert_sign_flag_set();
 }
 
@@ -4785,6 +4854,7 @@ TEST_CASE(rol_instruction, "bitwise") {
 }
 TEST_CASE(ror_instruction, "bitwise") {
     ctx.load_program({0x01,0x00,0x03,0x00,0x80,0x00,0x7A,0x00,0x01,0xFF});
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: pin 32-bit width semantics
     ctx.execute_program(); ctx.assert_register_eq(0,0x80400001);
 }
 TEST_CASE(loop_instruction, "control_flow") {
@@ -4816,6 +4886,7 @@ TEST_CASE(rcr_instruction, "bitwise") {
 }
 TEST_CASE(rcr_with_carry, "bitwise") {
     ctx.load_program({0x4B,0x01,0x00,0x00,0x00,0x00,0x00,0x7F,0x00,0x01,0xFF});
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: pin 32-bit width semantics
     ctx.execute_program(); ctx.assert_register_eq(0,0x80000000);
 }
 
@@ -4837,6 +4908,7 @@ TEST_CASE(setnc_instruction, "setcc") {
 }
 TEST_CASE(seto_instruction, "setcc") {
     ctx.load_program({0x01,0x00,0xFF,0xFF,0xFF,0x7F,0x01,0x01,0x01,0x00,0x00,0x00,0x02,0x00,0x01,0xEF,0x02,0xFF});
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: pin 32-bit width semantics
     ctx.execute_program(); ctx.assert_register_eq(2,1);
 }
 TEST_CASE(sets_instruction, "setcc") {
@@ -4849,6 +4921,7 @@ TEST_CASE(setg_instruction, "setcc") {
 }
 TEST_CASE(setl_instruction, "setcc") {
     ctx.load_program({0x01,0x00,0xFB,0xFF,0xFF,0xFF,0x01,0x01,0x03,0x00,0x00,0x00,0x0A,0x00,0x01,0xF5,0x02,0xFF});
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: pin 32-bit width semantics
     ctx.execute_program(); ctx.assert_register_eq(2,1);
 }
 TEST_CASE(setge_instruction, "setcc") {
@@ -4868,10 +4941,12 @@ TEST_CASE(xchg_instruction, "data_movement") {
 }
 TEST_CASE(bswap_instruction, "data_movement") {
     ctx.load_program({0x01,0x00,0x04,0x03,0x02,0x01,0xF8,0x00,0xFF});
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: pin 32-bit width semantics
     ctx.execute_program(); ctx.assert_register_eq(0,0x04030201);
 }
 TEST_CASE(movsx_instruction, "data_movement") {
     ctx.load_program({0x01,0x00,0x85,0x00,0x00,0x00,0xF9,0x03,0x00,0xFF});
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: pin 32-bit width semantics
     ctx.execute_program(); ctx.assert_register_eq(3,0xFFFFFF85);
 }
 TEST_CASE(movzx_instruction, "data_movement") {
@@ -4899,6 +4974,7 @@ TEST_CASE(cmovg_instruction, "cmovcc") {
 }
 TEST_CASE(cmovl_instruction, "cmovcc") {
     ctx.load_program({0x01,0x00,0xFB,0xFF,0xFF,0xFF,0x01,0x03,0x03,0x00,0x00,0x00,0x0A,0x00,0x03,0x01,0x01,0x63,0x00,0x00,0x00,0x6E,0x00,0x01,0xFF});
+    ctx.pin_cpu_mode(CPUMode::MODE_32BIT);  // G2: pin 32-bit width semantics
     ctx.execute_program(); ctx.assert_register_eq(0,99);
 }
 TEST_CASE(cmovge_instruction, "cmovcc") {

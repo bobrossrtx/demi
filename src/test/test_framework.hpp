@@ -8,6 +8,7 @@
 #include <chrono>
 #include <limits>
 #include <map>
+#include <optional>
 #include <fmt/format.h>
 #include "../engine/cpu.hpp"
 #include "../engine/cpu_flags.hpp"
@@ -77,12 +78,18 @@ class TestContext {
 public:
     TestContext() : cpu(CPU::create_test_cpu()), program() {
         cpu.reset();
-        initialize_devices();
-        // Reset fusion stats for each test
+        initialize_devices();        // Reset fusion stats for each test
         InstructionFusion::g_fusion_engine.reset_stats();
     }
 
     ~TestContext() = default;
+
+    // Pin the CPU mode for the next execute_program* call (applied after
+    // the context's internal cpu.reset(), which re-resolves the mode from
+    // Config). For tests that verify 32-bit-width instruction semantics
+    // under the 64-bit default (G2). Each test gets a fresh context, so
+    // the pin cannot leak between tests.
+    void pin_cpu_mode(CPUMode mode) { pinned_mode_ = mode; }
 
     void load_program(const std::vector<uint8_t>& prog) {
         program = prog;
@@ -141,6 +148,9 @@ public:
         }
 
         cpu.reset();
+        if (pinned_mode_) {
+            cpu.set_cpu_mode(*pinned_mode_);
+        }
 
         // Copy program into memory safely with bounds checking
         if (program.size() > cpu.get_memory().size()) {
@@ -708,6 +718,7 @@ public:
     std::vector<uint8_t> program;
     size_t max_steps_override_ = 0;
     uint32_t entry_address = 0;  // Entry point address from assembler
+    std::optional<CPUMode> pinned_mode_;
 };
 
 // Main test framework

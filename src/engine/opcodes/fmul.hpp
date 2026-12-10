@@ -21,7 +21,7 @@ void handle_FMUL(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     cpu.set_pc(cpu.get_pc() + 2); // Skip opcode and operand_type
     
     // Mode-aware address size
-    size_t addr_size = cpu.get_address_size();
+    constexpr size_t addr_size = 4;  // encoded address width: imm32, mode-invariant (G2)
     
     DEBUG_INFO(Logging::DebugCategory::CPU_EXECUTION, "[PC=0x{:04X}] [FMUL] operand_type=0x{:02X}", cpu.get_pc() - 2, operand_type);
     

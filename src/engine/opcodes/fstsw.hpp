@@ -21,7 +21,7 @@ void handle_FSTSW(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     uint16_t status_word = cpu.get_fpu_status_word();
     
     // Mode-aware address size
-    size_t addr_size = cpu.get_address_size();
+    constexpr size_t addr_size = 4;  // encoded address width: imm32, mode-invariant (G2)
     
     if (operand_type == 0x00) {
         // Store to memory address

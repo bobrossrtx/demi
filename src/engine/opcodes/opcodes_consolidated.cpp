@@ -975,7 +975,7 @@ void handle_jz(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 void handle_load(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     // LOAD reg, addr
     // Supports variable address size based on CPU mode (4 bytes for 32-bit, 8 bytes for 64-bit)
-    size_t addr_size = cpu.get_address_size();
+    constexpr size_t addr_size = 4;  // encoded address width: imm32, mode-invariant (G2)
 
     if (cpu.get_pc() + 1 + addr_size < program.size()) {
         uint8_t reg = program[cpu.get_pc() + 1];
@@ -2098,7 +2098,7 @@ void handle_shr(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 // Implementation from store.cpp
 void handle_store(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     // STORE reg, addr
-    size_t addr_size = cpu.get_address_size();
+    constexpr size_t addr_size = 4;  // encoded address width: imm32, mode-invariant (G2)
 
     if (cpu.get_pc() + 1 + addr_size < program.size()) {
         uint8_t reg = program[cpu.get_pc() + 1];

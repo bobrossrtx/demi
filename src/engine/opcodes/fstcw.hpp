@@ -14,7 +14,7 @@ void handle_FSTCW(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     }
     
     // Mode-aware address reading
-    size_t addr_size = cpu.get_address_size();
+    constexpr size_t addr_size = 4;  // encoded address width: imm32, mode-invariant (G2)
     size_t instr_size = 1 + addr_size;  // opcode + address
     
     if (cpu.get_pc() + instr_size > program.size()) {

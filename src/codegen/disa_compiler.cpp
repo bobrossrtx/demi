@@ -5,12 +5,11 @@
 
 namespace CodeGen {
 
-// Single source of truth for instruction lengths is demi::isa (G1). The
-// linear walk decodes with the VM's 32-bit address mode, which matches
-// every image produced by the current toolchain; when G2 wires the DBC1
-// 64-bit flag through, the walk must switch on the image's declared mode.
+// Single source of truth for instruction lengths is demi::isa (G1).
+// Encodings are mode-invariant (G2): one table covers both VM modes, so
+// the linear walk needs no mode parameter.
 size_t get_instruction_length(uint8_t opcode_byte, const uint8_t* program, size_t pos, size_t size) {
-    return demi::isa::instruction_length_at(program, pos, size, /*mode64=*/false);
+    return demi::isa::instruction_length_at(program, pos, size);
 }
 
 // --- Track VM register state in x86 registers ---

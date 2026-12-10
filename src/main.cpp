@@ -1891,18 +1891,26 @@ public:
                 return false;
             }
         }
-        return demi::isa::unpack_bytecode(out, container_error);
+        demi::isa::UnpackInfo container_info;
+        if (!demi::isa::unpack_bytecode(out, container_error, &container_info)) {
+            return false;
+        }
+        // G2: the container's mode flag feeds VM mode selection (the CPU
+        // ctor/reset resolve -x86/-x64 > container flag > 64-bit default).
+        Config::dbc1_mode = container_info.had_container
+            ? (container_info.needs_64bit ? 1 : 0)
+            : -1;
+        return true;
     }
 
-    // G1: reject malformed bytecode before it reaches the dispatcher. The
-    // initial address mode mirrors the VM's (Config::architecture, G2 will
-    // switch this to the DBC1 64-bit flag). DEMI_BYTECODE_PERMISSIVE=1
-    // downgrades the rejection to a warning for the v0.1.0 transition.
+    // G1: reject malformed bytecode before it reaches the dispatcher.
+    // Encodings are mode-invariant (G2), so one walk covers both VM
+    // address modes. DEMI_BYTECODE_PERMISSIVE=1 downgrades the rejection
+    // to a warning for the v0.1.0 transition.
     bool validate_program_image(const std::vector<uint8_t>& program,
                                 uint32_t entry, const std::string& origin) {
         demi::isa::ValidationOptions opts;
         opts.entry = entry;
-        opts.initial_64bit = (Config::architecture == Architecture::X64);
         std::string err;
         if (demi::isa::validate_bytecode(program, opts, &err)) return true;
         if (demi::isa::bytecode_validation_permissive()) {
@@ -2329,8 +2337,9 @@ public:
                 }
 
                 // Container-wrapped so the file is version-checked on load
-                // (see demi::isa::unpack_bytecode). The VM target is the
-                // 64-bit-mode ISA; the ELF targets carry their own format.
+                // (see demi::isa::unpack_bytecode). DemiBytecode-target
+                // images carry the 64-bit mode flag: the VM's default mode
+                // since G2. The ELF targets carry their own format.
                 const std::vector<uint8_t> image =
                     demi::isa::pack_bytecode(bytecode,
                         assembler.get_target() == AssemblyTarget::DemiBytecode);

@@ -58,10 +58,16 @@ CPU::CPU(size_t memory_size)
     : cpu_mode(CPUMode::MODE_32BIT),
       registers(TOTAL_REGISTERS, 0), legacy_registers(CPU_LEGACY_REGISTER_COUNT, 0) {
 
-    // Config::architecture is set at startup from CLI/env. Default is not X64;
-    // the user can opt into 64-bit mode. Intentional, not dead code.
-    if (Config::architecture == Architecture::X64) {
+    // G2 mode selection: explicit -x86/-x64 win, then the DBC1 container's
+    // mode flag, then the 64-bit default.
+    if (Config::architecture == Architecture::X86) {
+        cpu_mode = CPUMode::MODE_32BIT;
+    } else if (Config::architecture == Architecture::X64) {
         cpu_mode = CPUMode::MODE_64BIT;
+    } else if (Config::dbc1_mode == 0) {
+        cpu_mode = CPUMode::MODE_32BIT;  // container says 32-bit payload
+    } else {
+        cpu_mode = CPUMode::MODE_64BIT;  // VM default (also dbc1_mode == 1)
     }
 
     if (memory_size == 0) {
@@ -228,13 +234,17 @@ void CPU::reset() {
     std::fill(legacy_registers.begin(), legacy_registers.end(), 0);
     std::fill(memory.begin(), memory.end(), 0); // Clear memory
 
-    // Reset CPU mode based on configuration - default to 32-bit for backward compatibility
-    // Config::architecture is set at startup from CLI/env. Default is not X64;
-    // the user can opt into 64-bit mode. Intentional, not dead code.
-    if (Config::architecture == Architecture::X64) {
+    // G2 mode selection (same rules as the constructor): explicit
+    // -x86/-x64 win, then the DBC1 container's mode flag, then the
+    // 64-bit default.
+    if (Config::architecture == Architecture::X86) {
+        cpu_mode = CPUMode::MODE_32BIT;
+    } else if (Config::architecture == Architecture::X64) {
         cpu_mode = CPUMode::MODE_64BIT;
+    } else if (Config::dbc1_mode == 0) {
+        cpu_mode = CPUMode::MODE_32BIT;  // container says 32-bit payload
     } else {
-        cpu_mode = CPUMode::MODE_32BIT; // Default to 32-bit (includes AUTO mode)
+        cpu_mode = CPUMode::MODE_64BIT;  // VM default (also dbc1_mode == 1)
     }
 
     // Reset special registers
@@ -317,13 +327,19 @@ uint64_t CPU::read_address_from_program(const std::vector<uint8_t>& program, uin
         throw CPUException("Program counter out of bounds reading address");
     }
 
-    size_t addr_size = get_address_size();
-    if (offset + addr_size > program.size()) {
+    // Memory addresses are encoded as little-endian imm32 in every
+    // instruction form the assembler emits (LOAD/STORE/SWAP/LEA, FPU
+    // memory forms): the 4 GB memory ceiling is the whole address space.
+    // 64-bit addressing has its own opcodes (LOADEX/STOREX, imm64). The
+    // width is mode-invariant so an image decodes identically in both
+    // modes (G2 mode coverage).
+    constexpr size_t kAddrBytes = 4;
+    if (offset + kAddrBytes > program.size()) {
         throw CPUException("Program counter out of bounds reading address bytes");
     }
 
     uint64_t addr = 0;
-    for (size_t i = 0; i < addr_size; ++i) {
+    for (size_t i = 0; i < kAddrBytes; ++i) {
         addr |= static_cast<uint64_t>(program[offset + i]) << (i * 8);
     }
     return addr;

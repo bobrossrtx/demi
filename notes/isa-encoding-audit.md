@@ -1,5 +1,14 @@
 # Demi VM Bytecode ISA Encoding Audit (G1 ground truth)
 
+> G2 UPDATE (2026-12-10): conflicts C4 and C5 (LOAD/STORE and FPU memory
+> forms reading `2+addr_size` in 64-bit mode) are RESOLVED by making every
+> encoded address a 4-byte imm32 in both modes -- the 4 GB memory ceiling
+> is the whole address space and the assembler never emitted the 8-byte
+> forms. The ISA's encodings are now fully mode-invariant; C6 (the
+> 2/3-byte LOAD_IMM form) was unreachable (the assembler's 64-bit
+> auto-upgrade emits LOAD_IMM64) and enc_load_imm now always emits the
+> 6-byte imm32 form (G1). The table below reflects the pre-G2 state.
+
 Read-only audit of /home/reaper/Dev/demi. Sources cited per claim. All "handler-read
 length" numbers are what the executing dispatcher chain actually reads relative to PC
 (opcode byte included). All "assembler-emitted length" numbers are what

@@ -12,6 +12,7 @@
     .category "Instructions"
     .tag "rotate"
 
+    MODE32  ; pin 32-bit width semantics (G2: rotate CF is a 32-bit boundary behavior)
     LOAD_IMM EAX, 0x80000001
     ROL EAX, 1
 
@@ -35,6 +36,7 @@ check_done:
     .category "Instructions"
     .tag "rotate"
 
+    MODE32  ; pin 32-bit width semantics (G2: rotate CF is a 32-bit boundary behavior)
     LOAD_IMM EAX, 3
     ROR EAX, 1
 
@@ -58,6 +60,7 @@ check_done:
     .category "Instructions"
     .tag "rotate"
 
+    MODE32  ; pin 32-bit width semantics (G2: rotate CF is a 32-bit boundary behavior)
     LOAD_IMM EAX, 0x40
     LOAD_IMM EBX, 1
     ADD EBX, EBX          ; produce a value; result 2, CF unchanged/cleared
@@ -72,6 +75,7 @@ check_done:
     .category "Instructions"
     .tag "rotate"
 
+    MODE32  ; pin 32-bit width semantics (G2: rotate CF is a 32-bit boundary behavior)
     LOAD_IMM EAX, 0xF0
     ROR EAX, 4
 
@@ -84,6 +88,7 @@ check_done:
     .category "Instructions"
     .tag "rotate"
 
+    MODE32  ; pin 32-bit width semantics (G2: rotate CF is a 32-bit boundary behavior)
     STC                    ; CF = 1
     LOAD_IMM EAX, 1        ; value with LSB 1
     RCL EAX, 1             ; 33-bit rotate left: EAX = (1<<1)|CF(1) = 3
@@ -97,6 +102,7 @@ check_done:
     .category "Instructions"
     .tag "rotate"
 
+    MODE32  ; pin 32-bit width semantics (G2: rotate CF is a 32-bit boundary behavior)
     CLC                    ; CF = 0
     LOAD_IMM EAX, 2        ; value with LSB 0
     RCR EAX, 1             ; rotate right through carry: LSB 0 -> CF, MSB = old CF(0)

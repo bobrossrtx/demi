@@ -669,8 +669,11 @@ AssertionResult TestExecutor::evaluate_assertion(const Assembler::TestAssertion&
             int64_t expected = get_expected_value(*assertion.arguments[1]);
             int64_t actual = cpu.get_register(static_cast<Register>(reg_num));
             
-            // For legacy registers (EAX-EBP), mask to 8-bit if expected value is 8-bit
-            if (reg_num < 8 && expected <= 255 && actual > 255) {
+            // For legacy registers (EAX-EBP), mask to 8-bit if expected value is 8-bit.
+            // Sign-extended 64-bit values (negative when viewed as int64) count as
+            // "wider than 8-bit" too: a 64-bit NOT of 0xAA reads back as -171.
+            if (reg_num < 8 && expected >= 0 && expected <= 255 &&
+                (actual > 255 || actual < 0)) {
                 actual = actual & 0xFF;
             }
             

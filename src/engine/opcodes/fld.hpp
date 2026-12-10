@@ -21,7 +21,7 @@ void handle_FLD(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     Logging::DebugHandler::instance().report(Logging::DebugCategory::CPU_EXECUTION, fmt::format("[PC=0x{:04X}] [FLD] operand_type=0x{:02X}", cpu.get_pc() - 2, operand_type), Logging::DebugLevel::DETAIL);
     
     // Mode-aware address size
-    size_t addr_size = cpu.get_address_size();
+    constexpr size_t addr_size = 4;  // encoded address width: imm32, mode-invariant (G2)
     
     switch (operand_type) {
         case 0x00: {

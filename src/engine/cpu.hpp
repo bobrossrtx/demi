@@ -66,7 +66,9 @@ public:
     //                          struct literals). Heap base stays 0x10000.
     //   [N-4 .. N)             stack top — RSP/RBP start at N and grow down.
     // Addresses come from bytecode operands (read_address_from_program,
-    // 4 or 8 bytes per CPU mode) or registers; both are 64-bit. The only
+    // always a 4-byte little-endian imm32 -- the 4 GB memory ceiling is
+    // the whole address space; LOADEX/STOREX carry the 64-bit forms) or
+    // registers; both are 64-bit. The only
     // allocation ceiling is DEMI_MAX_MEMORY_SIZE (config.hpp).
     // NOTE: the Program Counter (RIP) remains uint32_t — bytecode offsets,
     // not memory addresses. Program size is bounded by memory size but the

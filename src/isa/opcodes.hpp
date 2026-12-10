@@ -379,7 +379,19 @@ inline std::vector<uint8_t> pack_bytecode(const std::vector<uint8_t>& payload,
 // pass through untouched; container files are checked for magic, version,
 // declared size, and trailing-byte consistency. On a version mismatch or
 // truncated payload, returns false and sets `error`.
-inline bool unpack_bytecode(std::vector<uint8_t>& image, std::string* error = nullptr) {
+//
+// When `info` is non-null it reports the container's mode flag (byte 5:
+// bit 0 set = payload needs the VM's 64-bit mode) and whether a container
+// was present at all. The CLI loader feeds this into VM mode selection
+// (G2): explicit -x86/-x64 override, container flag next, 64-bit default.
+struct UnpackInfo {
+    bool had_container = false;
+    bool needs_64bit = false;
+};
+
+inline bool unpack_bytecode(std::vector<uint8_t>& image, std::string* error = nullptr,
+                            UnpackInfo* info = nullptr) {
+    if (info) *info = UnpackInfo{};
     auto fail = [&](const std::string& msg) {
         if (error) *error = msg;
         return false;
@@ -391,6 +403,7 @@ inline bool unpack_bytecode(std::vector<uint8_t>& image, std::string* error = nu
         image[3] != static_cast<uint8_t>(k_bytecode_magic[3])) {
         return true;  // legacy raw image: nothing to strip
     }
+    if (info) info->had_container = true;
     if (image.size() < k_bytecode_header_size) {
         return fail("bytecode container truncated: " + std::to_string(image.size()) +
                     " bytes, header needs " + std::to_string(k_bytecode_header_size));
@@ -402,6 +415,7 @@ inline bool unpack_bytecode(std::vector<uint8_t>& image, std::string* error = nu
                     std::to_string(k_isa_version) +
                     "); re-assemble from source");
     }
+    if (info) info->needs_64bit = (image[5] & k_bytecode_flag_64bit) != 0;
     const uint32_t payload_size = static_cast<uint32_t>(image[6]) |
                                   (static_cast<uint32_t>(image[7]) << 8) |
                                   (static_cast<uint32_t>(image[8]) << 16) |
