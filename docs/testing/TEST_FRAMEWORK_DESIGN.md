@@ -2,8 +2,6 @@
 
 ## Summary
 
-
-
 Run the runners for live counts (415 unit + 588 assembly at the time of
 writing; the suite grows continuously):
 
