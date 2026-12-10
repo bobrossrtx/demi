@@ -1,6 +1,6 @@
 ; Arithmetic Overflow and Underflow Test Suite
 ; Tests for overflow/underflow behavior in arithmetic operations
-; Author: copilot
+; Author: DemiEngine Team
 ; Category: Arithmetic
 
 ; =============================================================================
@@ -9,7 +9,7 @@
 
 .test "ADD 32-bit overflow wrap-around" {
     .description "Test that 0xFFFFFFFF + 1 wraps to 0"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -22,7 +22,7 @@
 
 .test "ADD maximum values overflow" {
     .description "Test adding two maximum values in 32-bit mode"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -35,7 +35,7 @@
 
 .test "ADD signed overflow positive" {
     .description "Test signed overflow: 0x7FFFFFFF + 1"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -48,7 +48,7 @@
 
 .test "INC overflow from max value" {
     .description "Test INC overflow: 0xFFFFFFFF + 1"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -60,7 +60,7 @@
 
 .test "multiple INC causing overflow" {
     .description "Test multiple increments wrapping around"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -78,7 +78,7 @@
 
 .test "SUB 32-bit underflow wrap-around" {
     .description "Test that 0 - 1 wraps to 0xFFFFFFFF"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -91,7 +91,7 @@
 
 .test "SUB minimum value underflow" {
     .description "Test subtracting from minimum signed value"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -104,7 +104,7 @@
 
 .test "DEC underflow from zero" {
     .description "Test DEC underflow: 0 - 1"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -116,7 +116,7 @@
 
 .test "multiple DEC causing underflow" {
     .description "Test multiple decrements wrapping around"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -130,7 +130,7 @@
 
 .test "SUB larger from smaller" {
     .description "Test subtracting larger value from smaller"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -147,7 +147,7 @@
 
 .test "MUL small values no overflow" {
     .description "Test multiplication without overflow"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -160,7 +160,7 @@
 
 .test "MUL causing overflow" {
     .description "Test multiplication overflow with large values"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -173,7 +173,7 @@
 
 .test "MUL overflow with max values" {
     .description "Test multiplying maximum values"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -186,7 +186,7 @@
 
 .test "MUL by zero after overflow setup" {
     .description "Test that multiplication by zero works correctly"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -203,7 +203,7 @@
 
 .test "ADD64 overflow wrap-around" {
     .description "Test 64-bit addition overflow"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "64-bit Operations"
     
     MODE64
@@ -217,7 +217,7 @@
 
 .test "SUB64 underflow wrap-around" {
     .description "Test 64-bit subtraction underflow"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "64-bit Operations"
     
     MODE64
@@ -230,7 +230,7 @@
 
 .test "INC64 overflow from max value" {
     .description "Test 64-bit increment overflow"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "64-bit Operations"
     
     MODE64
@@ -242,7 +242,7 @@
 
 .test "DEC64 underflow from zero" {
     .description "Test 64-bit decrement underflow"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "64-bit Operations"
     
     MODE64
@@ -258,7 +258,7 @@
 
 .test "ADD at boundaries near overflow" {
     .description "Test addition near overflow boundary"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -271,7 +271,7 @@
 
 .test "SUB at boundaries near underflow" {
     .description "Test subtraction near underflow boundary"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -284,7 +284,7 @@
 
 .test "ADD chain with overflow" {
     .description "Test chain of additions with overflow"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -299,7 +299,7 @@
 
 .test "SUB chain with underflow" {
     .description "Test chain of subtractions with underflow"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -318,7 +318,7 @@
 
 .test "overflow then underflow" {
     .description "Test ADD overflow followed by SUB underflow"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -331,7 +331,7 @@
 
 .test "alternating INC DEC at boundary" {
     .description "Test alternating increment/decrement at zero boundary"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -344,7 +344,7 @@
 
 .test "ADD with self overflow" {
     .description "Test adding register to itself causing overflow"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32
@@ -356,7 +356,7 @@
 
 .test "MUL overflow then ADD" {
     .description "Test multiplication overflow followed by addition"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     MODE32

@@ -4,7 +4,7 @@
 
 .test "zero flag after SUB resulting in zero" {
     .description "SUB that results in zero should set zero flag"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 42
@@ -16,7 +16,7 @@
 
 .test "zero flag after XOR self" {
     .description "XOR of register with itself sets zero flag"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 0xFFFFFFFF
@@ -27,7 +27,7 @@
 
 .test "CMP equal sets zero flag" {
     .description "CMP of equal values sets zero flag, enabling JE"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 100
@@ -43,7 +43,7 @@ equal:
 
 .test "CMP less-than clears zero flag" {
     .description "CMP of unequal values clears zero flag, enabling JNE"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 50
@@ -59,7 +59,7 @@ not_equal:
 
 .test "CMP greater-than enables JG" {
     .description "CMP with first operand greater enables JG"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 100
@@ -75,7 +75,7 @@ greater:
 
 .test "CMP less-than enables JL" {
     .description "CMP with first operand less enables JL"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 50
@@ -91,7 +91,7 @@ less:
 
 .test "CMP greater-or-equal enables JGE" {
     .description "CMP with first >= second enables JGE"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 100
@@ -107,7 +107,7 @@ greater_equal:
 
 .test "CMP less-or-equal enables JLE" {
     .description "CMP with first <= second enables JLE"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 50
@@ -123,7 +123,7 @@ less_equal:
 
 .test "ADD without overflow" {
     .description "ADD without overflow should not affect carry flag"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 10
@@ -135,7 +135,7 @@ less_equal:
 
 .test "INC updates result" {
     .description "INC increments value correctly"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 10
@@ -146,7 +146,7 @@ less_equal:
 
 .test "DEC updates result" {
     .description "DEC decrements value correctly"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 10
@@ -157,7 +157,7 @@ less_equal:
 
 .test "DEC to zero sets zero flag" {
     .description "Decrementing to zero sets zero flag"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 1
@@ -168,7 +168,7 @@ less_equal:
 
 .test "multiple CMPs with different flags" {
     .description "Multiple comparisons set different flag states"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 50
@@ -199,7 +199,7 @@ third_greater:
 
 .test "conditional jumps based on arithmetic" {
     .description "Conditional jumps work after arithmetic operations"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 10
@@ -220,7 +220,7 @@ is_less:
 
 .test "flag preservation across operations" {
     .description "Flags set by CMP are preserved until next flag-setting op"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Flags"
     
     LOAD_IMM R0, 100

@@ -1,6 +1,6 @@
 ; SSE Comparison Operations Test Suite
 ; Tests for CMPPS (packed single) and CMPPD (packed double) with all 8 predicates
-; Author: copilot
+; Author: DemiEngine Team
 ; Category: SIMD
 
 ; Comparison predicates:
@@ -19,7 +19,7 @@
 
 .test "CMPPS EQ - equality comparison" {
     .description "Test CMPPS with EQ predicate (equal)"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; Load identical values into XMM0 and XMM1
@@ -38,7 +38,7 @@
 
 .test "CMPPS EQ - inequality comparison" {
     .description "Test CMPPS EQ with different values"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; Load different values
@@ -57,7 +57,7 @@
 
 .test "CMPPS LT - less than comparison" {
     .description "Test CMPPS with LT predicate (less than)"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [2.0, 3.0, 1.0, 4.0] (as stored: low=[2.0,3.0], high=[1.0,4.0])
@@ -78,7 +78,7 @@
 
 .test "CMPPS LE - less than or equal comparison" {
     .description "Test CMPPS with LE predicate"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [1.0, 2.0, 3.0, 2.0]
@@ -98,7 +98,7 @@
 
 .test "CMPPS NEQ - not equal comparison" {
     .description "Test CMPPS with NEQ predicate"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [1.0, 2.0, 3.0, 4.0]
@@ -118,7 +118,7 @@
 
 .test "CMPPS NLT - not less than (greater or equal)" {
     .description "Test CMPPS with NLT predicate"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [3.0, 2.0, 1.0, 2.0]
@@ -138,7 +138,7 @@
 
 .test "CMPPS NLE - not less or equal (greater than)" {
     .description "Test CMPPS with NLE predicate"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [3.0, 2.0, 1.0, 2.5]
@@ -158,7 +158,7 @@
 
 .test "CMPPS with zero values" {
     .description "Test CMPPS with zero comparisons"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [0.0, -0.0, 1.0, 0.0]
@@ -183,7 +183,7 @@
 
 .test "CMPPD EQ - equality comparison" {
     .description "Test CMPPD with EQ predicate for packed doubles"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; Load identical doubles into XMM0 and XMM1
@@ -203,7 +203,7 @@
 
 .test "CMPPD LT - less than comparison" {
     .description "Test CMPPD with LT predicate"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [1.0, 3.0] as doubles
@@ -224,7 +224,7 @@
 
 .test "CMPPD LE - less than or equal" {
     .description "Test CMPPD with LE predicate"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [2.0, 3.0]
@@ -245,7 +245,7 @@
 
 .test "CMPPD NEQ - not equal" {
     .description "Test CMPPD with NEQ predicate"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [1.5, 2.5]
@@ -266,7 +266,7 @@
 
 .test "CMPPD NLT - not less than (greater or equal)" {
     .description "Test CMPPD with NLT predicate"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [3.0, 1.0]
@@ -287,7 +287,7 @@
 
 .test "CMPPD NLE - not less or equal (greater than)" {
     .description "Test CMPPD with NLE predicate"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [3.0, 2.0]
@@ -308,7 +308,7 @@
 
 .test "CMPPD with zero values" {
     .description "Test CMPPD with zero comparisons"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [0.0, 1.0]
@@ -333,7 +333,7 @@
 
 .test "CMPPS all predicates consistency" {
     .description "Verify predicate consistency (LT vs NLT, etc.)"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [2.0, 2.0, 2.0, 2.0]
@@ -352,7 +352,7 @@
 
 .test "CMPPS equal values with EQ and NEQ" {
     .description "Test that EQ and NEQ are inverses for equal values"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; Load same values
@@ -376,7 +376,7 @@
 
 .test "CMPPD boundary values" {
     .description "Test CMPPD with very close values"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     ; XMM0: [1.0, 1.0000001]
@@ -397,7 +397,7 @@
 
 .test "CMPPS self-comparison" {
     .description "Test comparing register with itself"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     LOAD_IMM64 XMM0, 0x4000000040400000
@@ -413,7 +413,7 @@
 
 .test "CMPPD self-comparison with NEQ" {
     .description "Test self != self should be all false"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     LOAD_IMM64 XMM2, 0x4000000000000000

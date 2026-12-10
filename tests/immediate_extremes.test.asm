@@ -4,7 +4,7 @@
 
 .test "load immediate zero" {
     .description "Load zero immediate"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 0
@@ -14,7 +14,7 @@
 
 .test "load immediate one" {
     .description "Load one immediate"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 1
@@ -24,7 +24,7 @@
 
 .test "load immediate max 32-bit" {
     .description "Load maximum 32-bit value"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 0xFFFFFFFF
@@ -34,7 +34,7 @@
 
 .test "load immediate max signed positive" {
     .description "Load maximum positive signed 32-bit value"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 0x7FFFFFFF
@@ -44,7 +44,7 @@
 
 .test "load immediate min signed negative" {
     .description "Load minimum negative signed 32-bit value"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 0x80000000
@@ -54,7 +54,7 @@
 
 .test "load immediate powers of 2" {
     .description "Load various powers of 2"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 1
@@ -84,7 +84,7 @@
 
 .test "load immediate alternating bits" {
     .description "Load alternating bit patterns"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 0xAAAAAAAA
@@ -96,7 +96,7 @@
 
 .test "load immediate byte boundaries" {
     .description "Load values at byte boundaries"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 0xFF
@@ -116,7 +116,7 @@
 
 .test "load 64-bit immediate zero" {
     .description "Load 64-bit zero"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM64 R0, 0
@@ -127,7 +127,7 @@
 
 .test "load 64-bit immediate max" {
     .description "Load maximum 64-bit value"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM64 R0, 0xFFFFFFFFFFFFFFFF
@@ -138,7 +138,7 @@
 
 .test "load 64-bit immediate crossing boundary" {
     .description "Load 64-bit value that crosses 32-bit boundary"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM64 R0, 0x00000001FFFFFFFF
@@ -148,7 +148,7 @@
 
 .test "load 64-bit immediate upper half only" {
     .description "Load 64-bit value with only upper 32 bits set"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM64 R0, 0x0000000100000000
@@ -158,7 +158,7 @@
 
 .test "immediate in all formats - decimal" {
     .description "Load immediate in decimal format"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 42
@@ -168,7 +168,7 @@
 
 .test "immediate in all formats - hex" {
     .description "Load immediate in hexadecimal format"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 0x2A
@@ -178,7 +178,7 @@
 
 .test "immediate in all formats - binary" {
     .description "Load immediate in binary format"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 0b101010
@@ -188,7 +188,7 @@
 
 .test "immediate in all formats - octal" {
     .description "Load immediate in octal format"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 0o52
@@ -198,7 +198,7 @@
 
 .test "immediate value consistency" {
     .description "Same value in different formats produces same result"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 255
@@ -223,7 +223,7 @@ fail:
 
 .test "large immediate values in arithmetic" {
     .description "Use large immediates in arithmetic operations"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     LOAD_IMM R0, 0x7FFFFFFF
@@ -235,7 +235,7 @@ fail:
 
 .test "immediate zero in all operations" {
     .description "Zero immediate behaves correctly in all operations"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 0
