@@ -1,402 +1,487 @@
-# DEMI — Master Todolist
+# DEMI -- Master Todolist
 
 > Consolidated from: roadmap.md, docs/development/*, docs/reference/OPCODE_STATUS.md,
-> docs/PROMOTION_PLAN.md, notes/*, scratch/FRAME_MODEL_NOTES.md, session library,
-> inline code TODOs, and security-remediation commit messages.
+> docs/PROMOTION_PLAN.md, notes/*, inline code TODOs, security-remediation commit
+> messages, and the 2026-12-10 full architecture audit (session 0086).
 > Status markers: 🔴 LIVE BUG · 🟠 TODO · 🟡 PARTIAL · 🔵 BACKLOG · ⚪ STALE DOC (verify/clean up)
-> Last audited: 2026-11-25 (session 0035)
+> Last audited: 2026-12-10 (session 0086; suites verified live: 415/415 unit,
+> 571+17skip/588 asm, 38/38 Demi regression VM+native, debug AND sanitize builds)
 
 ---
 
-## 0. Hygiene
+## 0. v0.1.0-ALPHA RELEASE GATE 🔴 (2026-12-10 audit)
 
-- [x] ✅ **Stdlib conversion work committed** (sessions 0024 follow-ups landed
-      through bd1c4bd, 2026-11-30)
-- [x] ✅ **Debug leftovers before release** (verified 2026-12-01):
-  - [x] Temp `.dasm.o` for `--shared` is removed after linking
-        (`std::remove` in main.cpp) — the session-0024 note was stale
-  - [x] `DEMI_EXT_DEBUG` eprintln traces no longer exist in `src/engine/cpu.cpp`
-- [x] ✅ **Root junk cleaned** (2026-12-01): stray `test` ELF removed and
-      `/test` gitignored; `demi`/`stdlib.so`/`*.dasm.o`/`graphify-out/` were
-      already ignored; `scratch/` ignored with `FRAME_MODEL_NOTES.md` preserved
-      at `notes/archive/`
-- [x] ✅ `scratch/` cleanup — diag/debug files were already gitignored; the one
-      tracked note moved to `notes/archive/`
+Everything else is backlog. An item ships in the alpha or it is explicitly
+deferred below -- nothing in between. Ordered by severity.
+
+- [ ] 🔴 **G1. Load-time bytecode validation** -- one linear scan over the
+      program image before execution: opcode known, operand lengths fit,
+      register indices valid, jump targets within the image. Today every
+      program-stream bounds check in the inlined dispatcher is `#ifndef
+      NDEBUG` (opcode_dispatcher_inlined.cpp:265-274, :964-966), so release
+      builds execute malformed bytecode with OOB reads (UB). The DBC1
+      container checks declared-vs-actual size (src/isa/opcodes.hpp:394-400)
+      but not instruction well-formedness. Maintainer decision: guest
+      bytecode is treated as UNTRUSTED for the C API. Validate where
+      unpack_bytecode already runs (main.cpp loader + engine_c_api.cpp);
+      permissive-log for one release, then reject. Add fuzz tests (mutate
+      valid payloads). Reference practice: Wasm mandates validation before
+      execution (webassembly.github.io/spec, Validation chapter).
+
+- [ ] 🔴 **G2. 64-bit default + wire the DBC1 64-bit flag** --
+      pack_bytecode writes k_bytecode_flag_64bit into container byte 5
+      (src/isa/opcodes.hpp:350,368) but NOTHING consumes it: unpack_bytecode
+      never reads byte 5 (:405-418) and VM mode comes only from
+      Config::architecture (AUTO -> 32-bit, src/engine/cpu.cpp:57-65,
+      :235-237). Maintainer decisions: VM defaults to 64-bit; mode-coverage
+      testing across VM/native/x86/x64.
+      1. Loader reads byte 5 -> sets MODE_64BIT; -x86/-x64 flags override.
+      2. Flip AUTO default to MODE_64BIT (cpu.cpp:237).
+      3. Run the FULL suite in BOTH modes (415 unit, 588 asm, 38 Demi
+         VM+native, regression_x64, regression_libraries, regression_dynamics).
+         Expect a small breakage list of 32-bit-idiom examples; each break
+         becomes a pinned mode-coverage test.
+      Fix the stale comment at main.cpp:2288-2289 ("VM target is the
+      64-bit-mode ISA" -- aspirational until this lands).
+
+- [ ] 🔴 **G3. Fusion flag divergence + golden-vector harness** --
+      (a) Fused arithmetic leaves CARRY/OVERFLOW stale: hot-path ADD sets
+      all four flags mode-aware (opcode_dispatcher_inlined.cpp:299-347) but
+      fuse_load_imm_arithmetic (instruction_fusion.cpp:430-439) and
+      fuse_arithmetic_store (:503-512) clear only ZERO|SIGN. LOAD_IMM+ADD
+      followed by JC/JNC/JA/JBE diverges depending on whether fusion fired.
+      Fix: one shared mode-aware set_add_flags/set_sub_flags helper
+      (cpu_flags.hpp -- NOT isa/, assembler includes opcodes.hpp) used by
+      hot path, consolidated handlers, and BOTH fusion sites. Tests:
+      sign-after-ADD, carry-after-fused-ADD, 64-bit overflow.
+      (b) Golden-vector differential harness (ex-§1a P0): one program,
+      byte-identical final state across all dispatch paths AND BOTH MODES
+      (G2 makes mode a harness dimension) over tests + kernels + exceptions.
+      This gates G2's flip and every future dispatch change.
+
+- [x] ✅ **G4. CI runs the language regression suites** -- DONE 2026-12-10.
+      All four scripts (regression_demi/x64/libraries/dynamics.sh) wired as
+      test.yml steps after the unit+asm suites; a `make install-stdlib` step
+      runs first (the suites resolve `#include <stdlib.*>` from the installed
+      user library). run_comparison.py's fail-on-mismatch gate already landed
+      (a59eb01). The -q hang fixed at the root: unknown CLI arguments now
+      exit 1 instead of being silently dropped (src/main.cpp ArgParser), and
+      the harness calls `-bd <file>` without the nonexistent `-q`.
+
+- [ ] 🟠 **G5. Guest fd passthrough (read/write)** -- SYS_CLOSE correctly
+      refuses fds the guest did not open (SC-003, cpu.cpp:1347-1358), but
+      SYS_READ/SYS_WRITE still have "unknown fd -> pass to kernel" branches
+      (cpu.cpp:1195-1205, :1210-1221). With --sandbox --allow-read a guest
+      can read/write engine-owned fds (bytecode file, log, device fds).
+      Align read/write/close on one fd-policy predicate.
+
+- [ ] 🟠 **G6. REPL: unavailable in v0.1.0** (maintainer decision) --
+      keep the flag registered (main.cpp:1094) but print "The REPL is not
+      available in v0.1.0" and exit non-zero instead of reaching run_repl()
+      (main.cpp:1748-1749). Remove REPL mentions from README/FEATURES.
+      Known REPL bugs (import dropping parser.cpp:143-148; typo-poisoning +
+      whole-program re-execution repl.cpp:231-283) are deferred WITH the
+      feature, not left as surprise bugs. §6b stays deferred.
+
+- [ ] 🟠 **G7. Provable performance numbers** (maintainer decision:
+      accurate and provable, or not printed) --
+      1. Harness: in-process timing with an empty-binary floor gate
+         (sub-ms whole-process timing invalidates native/C ratios: empty
+         gcc binary ~2.5 ms vs mandel native 1.2 ms).
+      2. One results JSON -> generator stamps README table + CHANGELOG
+         (they currently disagree: README.md:17-27 says 156-2164x /
+         1.07-2.4x; CHANGELOG says 172-1964x / 1.16-2.4x).
+      3. Date-stamp machine spec. No numbers in release notes until 1+2.
+
+- [ ] 🟠 **G8. Release hygiene sweep (all small)** --
+      - TODO.md truth pass: THIS file (done 2026-12-10; see resolved marks).
+      - Linux-only wording (maintainer decision): README.md:102 Status,
+        CONTRIBUTING.md, issue template. Mingw path stays in the tree,
+        marked unsupported; do NOT delete.
+      - scripts/pentest_c_api.py:7 hardcodes ~/demi/bin/... -> repo-relative.
+      - main.cpp:190-216 arg-phase allowlists duplicated in 3 places with a
+        dead clause (`allow_ioctl && name != "vfs_container"` -- always
+        true). Replace with a phase tag on the arg definition.
+      - virtual_disk.cpp:447-453 "HackerCraft VFS" strings -> neutral or
+        configurable before anyone sees engine output.
+      - Delete redundant discarded validate_memory_read/write calls
+        (opcodes_consolidated.cpp:1108, :1179, :1258, ...) now that the
+        validators are always-active (cpu.cpp:332-358).
+
+- [ ] 🟠 **G9. Split debug/release native output** (maintainer request) --
+      one compile, two artifacts, gcc/objcopy convention:
+      - `-o out` -> `out` (stripped) + `out.debug` (DWARF + symtab +
+        section headers), wired with a .gnu_debuglink section so
+        `gdb ./out` auto-loads symbols from out.debug.
+      - Today the dichotomy already half-exists: no -g -> ZERO section
+        headers (verified: e_shnum=0, "no section header"); -g -> sections
+        + broken DWARF (D1) + one-symbol symtab (D3). The stripped side
+        should keep at least .shstrtab/.comment/section headers so size,
+        nm and triage tooling still work on release binaries.
+      - Code bytes are identical; only the section tail differs -- the
+        emitter forks after codegen and truncates for the stripped copy
+        (e_shoff=0), so cost is ~zero.
+      - Explicitly a debug-INFO split, not an optimization split: native
+        codegen has no -O levels today; do not pretend otherwise in docs.
+      - Prereqs: D1 (dot names), D3 (per-function symbols) or the debug
+        artifact is pointless. Tests: stripped file has no symtab/DWARF,
+        debug file has both + valid debuglink; both run identically.
+
+### Deferred from the gate (explicit, not silent)
+- try/catch native = graceful trap (README Status) -- documented gap.
+- SYS_CREAT / sockets / fork-exec / signals (§5) -- documented gaps.
+- DEBUG 0x42 directive migration (§1a-3) -- assembler-side only now; post-alpha.
+- demi.toml (§11), SIMD gaps (§3c), DASM Stage 2/3 (§9), REPL spec work (§6b).
 
 ---
 
-## 1. LIVE ENGINE BUGS — ALL RESOLVED 2026-11-25 (session 0035) ✅
+## 0a. Maintainer decisions (2026-12-10, session 0086)
 
-- [x] ✅ **Parser: identifier before `{` in if/while condition** — fixed in
-  commit 2c3b4bc (suppress_struct_literal_ wraps if/elif/while conditions).
-- [x] ✅ **Two while loops + later 2-arg call with let-variable args** — no
-  longer reproduces (call-ABI rewire in 6c506c4 + fusion WIDE fix). Verified
-  across six hostile variants, all modes. Regression: examples/demi/
-  test_calls_loops.dem. Literal-args workarounds removed from lang_calls*.dem.
-- [x] ✅ **Instruction fusion corrupts memory-resident locals** — root cause:
-  fused LOAD_IMM+STORE / arith+STORE / LOAD+arith ignored the WIDE (0xDF)
-  prefix, truncating dword stores to a byte and leaking wide_pending_ onto
-  later memory ops. try_fuse_and_execute now defers under a pending WIDE
-  (commit 5ad9840). Four fusion unit tests cover it.
-- [x] ✅ **Stack-frame locals model (3rd attempt)** — landed in fe1e23b.
-  Recursion works (mutual recursion, fib, native deep600=600), no
-  49-local ceiling, all suites green. DEMI_NO_FRAMES=1 = old model.
-- [x] ✅ **VM 32-bit vs native 64-bit MUL/promotion mismatch** — root cause was
-  NOT MUL: the native SYS_ARRAY_NEW returned the post-bump heap top instead
-  of the data address, so native arrays carried corrupt bases (commit
-  511ece1). alg_matrix now checksums 11868 on both backends; pinned by
-  examples/demi/test_arrays_dynamic.dem.
-- [x] ✅ **LOADR (0x41) "stubbed"** — was already fully implemented (with WIDE
-  support); the real gap was STORER missing from the threaded dispatch table
-  (commit 1d975ef).
-- [x] ✅ **In-assembly test execution** — TODO.md overstated it; unit suite
-  (414) covers execution paths. Remaining ASSERT_OUTPUT capture niceties
-  tracked in §7 if ever needed.
-- [ ] 🟡 **Jump handlers: no valid-instruction-start validation on targets**
-  (JNS/JNZ TODOs at opcodes_consolidated.cpp) — still open, low priority,
-  deferred (easy to break execution paths for marginal safety gain).
-
-## 1a. BOARD P0s -- opened 2026-12-09 (sessions 0071-0073, verified vs live tree post-6f836e1)
-
-> From the full board assessment (0073) and follow-ups. The dispatcher flip
-> (6f836e1) and orphan-dispatcher deletion (451f282) already landed; items
-> below are what remains from that assessment. Order = board's sequence.
-
-- [ ] 🔴 **Golden-vector differential harness** -- one program, byte-identical
-      final state across ALL dispatch paths (inlined default, predictive via
-      DEMI_BRANCH_PRED=1, fallback, step() vs execute()) over tests + kernels +
-      exceptions. The flip shipped without this gate; its two latent
-      divergences (maxsteps watchdog, hot-path 0x42) were caught by test luck.
-      This is also the gate for the ADD-flags fix and the DEBUG migration.
-- [ ] 🔴 **Fallback 0x42 divergence** -- `case 0x42:` at
-      opcode_dispatcher_inlined.cpp:1101 (dispatch_opcode_inlined_fallback)
-      still runs stale debug-directive semantics; the hot path now delegates
-      to handle_exception_family (:473-486). :760 comment still says
-      `// DEBUG`. Fix or delete the block; harness proves it.
-- [ ] 🔴 **ADD flags: one mode-aware helper, all five bodies** -- predictive
-      (opcode_dispatcher_predictive.cpp:130-194): carry mode-blind
-      (`result < old_value`), overflow hardcoded bit 31, FLAG_SIGN never set
-      (JS/JNS see stale sign after ADD), :178-181 registers_64 write clobbers
-      32-bit zero-extension. Fusion sites leave CARRY/OF stale
-      (instruction_fusion.cpp:431-439; :503-511 clears only ZERO|SIGN).
-      set_add_flags helper in cpu_flags.hpp (NOT isa/ -- assembler includes
-      opcodes.hpp); rewrite all bodies + fusion sites; width fix as own hunk;
-      new tests: sign-after-ADD, 64-bit overflow. Rescoped 0072: one unit,
-      five bodies, fusion mandatory (not conditional).
-- [ ] 🟠 **Migrate DEBUG directive off 0x42** -- 0x42 kept = exception family
-      (board decision 0073; hot path done in 6f836e1), but the debug-directive
-      leg (assembler DEBUG syntax + fallback dispatcher + docs) still points
-      at 0x42 and is divergent. Pick a free byte (0x34-0x3A squat marked
-      RESERVED per 0073, reclaim post-harness), update 5+1 sites + tests.
-- [ ] 🟠 **CMP 32-bit fix + benchmark re-timing before publishing numbers** --
-      translate_cmp (disa_compiler.cpp:1617) emits 64-bit CMP; signed compares
-      invert on negatives (mandel: native 960 vs VM+C 120). Whole-process
-      sub-ms timing floor invalidates native/C ratios (empty gcc binary
-      ~2.5ms vs mandel native 1.2ms): re-time in-process with an empty-binary
-      floor gate. 8404599 harness numbers stay unpublished until both land;
-      harness CLI also hangs on `-q` (unknown arg, RC=124) and treats
-      outputs_match=false as WARNING-only.
-- [x] 🟠 **Docs-truth half-day** -- DONE 2026-12-10 (commit c9f6024): README
-      counts synced to the runners (588 asm / 222 dispatchable), every docs
-      number traced to the live tree, CROSS_REFERENCE sources updated off the
-      deleted registry, census made rerunnable (scripts/opcode_census.py).
-      Remaining from this item: debugger status boxes (6a) if still stale.
-- [ ] 🟡 **REPL: banner + ~20-line poison/import package** -- imports silently
-      dropped (parser.cpp:144-148; mod.imports has no consumer in tree),
-      typo-poisoning (buffer appended pre-parse, repl.cpp:231-283), whole
-      program re-executed per input. Cut from the next slice; don't call it
-      repaired.
+1. **C API threat model**: undecided historically; DEFAULT = guest bytecode
+   is untrusted (makes G1 release-blocking, costs nothing for trusted input).
+2. **VM defaults to 64-bit**, with mode-coverage testing for all runtimes
+   (G2).
+3. **v0.1.0 is Linux-only** (G8 wording item; mingw untouched).
+4. **REPL unavailable in v0.1.0** until further notice (G6).
+5. **Performance claims must be accurate and provable** (G7).
 
 ---
 
-## 2. SECURITY HARDENING 🟠 (P0–P3 mostly fixed; follow-ups documented)
+## 1. LIVE ENGINE BUGS -- ALL RESOLVED 2026-11-25 (session 0035) ✅
 
-- [x] ✅ **C API: enable watchdog by default** — `demi_engine_default_config()`
-      sets `max_execution_ticks = 5'000'000` (engine_c_api.cpp); documented in
-      `docs/usage/EMBEDDING_API.md`
-- [ ] 🟠 **C API: make debug-only bounds check unconditional** — `validate_memory_write`
-      is `#ifndef NDEBUG` in cpu.cpp; make it release (cheap, defense-in-depth)
-- [ ] 🟠 **C API: add `demi_engine_is_valid()` query** for host handle verification
-- [ ] 🟠 **FZ-005/MEM-003: full lazy-commit memory buffer** (calloc-backed) — partial
-      fix in commit 052ff8e; touches ~120 memory-access sites; documented follow-up
-- [ ] 🟠 **SC-004: full sys_open flag support** (O_CREAT/O_TRUNC/O_APPEND) — currently
-      rejects with -EINVAL; needs VFS-aware creat/trunc; documented follow-up
-- [ ] 🟡 **Codacy web UI (2 min)**: raise Lizard_ccn threshold 8→12, nloc 50→80
-      (`notes/codacy-before-after.md`)
-- [ ] 🟡 **Codacy remaining ~80–100 issues**: 31× string::find→starts_with, ~20–30
-      complexity hotspots, ~55 markdown/shell lint
-- [ ] 🔵 Embedding API review per roadmap: unified C/C++ error reporting, callback
-      lifetime ergonomics, richer syscall interception, granular quotas (memory/file
-      handles/syscalls), async execution + cancellation
+- [x] ✅ **Parser: identifier before `{` in if/while condition** -- commit 2c3b4bc.
+- [x] ✅ **Two while loops + later 2-arg call with let-variable args** -- fixed
+  (call-ABI rewire 6c506c4 + fusion WIDE fix). Regression: examples/demi/test_calls_loops.dem.
+- [x] ✅ **Instruction fusion corrupts memory-resident locals** -- WIDE-prefix
+  defer (5ad9840); four fusion unit tests.
+- [x] ✅ **Stack-frame locals model (3rd attempt)** -- fe1e23b; recursion works
+  VM + native; DEMI_NO_FRAMES=1 = old model.
+- [x] ✅ **VM 32-bit vs native 64-bit MUL/promotion mismatch** -- SYS_ARRAY_NEW
+  base fix (511ece1); pinned by examples/demi/test_arrays_dynamic.dem.
+- [x] ✅ **LOADR (0x41)** -- was implemented; real gap was STORER missing from
+  the threaded dispatch table (1d975ef).
+- [x] ✅ **In-assembly test execution** -- TODO overstated it; unit suite covers
+  execution paths.
+- [ ] 🟡 Jump handlers: no valid-instruction-start validation on targets
+  (opcodes_consolidated.cpp:987, :1010). NOTE (0086): those handlers are NOT
+  the hot path anymore (inlined dispatcher is); superseded in priority by G1,
+  which validates the stream at load time. Re-judge after G1 lands.
+
+## 1a. Board P0s -- RESHAPED 2026-12-10 (audit 0086)
+
+Items from the 2026-12-09 board assessment, re-verified against the tree:
+
+- [x] ✅ **Fallback 0x42 divergence** -- FIXED: case 0x42 at
+  opcode_dispatcher_inlined.cpp:1100-1110 delegates to handle_exception_family;
+  the stale debug-directive semantics are gone. Remaining 0x42 work is the
+  assembler-side DEBUG migration (item 3 below), deferred post-alpha.
+- [x] ✅ **ADD flags, hot path** -- mode-aware ZERO/CARRY/OVERFLOW/SIGN
+  (opcode_dispatcher_inlined.cpp:299-347). REMAINING: the two fusion sites
+  leave CARRY/OF stale -- now tracked as G3(a); the old "predictive
+  dispatcher" wording is obsolete (file deleted in c7435ee).
+- [x] ✅ **CMP 32-bit fix** -- translate_cmp emits 32-bit CMP with the
+  semantics comment (disa_compiler.cpp:1617-1624). Signed-compare inversion
+  fixed. Benchmark re-timing still owed: G7.
+- [x] ✅ **Dispatcher consolidation** -- predictive dispatcher, branch
+  prediction unit, OpcodeRegistry deleted (c7435ee, ~1,300 lines); inlined
+  computed-goto loop is the only path.
+- [x] ✅ **Docs-truth half-day** -- c9f6024: README counts synced, numbers
+  traced to the live tree, census rerunnable (scripts/opcode_census.py).
+  Remaining: debugger status boxes if still stale; benchmark-number drift
+  (README vs CHANGELOG) -> G7.
+- [ ] 🟠 **Migrate DEBUG directive off 0x42** -- pick a free byte, update
+  assembler syntax + docs + tests (5+1 sites). POST-ALPHA (G2's container
+  bump is the natural vehicle: k_isa_version++ forces reassembly anyway).
+- [ ] 🟠 **Golden-vector differential harness** -- promoted to G3(b).
 
 ---
 
-## 3. VM OPCODES — UNIMPLEMENTED 🟠 (from docs/reference/OPCODE_STATUS.md — authoritative)
+## 2. SECURITY HARDENING 🟠 (P0-P3 mostly fixed; follow-ups documented)
 
-### 3a. Phase 3 — Core completion
-- [x] ✅ OR64 (0x57), XOR64 (0x58), NOT64 (0x59), SHL64 (0x5A), SHR64 (0x5B)
-  — verified dispatched and correct (2026-12-01; note OR64/XOR64/NOT64/SHL64/
-  SHR64 use the 4-byte `op dst src1 src2` encoding)
-- [x] ✅ MULEX (0x63), DIVEX (0x64), CMPEX (0x65), PUSHEX (0x68), POPEX (0x69)
-  — landed 2026-12-01: handlers in opcodes/{mulex,divex,cmpex,pushex,popex}.cpp,
-  wired into the inlined dispatcher, consolidated dispatcher, and registry;
-  assembler encoders mapped (enc_alu_2reg / enc_single_reg). Dispatchable
-  count re-measured: 158 → 163. Tests: tests/extended_ops.test.asm (6).
+- [x] ✅ **C API: watchdog on by default** -- max_execution_ticks = 5'000'000
+  (engine_c_api.cpp:94); documented in docs/usage/EMBEDDING_API.md.
+- [x] ✅ **C API: demi_engine_is_valid()** -- exists (engine_c_api.cpp:145;
+  handle magic validation :34-43); unit test c_api_engine_is_valid.
+- [x] ✅ **Memory bounds validation unconditional** -- validate_memory_read/
+  write are always active (cpu.cpp:332-358); no NDEBUG gate.
+- [x] ✅ **SC-003: guest may only close fds it opened** (cpu.cpp:1347-1358).
+- [x] ✅ **SC-004: sys_open rejects unsupported flag bits with -EINVAL**
+  instead of silent masking (cpu.cpp:1287-1299); vdisk path supports the
+  full flag set.
+- [ ] 🟠 **Guest fd passthrough for read/write** -- G5.
+- [ ] 🟠 **FZ-005/MEM-003: full lazy-commit memory buffer** (calloc-backed) --
+  partial fix in 052ff8e; ~120 memory-access sites; documented follow-up.
+- [ ] 🟡 **Codacy web UI (2 min)**: raise Lizard_ccn threshold 8->12, nloc
+  50->80 (notes/codacy-before-after.md).
+- [ ] 🟡 **Codacy remaining ~80-100 issues**: 31x string::find->starts_with,
+  ~20-30 complexity hotspots, ~55 markdown/shell lint.
+- [ ] 🔵 Embedding API review: unified C/C++ error reporting, callback
+  lifetime ergonomics, richer syscall interception, granular quotas, async
+  execution + cancellation. Blocked on threat-model revisit (decision 1).
 
-### 3b. Phase 4 — Defined but not dispatched (Low)
-- [ ] AVX: VORPD (0xD2), VXORPD (0xD3) — enum'd, no handler
-- [ ] MMX: PSUBD (0xE6), PCMPEQB (0xE7), PCMPEQW (0xE8), PCMPEQD (0xE9), EMMS (0xEA)
-- [ ] DEBUG directive (0x42) — runtime print/break/dump
-  ⚪ STALE 2026-12-09: 0x42 = exception family (board 0073, commit 6f836e1);
-  see §1a -- DEBUG needs migration to a free byte
+---
+
+## 3. VM OPCODES -- UNIMPLEMENTED 🟠 (docs/reference/OPCODE_STATUS.md is authoritative)
+
+### 3a. Phase 3 -- Core completion
+- [x] ✅ OR64/XOR64/NOT64/SHL64/SHR64 (2026-12-01; 4-byte `op dst src1 src2` encoding)
+- [x] ✅ MULEX/DIVEX/CMPEX/PUSHEX/POPEX (2026-12-01); dispatchable 158 -> 163.
+
+### 3b. Phase 4 -- Defined but not dispatched (Low)
+- [ ] AVX: VORPD (0xD2), VXORPD (0xD3); MMX: PSUBD/PCMPEQB/PCMPEQW/PCMPEQD/EMMS
+- [ ] DEBUG directive (0x42) -> §1a migration item, post-alpha
 - [ ] MODEFLAG (0x73)
 
-### 3c. SIMD enhancement gaps (`docs/development/MISSING_CURRENTLY.md`)
-- [ ] P1: VMIN, VSUB, VAND, VOR, VXOR, VCMPEQ, VCMPLT; float32 support in basic SIMD
+### 3c. SIMD enhancement gaps (docs/development/MISSING_CURRENTLY.md)
+- [ ] P1: VMIN, VSUB, VAND, VOR, VXOR, VCMPEQ, VCMPLT; f32 in basic SIMD
 - [ ] P2: VDIV, VSQRT, VABS, VNEG, VNOT, VSHL, VSHR, VCMPLE, VCMPGE, VCMPNE, VSUM
-- [ ] P3: VSAR, VHMIN, VHMAX, VSHUFFLE, VPERMUTE, VBLEND, VINSERT, VEXTRACT;
-        8/16-bit element variants (VADDB/VADDW...)
+- [ ] P3: VSAR, VHMIN, VHMAX, VSHUFFLE, VPERMUTE, VBLEND, VINSERT, VEXTRACT; 8/16-bit variants
 - [ ] P4: VHAVG
 
-### 3d. FPU — doc/impl conflicts ✅ RESOLVED (2026-12-01)
-- [x] ✅ FSIN/FCOS/FTAN/FSQRT "dual assignment" was FPU_REFERENCE.md (correct:
-      0xAA/0xAB/0xAC/0xAD, matches opcode_registry.cpp) vs the historical
-      FUTURE_OPCODES.md plan (0xB1-0xB3/0xB0) — the latter is a bannered
-      historical doc; no code change needed
-- [x] ✅ FABS (0xAE), FCHS (0xAF) — verified implemented and documented
-- [ ] FPU constant loaders: FLDZ (0xB4), FLD1 (0xB5), FLDPI (0xB6) [P2];
-        FLDL2E (0xB7), FLDL2T (0xB8), FLDLG2 (0xB9), FLDLN2 (0xBA) [P3]
-        — enum'd in docs, no handlers registered (real remaining gap)
+### 3d. FPU
+- [x] ✅ FSIN/FCOS/FTAN/FSQRT doc conflict resolved (FPU_REFERENCE matches registry)
+- [x] ✅ FABS (0xAE), FCHS (0xAF) implemented + documented
+- [ ] FLDZ (0xB4), FLD1 (0xB5), FLDPI (0xB6) [P2]; FLDL2E/FLDL2T/FLDLG2/FLDLN2 [P3]
 
 ### 3e. DASM Stage 2 (roadmap.md:19)
-- [ ] ~32 VM opcodes still unimplemented for the bytecode backend (81.7% → 100%)
+- [ ] ~32 VM opcodes unimplemented for the bytecode backend (81.7% -> 100%)
 
 ---
 
-## 4. STDLIB ROADMAP 🟠 (`docs/development/STDLIB_ROADMAP.md` — current architecture)
+## 4. STDLIB ROADMAP 🟡 (docs/development/STDLIB_ROADMAP.md)
 
-### Phase 2 — Done (2026-11-25)
-- [x] `str.compare` (as `str.cmp`), `str.copy`, `str.to_int`, `str.from_int`
-- [x] `math.pow`, `math.random_range`
-- [x] `console.read_i32`, `console.read_line`
-- [x] `mem.set`, `mem.compare`
-- Note: most of these predate the Phase-2 session; the new work was
-  str.from_int, math.random_range, console.read_line/read_i32.
+### Phase 2 -- Done (2026-11-25)
+- [x] str.compare/copy/to_int/from_int; math.pow/random_range;
+      console.read_i32/read_line; mem.set/compare
 
-### Phase 3 — Later
-- [ ] `file.*` module (DASM wrappers over INT 0x80 file syscalls)
-- [ ] `math.sqrt_f` / float support across the ABI (FPU regs in the shim)
-- [ ] `sys.argc` / `sys.argv`
+### Phase 3 -- Later
+- [ ] file.* module (DASM wrappers over INT 0x80 file syscalls)
+- [ ] math.sqrt_f / float support across the ABI (FPU regs in the shim)
+- [ ] sys.argc / sys.argv
 
 ---
 
-## 5. SYSCALLS — MISSING 🟡 (`docs/codebase/SYSCALLS_IMPLEMENTATION.md:162`)
+## 5. SYSCALLS -- MISSING 🟡 (docs/codebase/SYSCALLS_IMPLEMENTATION.md:162)
 
-- [ ] File creation (SYS_CREAT = 8 — enum'd, no handler)
-- [x] ✅ File deletion (SYS_UNLINK routed through vdisk when sandboxed)
-- [x] ✅ Directory ops (SYS_MKDIR 39 / SYS_RMDIR 40 — landed 2026-12-01,
-      commit 87bf112; vdisk mkdir/rmdir sandboxed, host otherwise)
-- [x] ✅ File seeking (SYS_LSEEK 19 — vdisk fds routed through
-      VirtualDisk::lseek 2026-12-01; mode-aware signed offsets; the real bug
-      was to_syscall() lacking cases 19/39/40, so guests got -EACCES)
-- [x] ✅ File status (SYS_STAT 106, SYS_FSTAT 108 — vdisk metadata path)
+- [ ] File creation (SYS_CREAT = 8 -- enum'd, no handler)
+- [x] ✅ File deletion (SYS_UNLINK via vdisk when sandboxed)
+- [x] ✅ Directory ops (SYS_MKDIR 39 / SYS_RMDIR 40, 87bf112)
+- [x] ✅ File seeking (SYS_LSEEK 19; the bug was to_syscall() missing 19/39/40)
+- [x] ✅ File status (SYS_STAT 106, SYS_FSTAT 108)
 - [ ] Socket operations (socket, connect, send, recv)
-- [ ] Process operations (fork, execve — complex; SYS_FORK/SYS_EXECVE pass
-      through to the host, no VM-level model)
+- [ ] Process operations (fork, execve -- SYS_FORK/SYS_EXECVE pass through
+      to the host, no VM-level model; revisit with the threat model)
 - [ ] Signal handling
 
 ---
 
 ## 6. DEVELOPMENT TOOLS 🟡
 
-### 6a. GDB-style CLI debugger — **P0 Critical** per MISSING_CURRENTLY §5.1
-      (GUI debugger removed due to bugs; spec is full: breakpoints, watchpoints,
-      step/next/finish, expression eval, display, disassembly, backtrace, source
-      scripts). Location: `src/debug/cli_debugger.{cpp,hpp}`
-- [ ] Execution control: run/continue/step/stepi/next/finish/until
-- [ ] Breakpoints: break/delete/disable/enable/info/tbreak/condition
-- [ ] Inspection: info registers/print/x/display/info flags
-- [ ] Modification: set (registers, memory, flags)
-- [ ] disassemble/backtrace/frame
-- [ ] Watchpoints: watch/rwatch/awatch/info watchpoints
-- [ ] help/quit/source/show + readline integration + tab completion
+### 6a. GDB-style CLI debugger -- P0 per MISSING_CURRENTLY §5.1
+      (src/debug/cli_debugger.{cpp,hpp}; spec: breakpoints, watchpoints,
+      step/next/finish, expression eval, display, disassembly, backtrace)
+- [ ] Execution control / breakpoints / inspection / modification /
+      watchpoints / help+readline (full checklist in MISSING_CURRENTLY §5.1)
 
-### 6b. REPL (exists: `src/repl.cpp` — RL-003 fixed in 1300699)
-- [ ] Audit current REPL against MISSING_CURRENTLY §5.2 spec; implement gaps
-      (.load, .save, tab completion, dot-command coverage)
+### 6b. REPL (src/repl.cpp)
+- [ ] UNAVAILABLE in v0.1.0 (decision 4, G6). Spec work (audit vs
+      MISSING_CURRENTLY §5.2: .load/.save/completion/dot-commands) deferred
+      with the feature. Known bugs documented in G6, fixed when REPL returns.
 
-### 6c. Hot reload / live code swapping — P3 (MISSING_CURRENTLY §5.3)
-- [ ] File watching (inotify), incremental assembly, state preservation, rollback
+### 6c. Hot reload / live code swapping -- P3
+- [ ] File watching, incremental assembly, state preservation, rollback
 
-### 6d. CLI test runner features (`docs/development/CLI_IMPROVEMENTS.md`,
-      `docs/testing/TEST_FLAG_IMPLEMENTATION.md`)
-- [ ] `--test-filter <regex>`, `--test-category`, `--test-parallel`,
-      `--test-verbose`, `--test-junit` (JUnit XML for CI)
-- [ ] JSON/XML/TAP output formats, parallel execution, test filtering/tags,
-      performance regression detection, result caching, watch mode, coverage
-      reports, cross-commit benchmark comparison
+### 6d. CLI test runner features
+- [ ] --test-filter/--test-category/--test-parallel/--test-verbose/--test-junit;
+      JSON/TAP output; parallel execution; result caching; coverage;
+      cross-commit benchmark comparison
 
 ---
 
 ## 7. TESTING INFRASTRUCTURE 🟡 (MISSING_CURRENTLY §6.1)
 
-- [x] ✅ **Doc inconsistencies fixed** (2026-12-01 documentation pass): register
-      count unified to 138, dispatchable opcode count measured (158/256, re-measured 163/256 after the
-      extended-register ops landed 2026-12-01) and
-      aligned across README/config.hpp/OPCODE_STATUS, memory max corrected to
-      4 GB, stale test-count claims removed in favor of "run the runner".
-      Historical session docs carry banners instead of counts.
-- [ ] P1 test gaps: conditional jumps (all flag combos), FPU (NaN/Inf/denormals/
-      stack over-underflow), SIMD (float, edge values), memory ops (boundaries/
-      unaligned), assembler codegen (all addressing modes, byte-accurate)
-- [ ] P2: arithmetic overflow/underflow edges, 64-bit range, stack over/underflow,
-      assembler parser error recovery, device I/O error conditions
+- [x] ✅ Doc inconsistencies fixed (2026-12-01 pass): 138 registers, measured
+      dispatchable counts, memory max 4 GB, stale test-count claims removed.
+- [x] ✅ **CI runs unit (415) + asm (588) suites per push** (test.yml).
+      Regression suites wired too (G4, 2026-12-10).
+- [ ] P1 test gaps: conditional jumps (all flag combos), FPU (NaN/Inf/
+      denormals/stack over-underflow), SIMD (float, edge values), memory ops
+      (boundaries/unaligned), assembler codegen (all addressing modes,
+      byte-accurate). NOTE (0086): G1 adds a fuzz/boundary suite for
+      malformed bytecode; G3 adds flag-behavior tests.
+- [ ] P2: arithmetic overflow/underflow edges, 64-bit range, stack
+      over/underflow, parser error recovery, device I/O error conditions
 - [ ] P3: bitwise shift edges, lexer unicode/escapes/line-endings
-- [ ] FUTURE_FEATURES_ROADMAP: "6 tests with logic errors" to fix
-- [ ] Assembly test *execution* (currently only validates) — ties into 1e executor TODOs
+- [ ] Assembly test *execution* (currently only validates) -- ties into
+      in_assembly_test_executor.hpp:205,260 TODOs
 
 ---
 
-## 8. INSTRUCTION FUSION — STUBBED PATTERNS 🟡 (`INSTRUCTION_FUSION_IMPLEMENTATION.md`)
+## 8. INSTRUCTION FUSION 🟡
 
-- [ ] Complete LOAD_IMM + arithmetic fusion (`fuse_load_imm_arithmetic` — returns false)
-- [ ] Complete arithmetic + STORE fusion (`fuse_arithmetic_store` — returns false)
-  - ✅ Bug 1.3 fixed (2026-11-25): fusion now defers under a pending WIDE prefix,
-    so the byte-vs-dword hazard is gone; these stubs are safe to complete
-- [ ] More patterns: PUSH+CALL, MOV+MOV, INC/DEC+CMP
-- [ ] Fusion performance benchmarking
-
----
-
-## 9. DASM ASSEMBLER 🟡 (notes/dasm-next-steps.md — mostly STALE, verify first)
-
-- [ ] ⚪ Verify R8–R15 support status (note says "IN PROGRESS"; session 0022 +
-      FRAME_MODEL_NOTES suggest done — update the stale note)
-- [ ] ⚪ Verify PUSH imm/PUSH mem + ELF64 executable output (likely done per
-      session 0022 — `.dd/.dq` relocs, ELF output exist)
-- [ ] 🟠 `.macro` / `.endm` preprocessor (roadmap Stage 2 remaining + notes #5)
-- [ ] 🟠 Stage 3: 59 gaps to production assembler quality (roadmap.md:19, research note)
-- [ ] Stage 3 feature list (roadmap §1919): D-ISA assembler core, macro system,
-      structured output, linker integration
+- [x] ✅ Bug 1.3 fixed (5ad9840): fusion defers under pending WIDE prefix.
+- [ ] 🔴 Flags divergence -> G3(a) (release gate).
+- [ ] Complete LOAD_IMM + arithmetic fusion / arithmetic + STORE fusion stubs
+      (only if still worthwhile AFTER G3 -- measure first)
+- [ ] More patterns: PUSH+CALL, MOV+MOV, INC/DEC+CMP; fusion benchmarking
 
 ---
 
-## 10. NATIVE CODEGEN / COMPILER 🟡 (`docs/development/NATIVE_COMPILER_PLAN.md` — older plan, partially done)
+## 9. DASM ASSEMBLER 🟡 (notes/dasm-next-steps.md -- mostly STALE, verify first)
 
-- [ ] ⚪ Reconcile plan doc with reality: native_compiler.cpp + ELF64 emission exist
-      (session 0024) — rewrite the stale plan
-- [ ] Register allocator for VM→x86 mapping (plan Phase 1)
-- [ ] 30+ arithmetic opcodes with native translations (roadmap Priority 1)
-- [ ] Device I/O translation (plan Week 8)
-- [ ] Optimization passes + integration testing (plan Weeks 9–10)
-- [ ] Performance targets from plan: check VM-vs-native gap against targets
+- [ ] ⚪ Verify R8-R15 support + PUSH imm/PUSH mem + ELF64 output status;
+      update the stale note
+- [ ] 🟠 .macro / .endm preprocessor (roadmap Stage 2 remaining)
+- [ ] 🟠 Stage 3: 59 gaps to production assembler quality (roadmap.md:19)
 
 ---
 
-## 11. DEMI LANGUAGE — REMAINING 🟡 (`docs/development/DEMI_LANGUAGE_PLAN.md`)
+## 10. NATIVE CODEGEN / COMPILER 🟡
 
-- [ ] 🟠 **demi.toml project configuration** (Phase 4 of roadmap — the language's
-      flagship feature): TOML parser, syntax profiles (C-like/Python-like), language
-      feature toggles, custom keyword/operator definitions, project dialects,
-      custom core API sets, execution-model config (strict/lazy/mixed, memory
-      strategy, concurrency), `--init-config`, config validation tools
-- [ ] Enhanced error messages with suggestions (hints for common mistakes)
-- [ ] Error recovery in parser (continue after errors, suppression categories,
-      error aggregation report, colored output, stack traces, memory snapshot on
-      critical errors) — ERROR_HANDLING_IMPLEMENTATION.md:425
-- [ ] Custom standard library loading per project
-- [ ] Language test suite + example projects showcasing customization + tutorials
+- [ ] ⚪ Reconcile NATIVE_COMPILER_PLAN.md with reality (banner exists; rewrite)
+- [ ] Register allocator phases, remaining opcode translations, device I/O
+      translation, optimization passes (plan doc detail)
+- [ ] CMP/ADD 32-bit native fixes landed (see §1a) -- verify via G3 harness
 
 ---
 
-## 12. FUTURE FEATURES ROADMAP 🟡 (`docs/development/FUTURE_FEATURES_ROADMAP.md`)
+## 11. DEMI LANGUAGE -- REMAINING 🟡
 
-### HIGH priority
-- [ ] Exception handling framework (8 skeleton tests waiting)
+- [ ] 🟠 demi.toml project configuration (flagship Phase 4; POST-ALPHA per gate)
+- [ ] Enhanced error messages with suggestions
+- [ ] Parser error recovery + aggregation (ERROR_HANDLING_IMPLEMENTATION.md:425)
+- [ ] Custom stdlib loading per project; language test suite + tutorials
+
+---
+
+## 12. FUTURE FEATURES ROADMAP 🟡
+
+### HIGH
+- [ ] Exception handling framework (8 skeleton tests waiting; VM-only today)
 - [ ] Memory protection & bounds checking (2 tests waiting)
-- [ ] ⚪ Signed comparisons (JG/JL/JGE/JLE) — likely DONE, doc stale; verify + update
+- [ ] ⚪ Signed comparisons (JG/JL/JGE/JLE) -- likely DONE, doc stale; verify
 
 ### MEDIUM
-- [ ] Software interrupt system
-- [ ] Enhanced stack ops (PUSHALL/POPALL)
-- [ ] Performance counters
-- [ ] Debugging support
-- [ ] Multi-core (bumped to MEDIUM — foundation for Demi language)
+- [ ] Software interrupt system; enhanced stack ops (PUSHALL/POPALL);
+      performance counters; debugging support; multi-core
 
 ### LOW
-- [ ] Hardware interrupts · Advanced SIMD · Packed data · MMU · FPU enhancements ·
-      Cryptographic ops
+- [ ] Hardware interrupts · advanced SIMD · packed data · MMU · FPU
+      enhancements · cryptographic ops
 
 ---
 
-## 13. VM PERFORMANCE 🟡 (`docs/development/VM_PERFORMANCE_ANALYSIS.md`)
+## 13. VM PERFORMANCE 🟡
 
-- [ ] ⚪ Weeks 1–4 items (threaded code, fusion, inlining) — mostly done per roadmap
-      Phase 1 "Complete"; verify boxes and close
-- [ ] Register allocation optimization (weeks 5–6)
-- [ ] Instruction prefetching / cache optimization (week 7)
-- [ ] Branch prediction optimization (week 8)
-- [ ] Profile optimized VM + make the strategic VM-vs-native decision (doc's endgame)
+- [ ] ⚪ Verify Weeks 1-4 items (threaded code, fusion, inlining) vs roadmap;
+      close boxes
+- [ ] Register allocation (weeks 5-6); prefetch/cache (week 7); branch
+      prediction (week 8) -- NOTE (0086): speculative dispatcher was DELETED
+      as a net loss (c7435ee); re-validate these items against reality
+- [ ] Profile optimized VM + strategic VM-vs-native decision
 
 ---
 
-## 14. EMBEDDING API / FFI 🔵 (roadmap Embedding API section)
+## 14. EMBEDDING API / FFI 🔵
 
-- [ ] Node.js bindings (N-API/FFI) + integration tests
-- [ ] Rust bindings (bindgen + C API) + integration tests
-- [ ] Python (ctypes) / Java (JNA) / C# (P/Invoke) — examples + usage notes
+- [ ] Node.js / Rust / Python / Java / C# bindings + integration tests
 - [ ] Official package distribution (PyPI, npm, NuGet)
-- [ ] Fuzzing/boundary tests for FFI, syscall, file-I/O boundaries (libFuzzer/AFL)
+- [ ] Fuzzing/boundary tests for FFI, syscall, file-I/O boundaries
+      (G1's fuzz suite is the seed)
 - [ ] Thread-safety/isolation tests for parallel engine instances
 
 ---
 
-## 15. DOCUMENTATION ACCURACY 🟡 (conflicts found during this audit)
+## 15. DOCUMENTATION ACCURACY 🟡
 
-- [ ] OPCODE_STATUS.md vs IMPLEMENTATION_STATUS.md vs MISSING_CURRENTLY.md disagree:
-      64-bit op counts (13/16 vs 7-partial vs 18-missing), test counts (947 vs 811),
-      extended-register counts (7/10 vs 10) — pick OPCODE_STATUS as source of truth,
-      align the rest
-- [x] ✅ FPU_REFERENCE.md FSIN/FCOS/FTAN/FSQRT dual-assignment conflicts — the
-      "conflicting" source was the bannered historical FUTURE_OPCODES.md;
-      FPU_REFERENCE matches the registry (2026-12-01, → §3d)
-- [x] ✅ README: test counts unified (415/578), no removed-feature references
-      (ImGui/GUI references removed in the 2026-12-01 README sanitise)
-- [ ] ROADMAP: "Recent Milestone" section stale (Stage 2/3 numbers, test counts 811);
-      multiple "Current Status" sections contradict each other — prune to one
-- [ ] docs/development/*: many docs last updated 2025/early-2026 — add a status banner
-      or archive dead ones (DEMI_LANGUAGE_PLAN boxes predate the working language;
-      NATIVE_COMPILER_PLAN already bannered)
+- [ ] OPCODE_STATUS.md vs IMPLEMENTATION_STATUS.md vs MISSING_CURRENTLY.md
+      disagree (64-bit op counts, test counts, extended-register counts) --
+      OPCODE_STATUS is source of truth; align the rest
+- [x] ✅ FPU_REFERENCE conflicts resolved (2026-12-01)
+- [x] ✅ README test counts unified; removed-feature references cleaned
+- [ ] README vs CHANGELOG benchmark-number drift -> G7 (one stamped table)
+- [ ] ROADMAP: prune contradictory "Current Status" sections to one
+- [ ] docs/development/*: add status banners or archive dead docs
+- [x] ✅ TODO.md full re-audit vs live tree (2026-12-10, session 0086):
+      predictive-dispatcher items closed (c7435ee), 0x42 fallback closed,
+      CMP fix closed, bounds-validation unconditional, demi_engine_is_valid
+      exists, this file restructured with the release gate (§0)
 
 ---
 
-## 16. PROJECT PROMOTION 🟢 (`docs/PROMOTION_PLAN.md` — also printed by `make promote`)
+## 16. PROJECT PROMOTION 🟢 (docs/PROMOTION_PLAN.md)
 
-### Phase 1 — Polish
-- [ ] GitHub Discussions, repo topics, pinned good-first-issues, demo GIF, project
-      board, social-preview.png, green CI badges
-### Phase 2 — Launch (after docs are accurate!)
-- [ ] Show HN · Reddit (r/cpp, r/compilers, r/ProgrammingLanguages) · X thread ·
-      Lobsters · Dev.to article · Discord showcase
-### Phase 3 — Content (ongoing)
-- [ ] Blog posts (motivation, ISA design), 5-min demo video, tutorial series,
-      Demi-vs-QBE/Cranelift comparison
-### Phase 4/5 — Community
-- [ ] CONTRIBUTORS.md/all-contributors, Hacktoberfest, monthly updates, conference
-      talks, FUNDING.yml, WASM playground, website, arxiv paper
+### Phase 1 -- Polish
+- [ ] GitHub Discussions, topics, pinned good-first-issues, demo GIF, board,
+      social-preview.png, green CI badges
+### Phase 2 -- Launch (after §0 gate + §15 are green)
+- [ ] Show HN · Reddit · X · Lobsters · Dev.to · Discord
+### Phase 3 -- Content
+- [ ] Blog posts, demo video, tutorials, VM-vs-QBE/Cranelift comparison
+### Phase 4/5 -- Community
+- [ ] CONTRIBUTORS.md, Hacktoberfest, FUNDING.yml, WASM playground, website
 
 ---
 
-## SUGGESTED WORK ORDER
+## SUGGESTED WORK ORDER (2026-12-10)
 
-1. ~~**§0** commit the working tree~~ ✅ done (411ea66)
-2. ~~**§1** the live engine bugs~~ ✅ done 2026-11-25 (sessions 0034/0035):
-   parser `{` (2c3b4bc), loop+call corruption (verified fixed), fusion vs
-   locals (5ad9840), frame model (fe1e23b), VM-vs-native MUL (511ece1)
-3. **§4** stdlib Phase 2 (str.*) — biggest user-facing gap, cheap wins
-4. **§3a** 64-bit/extended opcodes (10 handlers, doc'd as 1–2 weeks)
-5. **§2** security follow-ups (watchdog default + bounds checks are small)
-6. **§7/§15** test + doc accuracy pass — then §16 promotion becomes safe
-7. **§11** demi.toml — the flagship Phase 4 feature
-8. **§1a** board P0s (2026-12-09): differential harness first (it gates
-   everything else) -> ADD flags -> CMP fix + re-timing -> docs-truth (REPL cut)
+1. ~~**G4** CI regression wiring + harness fail-on-mismatch~~ DONE (2026-12-10)
+2. **G3** fusion flags fix, then golden-vector harness with mode dimension
+3. **G2** wire the 64-bit flag, flip the default, full-suite both modes
+   (lands with the G3 harness already watching)
+4. **G1** load-time bytecode validation + fuzz tests
+5. **G6** REPL flag disabled + docs scrub
+6. **G7** harness timing fix, then stamp README/CHANGELOG from one JSON
+7. **G5 + G8 + G9** fd policy, hygiene sweep, split debug/release output
+8. Post-alpha: §1a DEBUG migration -> §4 stdlib Phase 3 -> §11 demi.toml
+
+---
+
+## 17. DEBUGGABILITY 🟠 (2026-12-10 audit; verified live with GDB 15.1)
+
+VM-side debugging is strong (cli_debugger 1,130 lines: breakpoints with
+conditions, watchpoints, step/next/finish/until, disassemble, RBP-chain
+backtrace, register/memory set; plus --debug-step, trace logging, --hexdump,
+.lst, opcode profiler, sanitize build). Native-side GDB/decompiler support
+is broken at the last mile:
+
+- [ ] 🟠 **D1. DWARF section names lack the leading dot** -- shstrtab emits
+      "debug_info"/"debug_line"/"symtab"/"strtab" without dots
+      (elf_emitter.cpp:847-861). Binutils/GDB identify DWARF by exact name,
+      so GDB says "No debugging symbols found" even though real DWARF bytes
+      are present for the .asm path (verified: readelf shows non-empty
+      sections; `gdb hello_g` -> "No debugging symbols found"; GDB only
+      recognizes `.debug_*`). Fix the string table; re-verify with gdb.
+- [ ] 🟠 **D2. .dem -> native emits EMPTY debug info** -- all four DWARF
+      sections are size 0 in `fib.dem -g` output (verified). Root cause: the
+      bytecode->line map only exists in the DASM assembler
+      (demi_assembler.cpp:106); the IR generator produces no .dem-source
+      line map, so main.cpp:2398 passes nullptr and
+      disa_compiler.cpp:288-296 records nothing. Fix: IR generator emits a
+      bytecode-offset->line map; thread through compile_program. At minimum,
+      warn when -g produces empty debug info instead of failing silently.
+- [ ] 🟠 **D3. One symbol for the whole image** -- symtab contains a single
+      FUNC `_start` covering all 23.5 KB (elf_emitter.cpp:898-913; readelf
+      verified). GDB has no function boundaries; decompilers see one giant
+      function. Emit per-function FUNC symbols (the assembler already has
+      get_symbols()); also cover the runtime stub (entry point 0x400078 vs
+      `_start` at 0x4002bb -- `break _start` is not the kernel entry).
+- [ ] 🟡 **D4. No .eh_frame / CFI** -- backtraces rely on frame-pointer
+      heuristics (prologues push rbp -- verified in disassembly). Emit
+      minimal CFI or document FP-only unwinding.
+- [ ] 🟡 **D5. Crash stub lacks state** -- native fault handler prints
+      "demi: native fault, signal N" with a fixed digit
+      (elf_emitter.cpp:133-145); add faulting PC + a register dump.
+- [ ] 🟡 **D6. PT_DYNAMIC/section mismatch** -- readelf errors "no .dynamic
+      section in the dynamic segment" on Demi native binaries; GDB tolerates
+      it, other tooling may not. Align program headers and section headers.
+- [ ] 🟡 Related tooling bug found during testing: library resolution is
+      CWD-dependent -- from outside the repo root, the installed stdlib
+      manifest wins (native_compiler.cpp:56-70) and stale installed copies
+      make `-A x.dem -o out` fail with 0xE501. Sync installed libs or prefer
+      the dev tree when it exists.
+
+Decompiler suitability: VM bytecode IS the IR (trivially analyzable:
+--hexdump, debugger disassemble, DBC1 provenance + .comment marker). Native
+ELFs decompile as one blob until D3/D4 land; callee prologues (push
+rbp/mov rsp,rbp) make function boundaries pattern-recoverable.
