@@ -1150,7 +1150,7 @@ void CPU::handle_syscall(bool& running) {
                     auto* vd = io_vfs_->get_virtual_disk();
                     int handle = virtual_fds_[arg1];
                     result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (arg1 <= 2 || is_vm_fd(arg1)) {
+                } else if (guest_fd_operation_allowed(classify_guest_fd(arg1), arg1, /*write=*/false)) {
                     // Line-buffered read: read byte by byte until newline or limit reached
                     // This makes sys_read work correctly with piped input
                     result = 0;
@@ -1173,13 +1173,16 @@ void CPU::handle_syscall(bool& running) {
                         }
                     }
                 } else {
-                    // Non-sandbox: pass any fd through to the real kernel
-#ifdef _WIN32
-                    result = ::_read(arg1, &memory[arg2], arg3);
-#else
-                    result = ::read(arg1, &memory[arg2], arg3);
-#endif
-                    if (result == -1) result = -errno;
+                    // G5: engine-owned or unknown descriptor -- refused.
+                    // Matches SYS_CLOSE's SC-003 policy: a guest reading the
+                    // bytecode-file fd, the log fd, or a device fd would
+                    // read the engine's own state. There is no kernel
+                    // passthrough for descriptors the guest did not open.
+                    Logging::DebugHandler::instance().report(
+                        Logging::DebugCategory::CPU_EXECUTION,
+                        fmt::format("[SYSCALL] {}(fd={}) refused: engine-owned or unknown fd", sc_name, arg1),
+                        Logging::DebugLevel::INFO);
+                    result = -EBADF;
                 }
                 Logging::DebugHandler::instance().report(
                     Logging::DebugCategory::CPU_EXECUTION,
@@ -1208,7 +1211,7 @@ void CPU::handle_syscall(bool& running) {
                     auto* vd = io_vfs_->get_virtual_disk();
                     int handle = virtual_fds_[arg1];
                     result = vd->write(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (arg1 <= 2 || is_vm_fd(arg1)) {
+                } else if (guest_fd_operation_allowed(classify_guest_fd(arg1), arg1, /*write=*/true)) {
 #ifdef _WIN32
                     result = ::_write(arg1, &memory[arg2], arg3);
                     if (result == -1) result = -errno;
@@ -1217,13 +1220,15 @@ void CPU::handle_syscall(bool& running) {
                     if (result == -1) result = -errno;
 #endif
                 } else {
-                    // Non-sandbox: pass any fd through to the real kernel
-#ifdef _WIN32
-                    result = ::_write(arg1, &memory[arg2], arg3);
-#else
-                    result = ::write(arg1, &memory[arg2], arg3);
-#endif
-                    if (result == -1) result = -errno;
+                    // G5: engine-owned or unknown descriptor -- refused
+                    // (same policy as SYS_READ / SYS_CLOSE above). Writing
+                    // to an fd the guest did not open could corrupt the
+                    // engine's own files or devices.
+                    Logging::DebugHandler::instance().report(
+                        Logging::DebugCategory::CPU_EXECUTION,
+                        fmt::format("[SYSCALL] {}(fd={}) refused: engine-owned or unknown fd", sc_name, arg1),
+                        Logging::DebugLevel::INFO);
+                    result = -EBADF;
                 }
                 Logging::DebugHandler::instance().report(
                     Logging::DebugCategory::CPU_EXECUTION,
@@ -1401,6 +1406,17 @@ void CPU::handle_syscall(bool& running) {
                 set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
                 return;
             }
+            // G5 fd policy: directory reads only on std streams and
+            // guest-opened fds; engine-owned/unknown descriptors refused.
+            const auto gd_cls = classify_guest_fd(arg1);
+            if (gd_cls != GuestFdClass::GUEST_OPENED && gd_cls != GuestFdClass::STD_STREAM) {
+                Logging::DebugHandler::instance().report(
+                    Logging::DebugCategory::CPU_EXECUTION,
+                    fmt::format("[SYSCALL] {}(fd={}) refused: engine-owned, virtual, or unknown fd", sc_name, arg1),
+                    Logging::DebugLevel::INFO);
+                set_register_32(Register::RAX, static_cast<uint32_t>(-EBADF));
+                return;
+            }
             long result_gd = syscall(SYS_getdents, static_cast<unsigned int>(arg1), &memory[arg2], static_cast<unsigned int>(arg3));
             // Standard syscall error check: -1 means error, any other value is
             // a valid byte count. cppcheck cannot determine the return value
@@ -1430,9 +1446,22 @@ void CPU::handle_syscall(bool& running) {
             return;
         }
         case Syscall::SYS_FSTAT: {
-            long result_fstat = ::fstat(static_cast<int>(arg1), reinterpret_cast<struct stat*>(&memory[arg2]));
-            if (result_fstat == -1) result_fstat = -errno;
-            set_register_32(Register::RAX, static_cast<uint32_t>(result_fstat));
+            // G5 fd policy: stat only std streams and guest-opened fds.
+            // Metadata of engine-owned fds (bytecode file, log) is the
+            // engine's state; virtual-disk handles are not host descriptors.
+            const auto fstat_cls = classify_guest_fd(arg1);
+            if (fstat_cls == GuestFdClass::GUEST_OPENED ||
+                fstat_cls == GuestFdClass::STD_STREAM) {
+                long result_fstat = ::fstat(static_cast<int>(arg1), reinterpret_cast<struct stat*>(&memory[arg2]));
+                if (result_fstat == -1) result_fstat = -errno;
+                set_register_32(Register::RAX, static_cast<uint32_t>(result_fstat));
+            } else {
+                Logging::DebugHandler::instance().report(
+                    Logging::DebugCategory::CPU_EXECUTION,
+                    fmt::format("[SYSCALL] {}(fd={}) refused: engine-owned, virtual, or unknown fd", sc_name, arg1),
+                    Logging::DebugLevel::INFO);
+                set_register_32(Register::RAX, static_cast<uint32_t>(-EBADF));
+            }
             return;
         }
         case Syscall::SYS_UNLINK: {
@@ -1532,9 +1561,24 @@ void CPU::handle_syscall(bool& running) {
                     result = -EBADF;
                 }
             } else {
-                long result_lseek = lseek(arg1, static_cast<off_t>(offset), static_cast<int>(arg3));
-                if (result_lseek == -1) result_lseek = -errno;
-                result = result_lseek;
+                // G5 fd policy: only guest-opened fds may be repositioned;
+                // std streams report ESPIPE, engine-owned/unknown fds are
+                // refused (an lseek on the bytecode-file or log fd would
+                // move the engine's own read position).
+                const auto cls = classify_guest_fd(arg1);
+                if (cls == GuestFdClass::GUEST_OPENED) {
+                    long result_lseek = lseek(arg1, static_cast<off_t>(offset), static_cast<int>(arg3));
+                    if (result_lseek == -1) result_lseek = -errno;
+                    result = result_lseek;
+                } else if (cls == GuestFdClass::STD_STREAM) {
+                    result = -ESPIPE;
+                } else {
+                    Logging::DebugHandler::instance().report(
+                        Logging::DebugCategory::CPU_EXECUTION,
+                        fmt::format("[SYSCALL] {}(fd={}) refused: engine-owned or unknown fd", sc_name, arg1),
+                        Logging::DebugLevel::INFO);
+                    result = -EBADF;
+                }
             }
             set_register_32(Register::RAX, static_cast<uint32_t>(result));
             return;
@@ -1570,15 +1614,26 @@ void CPU::handle_syscall(bool& running) {
                 result = -EPERM;
                 break;
             }
-            if (arg1 <= 2 || is_vm_fd(arg1)) {
+            // G5 fd policy: the guest may ioctl only std streams and fds it
+            // opened itself (SC-005's request denylist and --allow-ioctl
+            // gate still apply above). Virtual-disk handles are not host
+            // descriptors, and engine-owned/unknown numbers are refused --
+            // an ioctl on the bytecode-file or log fd could reposition or
+            // close the engine's own files.
+            const auto ioctl_cls = classify_guest_fd(arg1);
+            if (ioctl_cls == GuestFdClass::GUEST_OPENED ||
+                ioctl_cls == GuestFdClass::STD_STREAM) {
 #ifdef _WIN32
                 result = -ENOSYS;
 #else
                 result = syscall(SYS_ioctl, arg1, arg2, arg3);
 #endif
             } else {
-                result = syscall(SYS_ioctl, arg1, arg2, arg3);
-                if (result == -1) result = -errno;
+                Logging::DebugHandler::instance().report(
+                    Logging::DebugCategory::CPU_EXECUTION,
+                    fmt::format("[SYSCALL] {}(fd={}) refused: engine-owned, virtual, or unknown fd", sc_name, arg1),
+                    Logging::DebugLevel::INFO);
+                result = -EBADF;
             }
             break;
         }

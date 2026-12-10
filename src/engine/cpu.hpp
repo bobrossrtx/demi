@@ -540,6 +540,44 @@ public:
     void register_vm_fd(int fd) { vm_opened_fds_.insert(fd); }
     bool is_vm_fd(int fd) const { return vm_opened_fds_.count(fd) > 0; }
 
+    // G5: classification for guest fd access, shared by every fd-taking
+    // syscall (read/write/close/lseek/ioctl/fstat/getdents). The guest may
+    // touch only fds it opened itself, the vdisk-backed virtual fds, and
+    // the std stream a given operation naturally means (stdin for reads,
+    // stdout/stderr for writes). Every other descriptor number --
+    // including fds the engine itself holds open (bytecode file, log
+    // file, device fds) -- is engine-owned and refused, matching
+    // SYS_CLOSE's SC-003 policy.
+    enum class GuestFdClass {
+        VIRTUAL,       // sandbox vdisk handle (synthetic fds 1000+)
+        GUEST_OPENED,  // opened by the guest via SYS_OPEN
+        STD_STREAM,    // 0/1/2
+        ENGINE_OWNED,  // unknown number or an fd the engine holds itself
+    };
+
+    GuestFdClass classify_guest_fd(int fd) const {
+        if (is_virtual_fd(fd)) return GuestFdClass::VIRTUAL;
+        if (is_vm_fd(fd)) return GuestFdClass::GUEST_OPENED;
+        if (fd >= 0 && fd <= 2) return GuestFdClass::STD_STREAM;
+        return GuestFdClass::ENGINE_OWNED;
+    }
+
+    // Whether the guest may perform a read (write=false) or write
+    // (write=true) on a descriptor of the given class. Std streams are
+    // directional: stdin only reads, stdout/stderr only write.
+    static bool guest_fd_operation_allowed(GuestFdClass cls, int fd, bool write) {
+        switch (cls) {
+            case GuestFdClass::VIRTUAL:
+            case GuestFdClass::GUEST_OPENED:
+                return true;
+            case GuestFdClass::STD_STREAM:
+                return write ? (fd != 0) : (fd == 0);
+            case GuestFdClass::ENGINE_OWNED:
+                return false;
+        }
+        return false;
+    }
+
     // SC-005: raw ioctl is gated behind --allow-ioctl in ALL modes (not just
     // sandbox), and the dangerous request family is always denied.
     void set_allow_ioctl(bool v) { allow_ioctl_ = v; }

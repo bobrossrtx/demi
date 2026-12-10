@@ -114,12 +114,9 @@ deferred below -- nothing in between. Ordered by severity.
       exit 1 instead of being silently dropped (src/main.cpp ArgParser), and
       the harness calls `-bd <file>` without the nonexistent `-q`.
 
-- [ ] 🟠 **G5. Guest fd passthrough (read/write)** -- SYS_CLOSE correctly
-      refuses fds the guest did not open (SC-003, cpu.cpp:1347-1358), but
-      SYS_READ/SYS_WRITE still have "unknown fd -> pass to kernel" branches
-      (cpu.cpp:1195-1205, :1210-1221). With --sandbox --allow-read a guest
-      can read/write engine-owned fds (bytecode file, log, device fds).
-      Align read/write/close on one fd-policy predicate.
+- [x] ✅ **G5. Guest fd passthrough (read/write)** -- DONE 2026-12-10;
+      see the section 2 entry above (shared fd classification across all
+      seven fd-taking syscalls).
 
 - [x] ✅ **G6. REPL: unavailable in v0.1.0** (maintainer decision) -- DONE
       2026-12-10. The `-i`/`--interactive` flag stays registered (help text
@@ -285,7 +282,24 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
 - [x] ✅ **SC-004: sys_open rejects unsupported flag bits with -EINVAL**
   instead of silent masking (cpu.cpp:1287-1299); vdisk path supports the
   full flag set.
-- [ ] 🟠 **Guest fd passthrough for read/write** -- G5.
+- [x] ✅ **Guest fd passthrough for read/write** -- G5, DONE 2026-12-10.
+      One shared fd classification (CPU::classify_guest_fd +
+      guest_fd_operation_allowed, cpu.hpp) now governs EVERY fd-taking
+      syscall: guest-opened fds (SYS_OPEN, tracked) and vdisk virtual fds
+      are always allowed; std streams are directional (stdin reads,
+      stdout/stderr writes only); engine-owned fds (bytecode file, log,
+      device fds -- any number the guest did not open) are refused with
+      -EBADF. Applied to SYS_READ and SYS_WRITE (the TODO's named holes:
+      the old "non-sandbox: pass any fd through to the real kernel"
+      branches) and extended to the same hole in SYS_LSEEK, SYS_IOCTL,
+      SYS_FSTAT, and SYS_GETDENTS (unknown-fd passthrough let a guest
+      reposition, ioctl, stat, or read directories on the engine's own
+      fds). SYS_CLOSE already conformed (SC-003). Pinned by the
+      guest_fd_policy unit test: engine-owned fd (host-opened /dev/null)
+      and unknown fd 99 refused on all six syscalls, std-stream
+      directionality enforced, guest-opened read/close allowed, double
+      close refused. Suites: 445/445 unit, 571+17skip/588 asm, all four
+      regression suites, debug AND sanitize.
 - [ ] 🟠 **FZ-005/MEM-003: full lazy-commit memory buffer** (calloc-backed) --
   partial fix in 052ff8e; ~120 memory-access sites; documented follow-up.
 - [ ] 🟡 **Codacy web UI (2 min)**: raise Lizard_ccn threshold 8->12, nloc
@@ -512,7 +526,7 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
 5. ~~**G6** REPL flag disabled + docs scrub~~ DONE (2026-12-10)
 6. ~~**G7** harness timing fix, then stamp README/CHANGELOG from one JSON~~
    DONE (2026-12-10)
-7. **G5 + G8 + G9** fd policy, hygiene sweep, split debug/release output
+7. **G8 + G9** hygiene sweep, split debug/release output (G5 fd policy DONE 2026-12-10)
 8. Post-alpha: §1a DEBUG migration -> §4 stdlib Phase 3 -> §11 demi.toml
 
 ---

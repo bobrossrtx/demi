@@ -1,5 +1,7 @@
 #include "test_framework.hpp"
 #include <cstring>
+#include <fcntl.h>
+#include <unistd.h>
 #include "../engine/cpu_flags.hpp"
 #include "../engine/system_info.hpp"
 #include "../codegen/x86_encoder.hpp"
@@ -106,6 +108,103 @@ TEST_CASE(memory_wide_accessors, "cpu") {
     ctx.assert_eq(static_cast<uint64_t>(0), cpu.read_mem64(size - 4), "OOB qword read returns 0");
     cpu.write_mem64(size - 4, 0xFFFFFFFFFFFFFFFFULL); // must not corrupt
     ctx.assert_eq(static_cast<uint8_t>(0), cpu.get_memory()[size - 1], "OOB qword write dropped");
+}
+
+// G5: guest fd policy. Every fd-taking syscall (read/write/close/lseek/
+// ioctl/fstat/getdents) shares one classification: guest-opened fds and
+// the directionally-appropriate std streams are allowed; engine-owned fds
+// (the engine process's own open files, e.g. one opened by the test
+// itself) and unknown numbers are refused with -EBADF. Before G5,
+// read/write/lseek/ioctl/fstat/getdents passed ANY unknown fd through to
+// the host kernel, so a guest could read or corrupt the engine's own
+// bytecode file, log fd, or device fds.
+TEST_CASE(guest_fd_policy, "syscalls") {
+    CPU cpu;
+    cpu.resize_memory(1024 * 1024);
+    ctx.cpu = std::move(cpu);
+    ctx.cpu.reset();
+
+    // Capture stdout so SYS_WRITE(1, ...) assertions don't pollute test
+    // output; the hook reports the byte count like the real write would.
+    std::vector<uint8_t> captured;
+    ctx.cpu.set_hooks(
+        [](uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, int32_t&) {
+            return false;  // no syscall interception
+        },
+        [&captured](int fd, const std::vector<uint8_t>& data) {
+            (void)fd;
+            captured.insert(captured.end(), data.begin(), data.end());
+        },
+        [](size_t, std::vector<uint8_t>&) {});
+
+    auto run_syscall = [&](uint64_t num, uint64_t a1, uint64_t a2 = 0, uint64_t a3 = 0) -> uint64_t {
+        auto emit_load_imm64 = [&](uint8_t reg, uint64_t v) {
+            std::vector<uint8_t> bytes = {0x53, reg};
+            for (int i = 0; i < 8; i++) bytes.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFF));
+            return bytes;
+        };
+        std::vector<uint8_t> prog;
+        auto append = [&](std::vector<uint8_t> b) { prog.insert(prog.end(), b.begin(), b.end()); };
+        append(emit_load_imm64(0, num));   // RAX = syscall number
+        append(emit_load_imm64(3, a1));    // RBX = arg1
+        append(emit_load_imm64(1, a2));    // RCX = arg2
+        append(emit_load_imm64(2, a3));    // RDX = arg3
+        prog.push_back(0x2C);              // SYSCALL
+        prog.push_back(0xFF);              // HALT
+        ctx.cpu.set_pc(0);
+        for (int steps = 0; steps < 64; steps++) {
+            if (!ctx.cpu.step(prog)) break;
+        }
+        return ctx.cpu.get_register_64(Register::RAX);
+    };
+
+    const uint64_t kEBADF = static_cast<uint32_t>(-9); // set_register_32 zero-extends
+
+    // An fd the ENGINE (test process) holds open: the guest may not touch
+    // it even though the host kernel would happily serve it.
+    int engine_fd = ::open("/dev/null", O_RDONLY);
+    ctx.assert_eq(true, engine_fd >= 3, "engine-owned test fd (>= 3)");
+
+    // Also place a recognizable string in guest memory to prove refused
+    // writes never reach the fd.
+    const uint64_t buf = 0x1000;
+    std::memcpy(&ctx.cpu.get_memory()[buf], "XY", 2);
+
+    for (int probe_fd : {engine_fd, 99}) {
+        ctx.assert_eq(kEBADF, run_syscall(3, static_cast<uint64_t>(probe_fd), buf, 10),
+                      std::to_string(probe_fd) + ": SYS_READ refused");
+        ctx.assert_eq(kEBADF, run_syscall(4, static_cast<uint64_t>(probe_fd), buf, 1),
+                      std::to_string(probe_fd) + ": SYS_WRITE refused");
+        ctx.assert_eq(kEBADF, run_syscall(19, static_cast<uint64_t>(probe_fd), 0, 0),
+                      std::to_string(probe_fd) + ": SYS_LSEEK refused");
+        ctx.assert_eq(kEBADF, run_syscall(108, static_cast<uint64_t>(probe_fd), buf),
+                      std::to_string(probe_fd) + ": SYS_FSTAT refused");
+        ctx.assert_eq(kEBADF, run_syscall(141, static_cast<uint64_t>(probe_fd), buf, 64),
+                      std::to_string(probe_fd) + ": SYS_GETDENTS refused");
+        ctx.assert_eq(kEBADF, run_syscall(6, static_cast<uint64_t>(probe_fd)),
+                      std::to_string(probe_fd) + ": SYS_CLOSE refused");
+    }
+
+    // Std streams are directional: stdout writes (through the hook), no
+    // reads from stdout, no writes to stdin.
+    captured.clear();
+    ctx.assert_eq(static_cast<uint64_t>(1), run_syscall(4, 1, buf, 1), "SYS_WRITE(1) allowed");
+    ctx.assert_eq(static_cast<size_t>(1), captured.size(), "hook captured the written byte");
+    ctx.assert_eq(kEBADF, run_syscall(3, 1, buf, 1), "SYS_READ(1) refused");
+    ctx.assert_eq(kEBADF, run_syscall(4, 0, buf, 1), "SYS_WRITE(0) refused");
+
+    // Guest-opened fds: open, read (EOF on /dev/null), close; a second
+    // close is refused.
+    const uint64_t path = 0x2000;
+    std::memcpy(&ctx.cpu.get_memory()[path], "/dev/null", 10);
+    uint64_t guest_fd = run_syscall(5, path, 0 /*O_RDONLY*/, 0);
+    ctx.assert_eq(true, guest_fd < 0x8000000000000000ULL && static_cast<int64_t>(guest_fd) >= 0,
+                  "SYS_OPEN succeeds");
+    ctx.assert_eq(static_cast<uint64_t>(0), run_syscall(3, guest_fd, buf, 4),
+                  "SYS_READ on guest fd allowed (EOF)");
+    ctx.assert_eq(static_cast<uint64_t>(0), run_syscall(6, guest_fd), "SYS_CLOSE on guest fd allowed");
+    ctx.assert_eq(kEBADF, run_syscall(6, guest_fd), "double close refused");
+    ::close(engine_fd);
 }
 
 TEST_CASE(syscall_heap_64bit, "syscalls") {
