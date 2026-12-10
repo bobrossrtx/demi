@@ -176,7 +176,11 @@ public:
                 if (token.rfind("-", 0) == 0) {
                     // ArgParser runs before includes are set up — keep this
                     // one direct (rendered like a diagnostic by hand).
+                    // Exiting instead of continuing: a silently dropped flag
+                    // changes the run's meaning (e.g. `-bd -q x.dem` lost the
+                    // file and degenerated into a whole-directory sweep).
                     std::fprintf(stderr, "error[0xE701]: unknown argument '%s'\n", token.c_str());
+                    std::exit(1);
                 } else {
                     // This is a positional argument (doesn't start with -)
                     positional_args_.push_back(token);

@@ -14,7 +14,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v4
@@ -56,6 +56,23 @@ jobs:
           echo "asm_failed=${FAILED:-0}" >> $GITHUB_OUTPUT
           # Exit non-zero if any failures
           if [ "${FAILED:-0}" -gt 0 ]; then exit 1; fi
+
+      - name: Install standard library
+        # The Demi regression suites resolve #include <stdlib.*> from the
+        # installed user library directory (~/.local/lib/demi/libraries/).
+        run: make install-stdlib
+
+      - name: Run Demi language regression tests
+        run: bash tests/regression_demi.sh
+
+      - name: Run x64 examples regression tests
+        run: bash tests/regression_x64.sh
+
+      - name: Run library system regression tests
+        run: bash tests/regression_libraries.sh
+
+      - name: Run dynamic/override regression tests
+        run: bash tests/regression_dynamics.sh
 
       - name: Generate badge
         if: always()

@@ -101,7 +101,7 @@ def vm_bench(name: str) -> float:
     """Median VM milliseconds for a kernel from the engine's -bd executor."""
     path = KERNELS_DIR / f"{name}.dem"
     proc = subprocess.run(
-        [str(ENGINE), "-bd", "-q", str(path)],
+        [str(ENGINE), "-bd", str(path)],
         capture_output=True, text=True, timeout=3600,
     )
     for line in proc.stdout.splitlines():
