@@ -7,6 +7,7 @@
 | **Getting Started** | [Main README](../README.md) | Project overview and quick start |
 | | [Quick Reference](reference/QUICK_REFERENCE.md) | Fast command and instruction lookup |
 | | [Usage Guide](usage/README.md) | Programming guide and tutorials |
+| | [DASM Assembler](usage/DASM.md) | x86/x64 native output, operand forms, directives |
 | **Development** | [Roadmap](../roadmap.md) | Development roadmap |
 | | [Future Opcodes](development/FUTURE_OPCODES.md) | Planned opcodes |
 | | [Demi Language Plan](development/DEMI_LANGUAGE_PLAN.md) | High-level language spec |

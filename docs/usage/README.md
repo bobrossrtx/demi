@@ -14,6 +14,7 @@ This section provides user guides for programming the DemiEngine virtual compute
 - [Debugging and Testing](#debugging-and-testing)
 - [Advanced Topics](#advanced-topics)
 - [Assembly Language](#assembly-language)
+- [DASM Cross-Assembler](DASM.md) - x86/x64 native output
 
 ## Getting Started
 
@@ -106,6 +107,17 @@ Sandbox Options:
   --allow-exec                  Allow fork+execve when sandbox is enabled
   --allow-ioctl                 Allow raw ioctl in sandbox mode
   --vfs-container               Path to VFS container file (default: /tmp/demi_sandbox.vfs)
+
+Benchmark Options:
+  --benchmark           -b      Run benchmarks (optionally specific files/folders; default: benchmarks/)
+  --benchmark-dem       -bd     Benchmark .dem programs (optionally specific files/folders; default: benchmarks/demi/)
+  --benchmark-iterations        Timed iterations per benchmark (default 10)
+  --benchmark-warmup            Untimed warmup iterations per benchmark (default 3)
+  --benchmark-delay             Delay between benchmark tests in ms (default 1.0)
+  --benchmark-measure           Measure mode: time|instructions (default time)
+  --benchmark-filter            Only run benchmarks whose name contains this substring
+  --benchmark-max               Maximum benchmarks to run in one invocation (default 50)
+  --benchmark-compile           With -bd: also measure the compile pipeline per .dem benchmark
 
 Examples:
   demi-engine -H program.hex                    # Run hex program
