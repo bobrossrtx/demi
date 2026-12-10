@@ -138,15 +138,37 @@ deferred below -- nothing in between. Ordered by severity.
       program and re-run from the top). Fixed when the REPL returns;
       section 6b stays deferred.
 
-- [ ] 🟠 **G7. Provable performance numbers** (maintainer decision:
-      accurate and provable, or not printed) --
-      1. Harness: in-process timing with an empty-binary floor gate
-         (sub-ms whole-process timing invalidates native/C ratios: empty
-         gcc binary ~2.5 ms vs mandel native 1.2 ms).
-      2. One results JSON -> generator stamps README table + CHANGELOG
-         (they currently disagree: README.md:17-27 says 156-2164x /
-         1.07-2.4x; CHANGELOG says 172-1964x / 1.16-2.4x).
-      3. Date-stamp machine spec. No numbers in release notes until 1+2.
+- [x] ✅ **G7. Provable performance numbers** -- DONE 2026-12-10.
+      1. Harness (benchmarks/run_comparison.py): measures an empty-binary
+         floor per toolchain (empty C binary + empty Demi program compiled
+         natively, ~0.5 ms each) and reports floor-corrected kernel times;
+         ratios are computed on corrected times; a kernel whose native
+         measurement is < 5x its floor is flagged `floor_gated` and
+         excluded from headline ranges. The C baselines recompute their
+         kernel idempotently per an argv repeat count (default 1000 in the
+         harness) with a noinline + opaque-argument + volatile-store fence,
+         because gcc -O2 runs the old kernels in 0.02-1 ms -- below the
+         startup floor -- and also proves the repeat loop idempotent and
+         collapses it (primes/while/matrix all needed the fence; while_loop
+         additionally gets closed-formed by -O2 and is permanently
+         floor-gated: no kernel work survives optimization).
+      2. Kernels scaled so native runs clear the gate: fib(26), matrix
+         16x16 x20 reps with input rotation, mandel rewritten over a
+         positive fixed-point region (the old kernel divided wrapped
+         negatives -- width-dependent: 32/64-bit VM modes disagreed;
+         lang_while/calls x8-16; sort 64 elements x64 reps. matrix and
+         sort stay within the VM's dynamic-array envelope (grow-on-null
+         breaks past ~450 interleaved entries -- see section 1).
+      3. One results JSON -> benchmarks/stamp_results.py stamps README's
+         Measured performance, benchmarks/README.md's headline, and the
+         CHANGELOG performance line from marker-delimited generated blocks
+         (the three can no longer drift). Machine spec + UTC date stamped
+         in every view. Measured set (i7-8700, gcc 13.3, Dec 2026):
+         VM/native 1574-2999x, native/C 6.03-97.42x over 6 provable
+         kernels; sort_bubble + lang_while floor-gated and excluded.
+      4. CI (benchmark.yml) fields unchanged (native_s_median/c_s_median
+         stay raw measured); committed biotek.json regenerated as the
+         regression baseline.
 
 - [ ] 🟠 **G8. Release hygiene sweep (all small)** --
       - TODO.md truth pass: THIS file (done 2026-12-10; see resolved marks).
@@ -236,14 +258,14 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
   dispatcher" wording is obsolete (file deleted in c7435ee).
 - [x] ✅ **CMP 32-bit fix** -- translate_cmp emits 32-bit CMP with the
   semantics comment (disa_compiler.cpp:1617-1624). Signed-compare inversion
-  fixed. Benchmark re-timing still owed: G7.
+  fixed. Benchmark re-timing done (G7, 2026-12-10).
 - [x] ✅ **Dispatcher consolidation** -- predictive dispatcher, branch
   prediction unit, OpcodeRegistry deleted (c7435ee, ~1,300 lines); inlined
   computed-goto loop is the only path.
 - [x] ✅ **Docs-truth half-day** -- c9f6024: README counts synced, numbers
   traced to the live tree, census rerunnable (scripts/opcode_census.py).
   Remaining: debugger status boxes if still stale; benchmark-number drift
-  (README vs CHANGELOG) -> G7.
+  resolved by G7's generated blocks (2026-12-10).
 - [ ] 🟠 **Migrate DEBUG directive off 0x42** -- pick a free byte, update
   assembler syntax + docs + tests (5+1 sites). POST-ALPHA (an ISA-version
   bump is the natural vehicle: k_isa_version++ forces reassembly anyway).
@@ -454,7 +476,8 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
       OPCODE_STATUS is source of truth; align the rest
 - [x] ✅ FPU_REFERENCE conflicts resolved (2026-12-01)
 - [x] ✅ README test counts unified; removed-feature references cleaned
-- [ ] README vs CHANGELOG benchmark-number drift -> G7 (one stamped table)
+- [x] ✅ README vs CHANGELOG benchmark-number drift -> G7 (one JSON, one
+      generator: benchmarks/stamp_results.py; stamped views cannot drift)
 - [ ] ROADMAP: prune contradictory "Current Status" sections to one
 - [ ] docs/development/*: add status banners or archive dead docs
 - [x] ✅ TODO.md full re-audit vs live tree (2026-12-10, session 0086):
@@ -486,8 +509,9 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
 3. ~~**G2** 64-bit default + DBC1 flag~~ DONE (2026-12-10); follow-ups:
    64-bit interrupt-frame coverage, inc64_in_loop under -x86 (pre-existing)
 4. ~~**G1** load-time bytecode validation + fuzz tests~~ DONE (2026-12-10)
-5. **G6** REPL flag disabled + docs scrub
-6. **G7** harness timing fix, then stamp README/CHANGELOG from one JSON
+5. ~~**G6** REPL flag disabled + docs scrub~~ DONE (2026-12-10)
+6. ~~**G7** harness timing fix, then stamp README/CHANGELOG from one JSON~~
+   DONE (2026-12-10)
 7. **G5 + G8 + G9** fd policy, hygiene sweep, split debug/release output
 8. Post-alpha: §1a DEBUG migration -> §4 stdlib Phase 3 -> §11 demi.toml
 

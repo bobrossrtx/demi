@@ -20,29 +20,62 @@ VM median from the engine's own `-bd` executor, validates that all
 three produce identical output, and writes
 `results/<hostname>.json`.
 
-Latest results (Intel i7-8700 @ 3.2GHz, gcc 13.3, Dec 2026, median of
-timed runs):
+<!-- headline:generated:start -->
+Latest results (floor-corrected; see methodology below):
 
 | kernel        |   VM ms | native ms | C ms | VM/native | native/C |
 |---------------|--------:|----------:|-----:|----------:|---------:|
-| alg_fib_rec     |  518.05 |     0.86 | 0.55 |    603.9x |    1.55x |
-| alg_matrix      |  210.67 |     1.35 | 0.56 |    156.5x |    2.42x |
-| alg_mandel_int  | 3294.65 |     1.52 | 0.63 |   2163.5x |    2.42x |
-| alg_sort_bubble |   99.58 |     0.56 | 0.52 |    179.4x |    1.07x |
-| alg_primes      |  334.92 |     0.72 | 0.48 |    465.4x |    1.49x |
-| alg_collatz     |  465.31 |     0.82 | 0.54 |    569.1x |    1.51x |
-| lang_while      |  499.43 |     0.78 | 0.50 |    644.3x |    1.55x |
-| lang_calls      |  205.97 |     0.67 | 0.53 |    308.6x |    1.27x |
+| alg_fib_rec | 8670.81 | 5.20 | 0.22 | 1667.0x | 23.24x |
+| alg_matrix | 3831.31 | 2.34 | 0.02 | 1637.5x | 97.42x |
+| alg_mandel_int | 9192.59 | 3.06 | 0.41 | 2999.0x | 7.4x |
+| alg_sort_bubble | 6392.35 | 4.44 | 0.00 | 1438.7x | 1055.18x \* |
+| alg_primes | 4961.18 | 2.97 | 0.49 | 1669.8x | 6.03x |
+| alg_collatz | 10966.59 | 6.97 | 0.93 | 1574.0x | 7.52x |
+| lang_while | 6535.28 | 2.76 | 0.00 | 2364.4x | 136527.96x \* |
+| lang_calls | 9651.80 | 5.83 | 0.07 | 1654.7x | 86.6x |
 
-Read: native Demi compilation delivers **156-2164x** over the VM and
-lands within **1.25-2.3x** of gcc -O2 on the same algorithms - a
-hand-rolled compiler built from this repo's own assembler.
+Measured 2026-12-10 on Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz, gcc 13.3.0, median of 7 timed runs per binary; whole-process times minus each toolchain's empty-binary floor (C 0.478 ms, Demi native 0.508 ms). Excluded by the floor gate (measurement dominated by process startup): alg_sort_bubble, lang_while.
 
-Methodology: whole-process wall clock via `time.perf_counter`, median
-of N timed runs after 1 warmup, output equality checked across all
-three implementations, machine spec recorded in every JSON. The VM
-column reuses the engine's instrumented `-bd` executor so VM numbers
-are comparable across machines and with the committed `.asm` suite.
+Read: native Demi compilation delivers **1574-2999x** over the VM and lands within **6.03-97.42x** of gcc -O2 on the same algorithms - a hand-rolled compiler built from this repo's own assembler.
+<!-- headline:generated:end -->
+
+## Methodology
+
+Output equality is checked across all three implementations on every
+run; the machine spec and UTC date are recorded in every results JSON.
+
+Timing is whole-process wall-clock (`time.perf_counter`, median of N
+runs, one warmup). Whole-process times include each toolchain's process
+startup -- dynamic loader + libc init for C binaries, the VM runtime
+stub for Demi native binaries (~0.5 ms each on the reference machine).
+For sub-millisecond kernels that startup IS the measurement, so the
+harness:
+
+1. builds an empty C binary and an empty Demi program compiled natively,
+   and measures both floors with the same method,
+2. reports floor-corrected kernel times (measured minus floor) and
+   computes VM/native and native/C on the corrected times,
+3. flags any kernel whose native measurement is below `FLOOR_GATE_FACTOR`
+   (5x) its toolchain's floor as `floor_gated` -- such a ratio is not
+   provable at that kernel size and is excluded from headline ranges.
+
+Because gcc -O2 executes these kernels in 0.02-1 ms (below the ~0.5 ms
+startup floor), the C baselines recompute their kernel idempotently per
+an argv repeat count and the harness runs them with 1000 in-process
+repeats: the reported C time is per kernel execution with startup
+amortized to <0.1%, and the repeat loop is fenced against loop-collapse
+optimizations (noinline + an opaque argument fence + volatile result
+stores). One kernel (`lang_while`) is floor-gated permanently: gcc -O2
+computes its nested-loop counters in closed form, so no kernel work
+remains to measure. The kernels in `demi/` are sized so their native
+runs clear the gate; if a kernel ever reports floor-gated, grow the
+kernel (and its C twin by the same factor) rather than trusting the
+ratio. The VM column is measured in-process by the engine's `-bd`
+executor and has no floor.
+
+`python3 benchmarks/stamp_results.py` regenerates the headline here,
+README's Measured performance section, and the CHANGELOG performance
+line from one results JSON -- never edit those numbers by hand.
 
 ## Dispatcher note
 

@@ -1,4 +1,4 @@
-// alg_fib_rec.dem — recursive Fibonacci, fib(20) = 6765
+// alg_fib_rec.dem — recursive Fibonacci, fib(26) = 121393
 // category: Demi Math
 // expect: done
 
@@ -12,7 +12,7 @@ fn fib(n: i32) -> i32 {
 }
 
 pub fn main() -> i32 {
-    Console.print_int(fib(20));
+    Console.print_int(fib(26));
     Console.print_i32(10);
     Console.print("done");
     Console.print_i32(10);

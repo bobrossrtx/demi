@@ -6,8 +6,9 @@ All notable changes to DemiEngine will be documented in this file.
 
 ### 🚀 Performance (all measured on the 8-kernel benchmark suite,
 ### `benchmarks/results/`)
-- **Native code within 1.16-2.4x of gcc -O2** and **172-1964x faster than
-  the VM** on the same kernels, with native/VM/C output verified identical
+<!-- perf:generated:start -->
+- **Native code within 6.03-97.42x of gcc -O2** and **1574-2999x faster than the VM** on the same kernels (floor-corrected, 6/8 kernels above the floor gate), with native/VM/C output verified identical. Generated from one results JSON by `benchmarks/stamp_results.py`; do not edit by hand.
+<!-- perf:generated:end -->
 - Fixed three native-codegen miscompiles: 64-bit IMUL on 32-bit ops
   (unmasked products), sign-extending LOAD_IMM for imm32 >= 2^31, and
   64-bit CMP (signed i32 comparisons inverted natively)

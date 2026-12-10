@@ -9,13 +9,23 @@ baseline in benchmarks/baseline/):
   4. validate that all three produce identical output,
   5. emit a JSON results file and a human-readable table.
 
+Timing method (G7): whole-process wall-clock via time.perf_counter(),
+medians reported. Whole-process times include each toolchain's process
+startup (dynamic loader + libc init for C; VM runtime stub for Demi
+native), so the harness also measures an EMPTY binary per toolchain and
+reports floor-corrected kernel times (measured - floor). Ratios are
+computed on the corrected times; a kernel whose measured time is below
+FLOOR_GATE_FACTOR x its toolchain floor is flagged floor_gated and must
+be excluded from headline claims (startup would dominate the result).
+The VM column is measured in-process by the engine's -bd executor and
+has no such floor.
+
 Usage:
   python3 benchmarks/run_comparison.py [--runs 7] [--out benchmarks/results/<machine>.json]
 
-Timing method: wall-clock around whole-process runs via
-time.perf_counter(); medians reported. The engine's -bd numbers are used
-for the VM column because they come from the same instrumented executor
-as the committed .asm benchmarks (comparable across machines).
+Stamping: benchmarks/stamp_results.py turns one results JSON into the
+README table, the benchmarks/README.md headline, and the CHANGELOG
+performance line, so the three can never drift apart.
 """
 
 import argparse
@@ -97,6 +107,42 @@ def run_timed(cmd: list[str], runs: int, timeout_s: float = 120.0) -> tuple[floa
     return statistics.median(times), out
 
 
+# A kernel's measured whole-process time must be at least this multiple of
+# its toolchain's empty-binary floor for its ratios to count: below it, the
+# measurement is mostly process startup and the floor subtraction would
+# dominate the result.
+FLOOR_GATE_FACTOR = 5
+
+# The C baselines recompute their kernel idempotently per `repeat` argument
+# (argv[1]), amortizing process startup: gcc -O2 runs these kernels in
+# ~0.1-1.5 ms, below the ~0.5 ms startup floor, so a single-shot whole-
+# process measurement cannot resolve the kernel work. 100 in-process
+# repeats put the C measurement at 10-150 ms of kernel work; the reported
+# C time is per kernel execution.
+C_REPEAT = 1000
+
+
+def build_floor_probes(tmp: Path) -> dict[str, Path]:
+    """Empty C and empty Demi-native binaries: each toolchain's pure
+    process-startup cost (dynamic loader, libc init / VM runtime stub)."""
+    c_src = tmp / "empty.c"
+    c_src.write_text("int main(void) { return 0; }\n")
+    cc = subprocess.run(["gcc", "-O2", "-o", str(tmp / "empty_c"), str(c_src)],
+                        capture_output=True, text=True)
+    if cc.returncode != 0:
+        raise RuntimeError(f"gcc failed for the empty-C probe: {cc.stderr[:200]}")
+
+    dem_src = tmp / "empty.dem"
+    dem_src.write_text('pub fn main() -> i32 {\n    return 0;\n}\n')
+    comp = subprocess.run(
+        [str(ENGINE), "-A", str(dem_src), "-o", str(tmp / "empty_demi")],
+        capture_output=True, text=True, cwd=str(REPO), timeout=600)
+    if comp.returncode != 0 or not (tmp / "empty_demi").exists():
+        raise RuntimeError(f"native compile failed for the empty-Demi probe: "
+                           f"{comp.stderr[:200]}")
+    return {"c": tmp / "empty_c", "demi_native": tmp / "empty_demi"}
+
+
 def vm_bench(name: str) -> float:
     """Median VM milliseconds for a kernel from the engine's -bd executor."""
     path = KERNELS_DIR / f"{name}.dem"
@@ -134,6 +180,19 @@ def main() -> int:
     rows = []
 
     try:
+        # 0. empty-binary floors: each toolchain's pure process-startup
+        # cost, subtracted from kernel measurements (G7).
+        probes = build_floor_probes(tmp)
+        floor_c_s, _ = run_timed([str(probes["c"])], max(args.runs, 15))
+        floor_demi_s, _ = run_timed([str(probes["demi_native"])], max(args.runs, 15))
+        results["floors_ms"] = {"c": round(floor_c_s * 1000, 3),
+                                "demi_native": round(floor_demi_s * 1000, 3)}
+        results["c_repeat"] = C_REPEAT
+        print(f"empty-binary floors: C {floor_c_s*1000:.2f}ms, "
+              f"Demi native {floor_demi_s*1000:.2f}ms "
+              f"(native gate: measured >= {FLOOR_GATE_FACTOR}x floor; "
+              f"C amortizes startup over {C_REPEAT} in-process repeats)")
+
         for name in KERNELS:
             dem = KERNELS_DIR / f"{name}.dem"
             c_src = BASELINE_DIR / f"{C_BASELINE_STEM[name]}.c"
@@ -159,9 +218,12 @@ def main() -> int:
                 print(f"FAIL gcc {name}: {cc.stderr[-300:]}", file=sys.stderr)
                 continue
 
-            # 3. time native + C, fetch VM number
+            # 3. time native + C, fetch VM number. The C binary runs the
+            # kernel C_REPEAT times per process (see C_REPEAT); its time is
+            # reported per kernel execution.
             native_s, native_out = run_timed([str(native_bin)], args.runs)
-            c_s, c_out = run_timed([str(c_bin)], args.runs)
+            c_total_s, c_out = run_timed([str(c_bin), str(C_REPEAT)], args.runs)
+            c_s = max((c_total_s - floor_c_s) / C_REPEAT, 0.0)
             vm_ms = vm_bench(name)
 
             ok = (native_out == c_out)
@@ -171,30 +233,48 @@ def main() -> int:
                 print(f"WARNING {name}: output mismatch native={native_out!r} c={c_out!r}{known}",
                       file=sys.stderr)
 
+            # 4. floor correction + gate (G7): native ratios use kernel-only
+            # time (whole-process minus the Demi-native startup floor); a
+            # kernel too close to its toolchain's startup cost is flagged
+            # and excluded from headline ranges. The C side amortizes
+            # startup via C_REPEAT, so its gate is a sanity bound on the
+            # resolved per-execution time.
+            native_corr_s = max(native_s - floor_demi_s, 0.0)
+            native_gated = native_s < FLOOR_GATE_FACTOR * floor_demi_s
+            c_gated = c_s < 0.00001
+            gated = native_gated or c_gated
+
             results["kernels"][name] = {
                 "vm_ms_median": vm_ms,
                 "native_s_median": round(native_s, 6),
-                "c_s_median": round(c_s, 6),
-                "native_vs_c": round(native_s / c_s, 2) if c_s > 0 else None,
-                "vm_vs_native": round((vm_ms / 1000.0) / native_s, 1) if native_s > 0 else None,
+                "c_s_median": round(c_total_s, 6),
+                "native_s_corrected_ms": round(native_corr_s * 1000, 3),
+                "c_s_corrected_ms": round(c_s * 1000, 3),
+                "c_repeat": C_REPEAT,
+                "floor_gated": gated,
+                "native_vs_c": round(native_corr_s / c_s, 2) if c_s > 0 else None,
+                "vm_vs_native": round((vm_ms / 1000.0) / native_corr_s, 1) if native_corr_s > 0 else None,
                 "outputs_match": ok,
                 "output": native_out.strip().splitlines()[-1] if native_out.strip() else "",
             }
-            rows.append((name, vm_ms, native_s, c_s, ok))
+            rows.append((name, vm_ms, native_s, c_total_s, native_corr_s, c_s, gated, ok))
+            gate_mark = "  [FLOOR-GATED]" if gated else ""
             print(f"{name:22s} VM {vm_ms:>10.2f}ms  native {native_s*1000:>8.2f}ms  "
-                  f"C {c_s*1000:>7.2f}ms  speedup {vm_ms/(native_s*1000):>7.1f}x  "
-                  f"native/C {native_s/c_s:>5.2f}")
+                  f"C/rep {c_s*1000:>7.3f}ms  speedup {vm_ms/(native_corr_s*1000):>7.1f}x  "
+                  f"native/C {native_corr_s/c_s if c_s > 0 else float('inf'):>5.2f}{gate_mark}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
-    # summary table
+    # summary table (floor-corrected ratios)
     print()
-    hdr = f"{'kernel':22s} {'VM ms':>12s} {'native ms':>10s} {'C ms':>8s} {'VM/native':>10s} {'native/C':>9s}"
+    hdr = (f"{'kernel':22s} {'VM ms':>12s} {'native ms':>10s} {'C ms/rep':>10s} "
+           f"{'VM/native':>10s} {'native/C':>9s}  gate")
     print(hdr)
     print("-" * len(hdr))
-    for name, vm_ms, native_s, c_s, ok in rows:
-        print(f"{name:22s} {vm_ms:>12.2f} {native_s*1000:>10.2f} {c_s*1000:>8.2f} "
-              f"{vm_ms/(native_s*1000):>9.1f}x {native_s/c_s:>8.2f}x")
+    for name, vm_ms, native_s, c_total_s, nc, cs, gated, ok in rows:
+        ratio_nc = f"{nc/cs:8.2f}x" if cs > 0 else "     n/a"
+        print(f"{name:22s} {vm_ms:>12.2f} {native_s*1000:>10.2f} {cs*1000:>10.3f} "
+              f"{vm_ms/(nc*1000):>9.1f}x {ratio_nc:>9s}  {'GATED' if gated else 'ok'}")
 
     out = Path(args.out) if args.out else RESULTS_DIR / f"{platform.node()}.json"
     out.parent.mkdir(parents=True, exist_ok=True)

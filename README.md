@@ -12,20 +12,24 @@ One toolchain binary runs Demi programs two ways: interpreted on a VM with 138 r
 
 ## Measured performance
 
-Native compilation runs the same Demi source **156-2164x faster than the VM** and within **1.07-2.4x of gcc -O2** on identical algorithms. Output is verified identical across VM, native, and a C baseline for every kernel - `benchmarks/run_comparison.py` fails the run on any mismatch.
+<!-- benchmarks:generated:start -->
+Native compilation runs the same Demi source **1574-2999x faster than the VM** and within **6.03-97.42x of gcc -O2** on identical algorithms (floor-corrected kernel times; 6 of 8 kernels above the floor gate). Output is verified identical across VM, native, and a C baseline for every kernel - `benchmarks/run_comparison.py` fails the run on any mismatch.
 
 | kernel | VM | native | C (gcc -O2) | VM/native | native/C |
 |---|---:|---:|---:|---:|---:|
-| recursive fib(20) | 518 ms | 0.86 ms | 0.55 ms | 604x | 1.55x |
-| 16x16 matmul | 211 ms | 1.35 ms | 0.56 ms | 156x | 2.42x |
-| mandelbrot (fixed-point) | 3295 ms | 1.52 ms | 0.63 ms | 2164x | 2.42x |
-| bubble sort 64 | 100 ms | 0.56 ms | 0.52 ms | 179x | 1.07x |
-| primes < 2000 | 335 ms | 0.72 ms | 0.48 ms | 465x | 1.49x |
-| collatz 1..500 | 465 ms | 0.82 ms | 0.54 ms | 569x | 1.51x |
-| nested while loops | 499 ms | 0.78 ms | 0.50 ms | 644x | 1.55x |
-| 7000 calls | 206 ms | 0.67 ms | 0.53 ms | 309x | 1.27x |
+| alg_fib_rec | 8670.81 ms | 5.20 ms | 0.22 ms | 1667.0x | 23.24x |
+| alg_matrix | 3831.31 ms | 2.34 ms | 0.02 ms | 1637.5x | 97.42x |
+| alg_mandel_int | 9192.59 ms | 3.06 ms | 0.41 ms | 2999.0x | 7.4x |
+| alg_sort_bubble | 6392.35 ms | 4.44 ms | 0.00 ms | 1438.7x | 1055.18x \* |
+| alg_primes | 4961.18 ms | 2.97 ms | 0.49 ms | 1669.8x | 6.03x |
+| alg_collatz | 10966.59 ms | 6.97 ms | 0.93 ms | 1574.0x | 7.52x |
+| lang_while | 6535.28 ms | 2.76 ms | 0.00 ms | 2364.4x | 136527.96x \* |
+| lang_calls | 9651.80 ms | 5.83 ms | 0.07 ms | 1654.7x | 86.6x |
 
-Intel i7-8700, gcc 13.3. Methodology and reproducible results: [benchmarks/README.md](benchmarks/README.md).
+\* floor-gated: whole-process time within 5x of the toolchain's empty-binary startup; the ratio is not provable at this kernel size.
+
+Measured 2026-12-10 on Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz, gcc 13.3.0, median of 7 timed runs per binary; whole-process times minus each toolchain's empty-binary floor (C 0.478 ms, Demi native 0.508 ms). Methodology and reproducible results: [benchmarks/README.md](benchmarks/README.md).
+<!-- benchmarks:generated:end -->
 
 ## Quick Start
 

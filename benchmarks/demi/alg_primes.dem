@@ -7,7 +7,7 @@
 pub fn main() -> i32 {
     let mut count = 0;
     let mut n = 2;
-    while n < 2000 {
+    while n < 16000 {
         let mut is_prime = 1;
         let mut d = 2;
         while d * d <= (n) {

@@ -7,7 +7,7 @@
 pub fn main() -> i32 {
     let mut total = 0;
     let mut n = 1;
-    while n <= 500 {
+    while n <= 8000 {
         let mut m = n;
         let mut steps = 0;
         while m != 1 {

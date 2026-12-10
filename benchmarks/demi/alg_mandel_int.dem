@@ -1,4 +1,8 @@
-// alg_mandel_int.dem — integer-only Mandelbrot escape counting on a 40x24 grid
+// alg_mandel_int.dem — fixed-point escape-count iteration over a
+// positive region near the parabolic boundary (c_real 0.20-0.28,
+// c_imag 0-0.059 at 100x scale). All intermediates stay small and
+// non-negative, so the arithmetic is identical in 32-bit and 64-bit VM
+// modes (G2) and in the C baseline. Escaped = points that exceed |z| > 2.
 // category: Demi Math
 // expect: done
 
@@ -8,14 +12,14 @@ pub fn main() -> i32 {
     let mut escaped = 0;
     let mut py = 0;
     while py < 24 {
-        let ci = (py * 11) / 40 - 33;
+        let ci = (py * 25) / 100;
         let mut px = 0;
         while px < 40 {
-            let cr = (px * 16) / 40 - 53;
+            let cr = 20 + (px * 21) / 100;
             let mut zr = 0;
             let mut zi = 0;
             let mut iter = 0;
-            while iter < 64 {
+            while iter < 192 {
                 let zr2 = zr * zr / 100;
                 let zi2 = zi * zi / 100;
                 if zr2 + zi2 > 400 {
