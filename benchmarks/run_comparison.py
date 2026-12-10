@@ -200,6 +200,16 @@ def main() -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(results, indent=2) + "\n")
     print(f"\nresults written: {out}")
+
+    # Output equivalence is a correctness gate, not a warning: any native
+    # binary that disagrees with its C baseline fails the run. (Known
+    # miscompiles are listed in KNOWN_NATIVE_MISCOMPILES and exempt.)
+    mismatches = [n for n, r in results["kernels"].items()
+                  if not r["outputs_match"] and n not in KNOWN_NATIVE_MISCOMPILES]
+    if mismatches:
+        print(f"FAILED: output mismatch for {', '.join(sorted(mismatches))}",
+              file=sys.stderr)
+        return 1
     return 0
 
 
