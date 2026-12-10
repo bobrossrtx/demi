@@ -73,6 +73,10 @@ class ArgParser;
 
 enum class ArgType { Value, Action, MultiValue };
 
+// Dispatch phase (G8): replaces the duplicated per-phase name allowlists
+// in ArgParser::parse. Phases run in enum order.
+enum class ArgPhase { FLAGS, DEBUG_ACTIONS, VALUES, ACTIONS, LATE_ACTIONS };
+
 struct ArgDef {
     std::string name;
     std::string arg;
@@ -83,6 +87,7 @@ struct ArgDef {
     std::function<void(const std::string&)> value_action; // For value args
     std::function<void()> action;                         // For action args
     std::function<void(const std::vector<std::string>&)> multi_value_action; // For multi-value args
+    ArgPhase phase = ArgPhase::VALUES;
 };
 
 struct ParsedArg {
@@ -95,25 +100,29 @@ struct ParsedArg {
 class ArgParser {
 public:
     void add_value_arg(const std::string& name, const std::string& arg, const std::string& alias,
-                       const std::string& help, const std::string& category, std::function<void(const std::string&)> value_action) {
-        args_.push_back({name, arg, alias, help, category, ArgType::Value, value_action, nullptr, nullptr});
+                       const std::string& help, const std::string& category, std::function<void(const std::string&)> value_action,
+                       ArgPhase phase = ArgPhase::VALUES) {
+        args_.push_back({name, arg, alias, help, category, ArgType::Value, value_action, nullptr, nullptr, phase});
     }
     void add_action_arg(const std::string& name, const std::string& arg, const std::string& alias,
-                        const std::string& help, const std::string& category, std::function<void()> action) {
-        args_.push_back({name, arg, alias, help, category, ArgType::Action, nullptr, action, nullptr});
+                        const std::string& help, const std::string& category, std::function<void()> action,
+                        ArgPhase phase = ArgPhase::VALUES) {
+        args_.push_back({name, arg, alias, help, category, ArgType::Action, nullptr, action, nullptr, phase});
     }
     void add_bool_arg(const std::string& name, const std::string& arg, const std::string& alias,
-                      const std::string& help, const std::string& category, std::function<void(bool)> action) {
+                      const std::string& help, const std::string& category, std::function<void(bool)> action,
+                      ArgPhase phase = ArgPhase::VALUES) {
         args_.push_back({name, arg, alias, help, category, ArgType::Value,
             [action](const std::string& value) {
                 // If value is empty, treat as true (flag style)
                 if (value.empty()) action(true);
                 else action(value == "true" || value == "1");
-            }, nullptr, nullptr});
+            }, nullptr, nullptr, phase});
     }
     void add_multi_value_arg(const std::string& name, const std::string& arg, const std::string& alias,
-                       const std::string& help, const std::string& category, std::function<void(const std::vector<std::string>&)> multi_value_action) {
-        args_.push_back({name, arg, alias, help, category, ArgType::MultiValue, nullptr, nullptr, multi_value_action});
+                       const std::string& help, const std::string& category, std::function<void(const std::vector<std::string>&)> multi_value_action,
+                       ArgPhase phase = ArgPhase::VALUES) {
+        args_.push_back({name, arg, alias, help, category, ArgType::MultiValue, nullptr, nullptr, multi_value_action, phase});
     }
 
     void parse(int argc, char* argv[]) {
@@ -189,75 +198,25 @@ public:
             }
         }
         
-        // Phase 2: Process arguments in a deterministic order
-        // Process boolean flags first (debug, verbose, etc.)
-        for (const auto& parsed : parsed_args) {
-            if (parsed.name == "debug" || parsed.name == "verbose" || parsed.name == "extended_registers" || 
-                parsed.name == "memdump" || parsed.name == "interactive" || parsed.name == "sandbox" || parsed.name == "allow_read" || parsed.name == "allow_write" || parsed.name == "allow_exec" || parsed.name == "allow_ioctl" && parsed.name != "vfs_container" || parsed.name == "vfs_container") {
+        // Phase 2: dispatch each parsed argument once, in a deterministic
+        // phase order (G8). The phase lives on the arg definition, replacing
+        // the four duplicated name allowlists this loop used to have.
+        for (ArgPhase phase : {ArgPhase::FLAGS, ArgPhase::DEBUG_ACTIONS,
+                               ArgPhase::VALUES, ArgPhase::ACTIONS,
+                               ArgPhase::LATE_ACTIONS}) {
+            for (const auto& parsed : parsed_args) {
                 auto def = find_arg_def(parsed.name);
-                if (def && def->value_action) {
-                    def->value_action(parsed.value);
-                }
-            }
-        }
-            
-        // Process debug actions (debug_verbose, debug_quiet, hexdump)
-        for (const auto& parsed : parsed_args) {
-            if (parsed.name == "debug_verbose" || parsed.name == "debug_quiet" || parsed.name == "hexdump") {
-                auto def = find_arg_def(parsed.name);
-                if (def && def->action) {
-                    def->action();
-                }
-            }
-        }
-        
-        // Process value arguments next (files, paths, etc.)
-        for (const auto& parsed : parsed_args) {
-            if (parsed.name != "debug" && parsed.name != "verbose" && parsed.name != "extended_registers" && 
-                parsed.name != "memdump" && parsed.name != "interactive" && parsed.name != "sandbox" && parsed.name != "allow_read" && parsed.name != "allow_write" && parsed.name != "allow_exec" && parsed.name != "allow_ioctl" && parsed.name != "vfs_container" &&
-                parsed.name != "help" && parsed.name != "test" && parsed.name != "unit_test" &&
-                parsed.name != "assembly_test" && parsed.name != "assembly_test_quiet" &&
-                parsed.name != "benchmark" &&
-                parsed.name != "debug_verbose" && parsed.name != "debug_quiet" && parsed.name != "hexdump") {
-                auto def = find_arg_def(parsed.name);
-                if (def) {
-                    if (def->value_action && parsed.type == ArgType::Value) {
-                        def->value_action(parsed.value);
-                    } else if (def->multi_value_action && parsed.type == ArgType::MultiValue) {
-                        def->multi_value_action(parsed.values);
-                    }
-                }
-            }
-        }
-        
-        // Process action arguments last (test modes, help, etc.)
-        for (const auto& parsed : parsed_args) {
-            if (parsed.name == "help" || parsed.name == "test" || parsed.name == "unit_test" ||
-                parsed.name == "assembly_test" || parsed.name == "assembly_test_quiet" ||
-                parsed.name == "benchmark") {
-                auto def = find_arg_def(parsed.name);
-                if (def) {
-                    if (def->type == ArgType::Action && def->action) {
-                        def->action();
-                    } else if (def->type == ArgType::Value && def->value_action) {
-                        def->value_action(parsed.value);
-                    } else if (def->type == ArgType::MultiValue && def->multi_value_action) {
-                        def->multi_value_action(parsed.values);
-                    }
-                }
-            }
-        }
-
-        // Process any remaining action arguments (like x64, x86)
-        for (const auto& parsed : parsed_args) {
-            if (parsed.type == ArgType::Action && 
-                parsed.name != "debug_verbose" && parsed.name != "debug_quiet" && parsed.name != "hexdump" &&
-                parsed.name != "help" && parsed.name != "test" && parsed.name != "unit_test" && 
-                parsed.name != "assembly_test" && parsed.name != "assembly_test_quiet") {
-                
-                auto def = find_arg_def(parsed.name);
-                if (def && def->action) {
-                    def->action();
+                if (!def || def->phase != phase) continue;
+                switch (parsed.type) {
+                    case ArgType::Value:
+                        if (def->value_action) def->value_action(parsed.value);
+                        break;
+                    case ArgType::MultiValue:
+                        if (def->multi_value_action) def->multi_value_action(parsed.values);
+                        break;
+                    case ArgType::Action:
+                        if (def->action) def->action();
+                        break;
                 }
             }
         }
@@ -773,7 +732,7 @@ public:
     DemiApp(int argc, char *argv[]) {
         // Help argument
         parser.add_action_arg("help", "--help", "-h", "Shows help information", "General",
-            [this]() { parser.print_help(); show_help = true; });
+            [this]() { parser.print_help(); show_help = true; }, ArgPhase::ACTIONS);
         
         // Version argument
         parser.add_action_arg("version", "--version", "-V", "Shows version information", "General",
@@ -863,7 +822,7 @@ public:
                           << " unit tests registered\n";
                 std::cout << std::endl;
                 show_version = true;
-            });
+            }, ArgPhase::LATE_ACTIONS);
             
         // Debug argument
         parser.add_bool_arg("debug", "--debug", "-d", "Enable debug mode", "Debugging",
@@ -873,7 +832,7 @@ public:
                 if (value) {
                     Logging::DebugHandler::instance().enable_default_categories();
                 }
-            });
+            }, ArgPhase::FLAGS);
         
         // Debug level argument
         parser.add_value_arg("debug_level", "--debug-level", "-dl", "Set debug level (trace, detail, info, important, critical, all). Supports comma-separated values.", "Debugging",
@@ -956,22 +915,22 @@ public:
                 Logging::DebugHandler::instance().set_category_enabled(Logging::DebugCategory::CPU_DISPATCHER, true);
                 Logging::DebugHandler::instance().set_category_enabled(Logging::DebugCategory::CPU_PREDICTION, true);
                 Logging::DebugHandler::instance().set_category_enabled(Logging::DebugCategory::MEM_BOUNDS, true);
-            });
+            }, ArgPhase::DEBUG_ACTIONS);
         parser.add_action_arg("debug_quiet", "--debug-quiet", "-dq", "Enable debug with minimal output (IMPORTANT level)", "Debugging",
             [this]() { 
                 Config::debug = true; 
                 Logging::DebugHandler::instance().enable_default_categories();
                 Logging::DebugHandler::instance().set_minimum_level(Logging::DebugLevel::IMPORTANT); 
-            });
+            }, ArgPhase::DEBUG_ACTIONS);
         
         // Hexdump argument
         parser.add_action_arg("hexdump", "--hexdump", "", "Enable bytecode hex dump output after assembly", "Debugging",
             [this]() {
                 Logging::HexDumper::enable();
-            });
+            }, ArgPhase::DEBUG_ACTIONS);
         // Verbose argument
         parser.add_bool_arg("verbose", "--verbose", "-v", "Verbose: informational messages + diagnostic excerpts/notes (repeat -vv, -vvv for more)", "General",
-            [this](bool value) { Config::verbose = value; if (value && Config::verbosity < 2) Config::verbosity = 2; });
+            [this](bool value) { Config::verbose = value; if (value && Config::verbosity < 2) Config::verbosity = 2; }, ArgPhase::FLAGS);
         // Diagnostic verbosity: -v shows source excerpts and notes, -vv adds
         // info-level diagnostics, -vvv adds internal detail. Each flag raises
         // the floor so -vvv implies the lower tiers.
@@ -984,7 +943,7 @@ public:
 
         // Extended registers argument
         parser.add_bool_arg("extended_registers", "--extended-registers", "-er", "Show extended register output (50 registers)", "Debugging",
-            [this](bool value) { Config::extended_registers = value; });
+            [this](bool value) { Config::extended_registers = value; }, ArgPhase::FLAGS);
 
         // Debug File argument
         parser.add_value_arg("debug_file", "--debug-file", "-f", "Debug file path", "Debugging",
@@ -1002,7 +961,7 @@ public:
                 if (!(values.empty() || (values.size() == 1 && (values[0].empty() || values[0] == "true")))) {
                     Config::unit_test_inputs = values;
                 }
-            });
+            }, ArgPhase::ACTIONS);
 
         // Run unit tests only (or specific file)
         parser.add_multi_value_arg("unit_test", "--unit-test", "-ut", "Run built-in unit tests only, specific test by name, or test file", "Testing",
@@ -1011,7 +970,7 @@ public:
                 if (!values.empty()) {
                     Config::unit_test_inputs = values;
                 }
-            });
+            }, ArgPhase::ACTIONS);
 
         // Run assembly tests only (or specific file/folder)
         parser.add_multi_value_arg("assembly_test", "--assembly-test", "-at", "Run in-assembly tests (supports files and folders; combine with -t to run both)", "Testing",
@@ -1024,7 +983,7 @@ public:
                 } else {
                     Config::asm_test_inputs = values;
                 }
-            });
+            }, ArgPhase::ACTIONS);
 
         // Run assembly tests in quiet mode (only show title and description)
         parser.add_multi_value_arg("assembly_test_quiet", "--assembly-test-quiet", "-atq", "Run in-assembly tests in quiet mode (supports files and folders)", "Testing",
@@ -1038,7 +997,7 @@ public:
                 } else {
                     Config::asm_test_inputs = values;
                 }
-            });
+            }, ArgPhase::ACTIONS);
 
         // Assembly mode argument
         parser.add_value_arg("assembly", "--assembly", "-A", "Assembly mode: assemble and run .asm file", "Execution",
@@ -1095,8 +1054,8 @@ public:
             [this](bool value) { Config::shared_library = value; });
 
         // Memory dump argument
-        parser.add_bool_arg("memdump", "--memdump", "-m", "Print memory dump after execution", "Debugging", [this](bool value) { Config::memdump = value; });
-        parser.add_bool_arg("interactive", "--interactive", "-i", "Start interactive REPL (unavailable in v0.1.0)", "Execution", [this](bool value) { Config::interactive = value; });
+        parser.add_bool_arg("memdump", "--memdump", "-m", "Print memory dump after execution", "Debugging", [this](bool value) { Config::memdump = value; }, ArgPhase::FLAGS);
+        parser.add_bool_arg("interactive", "--interactive", "-i", "Start interactive REPL (unavailable in v0.1.0)", "Execution", [this](bool value) { Config::interactive = value; }, ArgPhase::FLAGS);
         parser.add_bool_arg("debug_step", "--debug-step", "-ds", "Run with step-through debugger", "Debugging", [this](bool value) { Config::debug_step = value; });
         parser.add_bool_arg("debug_cli", "--debug-cli", "-dc", "Run with interactive GDB-style CLI debugger (breakpoints, step, inspect)", "Debugging", [this](bool value) { Config::debug_cli = value; });
 
@@ -1108,17 +1067,17 @@ public:
 
         // Sandbox arguments
         parser.add_bool_arg("sandbox", "--sandbox", "", "Enable sandbox mode (restricts file I/O, exec, network)", "Sandbox",
-            [this](bool value) { Config::sandbox_enabled = value; });
+            [this](bool value) { Config::sandbox_enabled = value; }, ArgPhase::FLAGS);
         parser.add_bool_arg("allow_read", "--allow-read", "", "Allow host file reads when sandbox is enabled", "Sandbox",
-            [this](bool value) { Config::allow_read = value; });
+            [this](bool value) { Config::allow_read = value; }, ArgPhase::FLAGS);
         parser.add_bool_arg("allow_write", "--allow-write", "", "Allow host file writes when sandbox is enabled", "Sandbox",
-            [this](bool value) { Config::allow_write = value; });
+            [this](bool value) { Config::allow_write = value; }, ArgPhase::FLAGS);
         parser.add_bool_arg("allow_exec", "--allow-exec", "", "Allow fork+execve when sandbox is enabled", "Sandbox",
-            [this](bool value) { Config::allow_exec = value; });
+            [this](bool value) { Config::allow_exec = value; }, ArgPhase::FLAGS);
         parser.add_bool_arg("allow_ioctl", "--allow-ioctl", "", "Allow raw ioctl in sandbox mode", "Sandbox",
-            [this](bool value) { Config::allow_ioctl = value; });
+            [this](bool value) { Config::allow_ioctl = value; }, ArgPhase::FLAGS);
         parser.add_value_arg("vfs_container", "--vfs-container", "", "Path to VFS container file (default: /tmp/demi_sandbox.vfs)", "Sandbox",
-            [this](const std::string& val) { Config::vfs_container = val; });
+            [this](const std::string& val) { Config::vfs_container = val; }, ArgPhase::FLAGS);
 
         // Architecture arguments
         parser.add_value_arg("architecture", "--architecture", "-arch", "Set CPU architecture (x86, x64, auto)", "Execution",
@@ -1148,10 +1107,10 @@ public:
             });
 
         parser.add_action_arg("x86", "-x86", "", "Force x86 (32-bit) mode", "Execution",
-            [this]() { Config::architecture = Architecture::X86; });
+            [this]() { Config::architecture = Architecture::X86; }, ArgPhase::LATE_ACTIONS);
 
         parser.add_action_arg("x64", "-x64", "", "Force x64 (64-bit) mode", "Execution",
-            [this]() { Config::architecture = Architecture::X64; });
+            [this]() { Config::architecture = Architecture::X64; }, ArgPhase::LATE_ACTIONS);
 
         // Memory size argument (supports bytes, K/KB, M/MB, G/GB, percent of
         // available memory, or "auto"/"max"; clamped to [256B, 64MB] by the CPU)
@@ -1224,7 +1183,7 @@ public:
                 if (!(values.empty() || (values.size() == 1 && (values[0].empty() || values[0] == "true")))) {
                     Config::benchmark_inputs = values;
                 }
-            });
+            }, ArgPhase::ACTIONS);
 
         // Default iterations per benchmark
         parser.add_value_arg("benchmark_iterations", "--benchmark-iterations", "",

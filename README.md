@@ -103,7 +103,7 @@ Run it in the VM with `-A` or compile it natively with `-o`. `sys.*` and `array.
 |---|---|
 | **Opcodes** | 222/256 dispatchable - the 34 remaining are the AVX-packed and MMX families plus ENTER/REP/MODEFLAG ([details](docs/reference/OPCODE_STATUS.md)) |
 | **Tests** | 415 unit + 588 assembly, 0 failing (17 skip without `--sandbox`) |
-| **Platform** | Linux/x86-64 primary, CI-verified; mingw toggle exists but is not CI-exercised |
+| **Platform** | Linux/x86-64 only for v0.1.0, CI-verified (the mingw build path remains in the tree, unsupported) |
 | **Known gaps** | try/catch is VM-only (native compiles it to a graceful trap); debug directives misfire in VM mode pending an opcode migration; no JIT or custom linker yet ([roadmap](roadmap.md)) |
 
 ## Contributing

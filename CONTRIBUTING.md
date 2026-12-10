@@ -59,7 +59,7 @@ sudo apt install g++ make git
 **Installation on other platforms**:
 
 - **macOS**: Use Homebrew to install dependencies
-- **Windows**: Use vcpkg or manual installation
+- **Windows**: v0.1.0 is Linux-only; the mingw build path exists in the tree but is unsupported
 - **Other Linux**: Use your distribution's package manager
 
 ### Building from Source

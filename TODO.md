@@ -167,20 +167,27 @@ deferred below -- nothing in between. Ordered by severity.
          stay raw measured); committed biotek.json regenerated as the
          regression baseline.
 
-- [ ] 🟠 **G8. Release hygiene sweep (all small)** --
+- [x] ✅ **G8. Release hygiene sweep (all small)** -- DONE 2026-12-10.
       - TODO.md truth pass: THIS file (done 2026-12-10; see resolved marks).
-      - Linux-only wording (maintainer decision): README.md:102 Status,
-        CONTRIBUTING.md, issue template. Mingw path stays in the tree,
-        marked unsupported; do NOT delete.
-      - scripts/pentest_c_api.py:7 hardcodes ~/demi/bin/... -> repo-relative.
-      - main.cpp:190-216 arg-phase allowlists duplicated in 3 places with a
-        dead clause (`allow_ioctl && name != "vfs_container"` -- always
-        true). Replace with a phase tag on the arg definition.
-      - virtual_disk.cpp:447-453 "HackerCraft VFS" strings -> neutral or
-        configurable before anyone sees engine output.
-      - Delete redundant discarded validate_memory_read/write calls
-        (opcodes_consolidated.cpp:1108, :1179, :1258, ...) now that the
-        validators are always-active (cpu.cpp:332-358).
+      - Linux-only wording (maintainer decision): README Status ("Linux/x86-64
+        only for v0.1.0; mingw path in tree, unsupported"), CONTRIBUTING.md
+        install notes, bug-report issue template. Mingw path stays in the
+        tree, marked unsupported; not deleted.
+      - scripts/pentest_c_api.py: repo-relative engine path (bin/ next to
+        scripts/), overridable via DEMI_ENGINE; was hardcoded ~/demi/bin.
+      - main.cpp arg phases: the four duplicated per-phase name allowlists
+        (including the always-true `allow_ioctl && name != "vfs_container"`
+        dead clause) replaced by an ArgPhase tag on ArgDef with one
+        phase-ordered dispatch loop (FLAGS -> DEBUG_ACTIONS -> VALUES ->
+        ACTIONS -> LATE_ACTIONS). CLI behavior verified across all phases
+        (help, version, run modes, sandbox flags, -x86/-x64, -v/-dv,
+        --memory, -i).
+      - virtual_disk.cpp: "HackerCraft VFS" strings -> neutral
+        ("demi-vm" hostname, "Welcome to Demi VFS." motd).
+      - Deleted the five discarded validate_memory_read/write calls in
+        opcodes_consolidated.cpp (LOAD/LOADR/STORE/STORER/SWAP): each site
+        already bounds-checks and reports before them, and the validators'
+        bool result was discarded -- dead calls.
 
 - [ ] 🟠 **G9. Split debug/release native output** (maintainer request) --
       one compile, two artifacts, gcc/objcopy convention:
@@ -526,7 +533,8 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
 5. ~~**G6** REPL flag disabled + docs scrub~~ DONE (2026-12-10)
 6. ~~**G7** harness timing fix, then stamp README/CHANGELOG from one JSON~~
    DONE (2026-12-10)
-7. **G8 + G9** hygiene sweep, split debug/release output (G5 fd policy DONE 2026-12-10)
+7. ~~**G5 + G8 + G9** fd policy, hygiene sweep, split debug/release output~~
+   G5 + G8 DONE (2026-12-10); G9 remaining
 8. Post-alpha: §1a DEBUG migration -> §4 stdlib Phase 3 -> §11 demi.toml
 
 ---

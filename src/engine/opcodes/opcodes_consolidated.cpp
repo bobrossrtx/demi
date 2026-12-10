@@ -999,9 +999,6 @@ void handle_load(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
             running = false;
             return;
         }
-        // Debug-only additional validation
-        cpu.validate_memory_read(addr, 1);
-
         // WIDE prefix (item 6): load a 4-byte little-endian dword instead
         // of a single byte. Self-clears after this instruction.
         if (cpu.is_wide_pending()) {
@@ -1070,9 +1067,6 @@ void handle_loadr(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
             running = false;
             return;
         }
-        // Debug-only additional validation
-        cpu.validate_memory_read(addr, 1);
-
         // WIDE prefix (item 6): load a 4-byte LE dword instead of a byte.
         if (cpu.is_wide_pending()) {
             cpu.set_wide_pending(false);
@@ -1149,9 +1143,6 @@ void handle_storer(CPU& cpu, const std::vector<uint8_t>& program, bool& running)
             running = false;
             return;
         }
-        // Debug-only additional validation
-        cpu.validate_memory_write(addr, 1);
-
         // WIDE prefix (item 6): store a 4-byte LE dword instead of a byte.
         if (cpu.is_wide_pending()) {
             cpu.set_wide_pending(false);
@@ -2120,9 +2111,6 @@ void handle_store(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
             running = false;
             return;
         }
-        // Debug-only additional validation
-        cpu.validate_memory_write(addr, 1);
-
         // WIDE prefix (item 6): store the register as a 4-byte little-endian
         // dword. Self-clears after this instruction.
         if (cpu.is_wide_pending()) {
@@ -2228,10 +2216,6 @@ void handle_swap(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
             return;
         }
         
-        // Debug-only additional validation
-        cpu.validate_memory_read(addr, 1);
-        cpu.validate_memory_write(addr, 1);
-
         // WIDE prefix (item 6): swap a full 4-byte dword instead of a byte.
         if (cpu.is_wide_pending()) {
             cpu.set_wide_pending(false);

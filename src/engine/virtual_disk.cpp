@@ -444,13 +444,13 @@ void VirtualDisk::init_filesystem() {
     mkdir_p("/root");
 
     // /etc/hostname
-    std::string hostname = "hackercraft\n";
+    std::string hostname = "demi-vm\n";
     write_file("/etc/hostname", std::vector<uint8_t>(hostname.begin(), hostname.end()));
     auto it = files_.find("/etc/hostname");
     if (it != files_.end()) it->second.permissions = 0644;
 
     // /etc/motd
-    std::string motd = "Welcome to HackerCraft VFS!\n";
+    std::string motd = "Welcome to Demi VFS.\n";
     write_file("/etc/motd", std::vector<uint8_t>(motd.begin(), motd.end()));
     it = files_.find("/etc/motd");
     if (it != files_.end()) it->second.permissions = 0644;
