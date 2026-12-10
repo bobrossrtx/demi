@@ -1,5 +1,6 @@
 #include <demi/engine.hpp>
 #include "../isa/opcodes.hpp"
+#include "../isa/encoding.hpp"
 #include "cpu.hpp"
 #include "sandbox_policy.hpp"
 #include "vfs.hpp"
@@ -7,6 +8,7 @@
 #include "cpu_registers.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <memory>
@@ -137,12 +139,34 @@ public:
             return false;
         }
 
+        // G1 load-time validation: guest bytecode is untrusted for the C
+        // API, so malformed images are rejected here, before any bytes
+        // reach the dispatcher. DEMI_BYTECODE_PERMISSIVE=1 downgrades the
+        // rejection for the v0.1.0 transition window.
+        current_program_.assign(static_cast<size_t>(base_address), 0);
+        current_program_.insert(current_program_.end(), image.begin(), image.end());
+        {
+            demi::isa::ValidationOptions opts;
+            opts.entry = static_cast<uint32_t>(base_address);
+            std::string validation_error;
+            if (!demi::isa::validate_bytecode(current_program_, opts, &validation_error)) {
+                if (demi::isa::bytecode_validation_permissive()) {
+                    std::fprintf(stderr,
+                                 "warning[0xE608]: bytecode validation failed: %s -- "
+                                 "continuing (DEMI_BYTECODE_PERMISSIVE=1)\n",
+                                 validation_error.c_str());
+                } else {
+                    current_program_.clear();
+                    set_error(EngineErrorCode::INVALID_BINARY,
+                              "bytecode validation failed: " + validation_error);
+                    return false;
+                }
+            }
+        }
+
         auto& mem = cpu_.get_memory();
         std::fill(mem.begin() + base_address, mem.begin() + base_address + image.size(), 0);
         std::copy(image.begin(), image.end(), mem.begin() + base_address);
-
-        current_program_.assign(static_cast<size_t>(base_address), 0);
-        current_program_.insert(current_program_.end(), image.begin(), image.end());
 
         program_base_ = base_address;
         program_end_ = base_address + binary.size();

@@ -1371,17 +1371,14 @@ void Assembler::AssemblerEngine::enc_load_imm(const Instruction& instr, uint8_t 
     else { add_error("First operand must be a register", instr.line, instr.column); return; }
     bool is_symbol; std::string symbol_name;
     int64_t value = evaluate_expression(*instr.operands[1], is_symbol, symbol_name);
-    bool is_32bit_reg = (register_sizes.find(reg_name) != register_sizes.end() && register_sizes.at(reg_name) == 32);
-    size_t imm_size = is_32bit_reg ? 4 : 1;
-    if (is_symbol) { emit_forward_ref(symbol_name, imm_size); }
+    // LOAD_IMM is decoded as opcode + reg + imm32 (6 bytes) by the VM, so
+    // every form emits the full 4-byte immediate regardless of the
+    // register's declared width -- narrower widths simply ignore the upper
+    // bytes. The former imm8 form (3 bytes) was unreadable by the VM.
+    if (is_symbol) { emit_forward_ref(symbol_name, 4); }
     else {
-        if (imm_size == 1) {
-            if (value < 0 || value > 255) { add_error("LOAD_IMM immediate value " + std::to_string(value) + " out of range for 8-bit register (must be 0-255)", instr.line, instr.column); return; }
-            emit_byte(static_cast<uint8_t>(value));
-        } else {
-            if (value < 0 || value > 0xFFFFFFFF) { add_error("LOAD_IMM immediate value " + std::to_string(value) + " out of range for 32-bit register (must be 0-4294967295)", instr.line, instr.column); return; }
-            emit_dword(static_cast<uint32_t>(value));
-        }
+        if (value < 0 || value > 0xFFFFFFFF) { add_error("LOAD_IMM immediate value " + std::to_string(value) + " out of range for 32-bit immediate (must be 0-4294967295)", instr.line, instr.column); return; }
+        emit_dword(static_cast<uint32_t>(value));
     }
 }
 
@@ -1426,11 +1423,13 @@ void Assembler::AssemblerEngine::enc_mov(const Instruction& instr, [[maybe_unuse
                 }
                 else for(int i=0; i<8; ++i) emit_byte((uint8_t)((val >> (i*8)) & 0xFF));
             } else {
+                // Sub-32-bit register names still get the full 6-byte
+                // LOAD_IMM form: the VM reads opcode + reg + imm32.
                 emit_byte(static_cast<uint8_t>(Opcode::LOAD_IMM)); emit_byte(dst_reg_num);
                 bool is_symbol; std::string symbol_name;
                 int64_t val = evaluate_expression(*src, is_symbol, symbol_name);
-                if (is_symbol) emit_forward_ref(symbol_name, 1);
-                else emit_byte((uint8_t)val);
+                if (is_symbol) emit_forward_ref(symbol_name, 4);
+                else emit_dword(static_cast<uint32_t>(val));
             }
         } else if (auto mem_expr = dynamic_cast<const MemoryReferenceExpression*>(src)) {
             if (is_simple_register_indirect(*mem_expr)) {
@@ -2112,7 +2111,10 @@ size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemo
                effective_mnemonic == "AND64" || effective_mnemonic == "OR64" ||
                effective_mnemonic == "XOR64" || effective_mnemonic == "MOD64" ||
                effective_mnemonic == "MULEX" || effective_mnemonic == "DIVEX") {
-        return 4; // opcode + dest_reg + src_reg1 + src_reg2
+        // enc_alu_3reg handles the MUL64 family and always emits 4 bytes
+        // (2-operand form: op dest dest src); enc_alu_2reg handles
+        // MULEX/DIVEX and only supports their 2-operand form (3 bytes).
+        return (effective_mnemonic == "MULEX" || effective_mnemonic == "DIVEX") ? 3 : 4;
     } else if (effective_mnemonic == "MOV" || effective_mnemonic == "MOV64" || effective_mnemonic == "MOVEX") {
         // enc_mov dispatches on the actual operand kinds: register-to-register
         // forms are 3 bytes, but reg<-imm becomes a 10-byte LOAD_IMM64 for any
@@ -2126,8 +2128,11 @@ size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemo
             if (dynamic_cast<const RegisterExpression*>(operands[1].get())) return 3;
             if (dynamic_cast<const ImmediateExpression*>(operands[1].get()) ||
                 dynamic_cast<const IdentifierExpression*>(operands[1].get())) {
+                // reg<-imm: LOAD_IMM64 (10) for 32-bit-plus registers,
+                // otherwise the full 6-byte LOAD_IMM form (the encoder no
+                // longer emits the 3-byte imm8 variant).
                 const auto size_it = register_sizes.find(dst_reg->name);
-                return (size_it != register_sizes.end() && size_it->second >= 32) ? 10 : 2;
+                return (size_it != register_sizes.end() && size_it->second >= 32) ? 10 : 6;
             }
             if (is_bracket_register_syntax(operands[1].get())) return 3;
             if (dynamic_cast<const MemoryReferenceExpression*>(operands[1].get())) {

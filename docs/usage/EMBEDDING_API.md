@@ -50,6 +50,17 @@ When `--sandbox` (or `enable_sandbox`) is enabled:
 ### Watchdog Protection
 When allowing untrusted assembly code, infinite loops (e.g. `loop: JMP loop`) can tie up the host thread. `max_execution_ticks` creates a quota system; if the VM executes more instructions than allowed, `run()` returns with the completion reason `WATCHDOG_TIMEOUT` instead of running forever.
 
+### Bytecode Validation (load-time gate)
+`load_executable()` (and the C helper `demi_engine_load_executable()`) validates
+the program image before any byte reaches the dispatcher: every instruction
+reachable from the entry point must be complete, name a handler, use in-range
+register indexes, and jump only to in-image targets. Malformed images are
+rejected with `INVALID_BINARY` and a `PC 0x...: reason` message -- guest
+bytecode is treated as untrusted. The validation covers exactly what the CPU
+can execute; unreachable bytes (data sections) are never decoded. During the
+v0.1.0 transition window, setting `DEMI_BYTECODE_PERMISSIVE=1` in the
+environment downgrades the rejection to a warning on stderr.
+
 The C helper `demi_engine_default_config()` defaults to **5,000,000 ticks**
 (5 million); `demi_engine_sandboxed_config()` defaults to 100 million. The
 plain C++ `demi::Config` default constructor leaves the watchdog disabled

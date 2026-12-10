@@ -87,6 +87,7 @@ enum class DiagnosticCode : uint16_t {
     VM_DIVISION_BY_ZERO      = 0xE605,
     VM_INVALID_MEMORY        = 0xE606,
     VM_TIMEOUT               = 0xE607,
+    VM_INVALID_BYTECODE      = 0xE608,  // load-time validation rejected the image (G1)
 
     // --- 0xE7xx CLI / usage ---------------------------------------------
     CLI_UNKNOWN_ARGUMENT     = 0xE701,

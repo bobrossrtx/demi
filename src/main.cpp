@@ -23,6 +23,7 @@ namespace fs = std::experimental::filesystem;
 
 #include "config.hpp"
 #include "isa/opcodes.hpp"
+#include "isa/encoding.hpp"
 #include "engine/sandbox_policy.hpp"
 #include "engine/vfs.hpp"
 #include "engine/virtual_disk.hpp"
@@ -1749,6 +1750,10 @@ public:
                 if (!load_error.empty()) std::cerr << "  " << load_error << std::endl;
                 return;
             }
+            if (!validate_program_image(program, 0, Config::program_file)) {
+                had_failure_ = true;
+                return;
+            }
         } else if (Config::interactive) {
             run_repl();
             return;
@@ -1887,6 +1892,29 @@ public:
             }
         }
         return demi::isa::unpack_bytecode(out, container_error);
+    }
+
+    // G1: reject malformed bytecode before it reaches the dispatcher. The
+    // initial address mode mirrors the VM's (Config::architecture, G2 will
+    // switch this to the DBC1 64-bit flag). DEMI_BYTECODE_PERMISSIVE=1
+    // downgrades the rejection to a warning for the v0.1.0 transition.
+    bool validate_program_image(const std::vector<uint8_t>& program,
+                                uint32_t entry, const std::string& origin) {
+        demi::isa::ValidationOptions opts;
+        opts.entry = entry;
+        opts.initial_64bit = (Config::architecture == Architecture::X64);
+        std::string err;
+        if (demi::isa::validate_bytecode(program, opts, &err)) return true;
+        if (demi::isa::bytecode_validation_permissive()) {
+            std::cerr << "warning[0xE608]: bytecode validation failed (" << origin
+                      << "): " << err << " -- continuing (DEMI_BYTECODE_PERMISSIVE=1)"
+                      << std::endl;
+            return true;
+        }
+        std::cerr << "error[0xE608]: bytecode validation failed (" << origin
+                  << "): " << err << std::endl;
+        Config::error_count++;
+        return false;
     }
 
     // Assembly mode: assemble and run .asm file
@@ -2091,6 +2119,11 @@ public:
                 bc.write(reinterpret_cast<const char*>(result.bytecode.data()),
                          static_cast<std::streamsize>(result.bytecode.size()));
             }
+            if (!validate_program_image(result.bytecode, 0, Config::assembly_file)) {
+                flush_diagnostics();
+                had_failure_ = true;
+                return;
+            }
             // Native compilation (--compile) or VM execution
             if (Config::compile_only) {
                 std::string output_name = Config::output_name.empty()
@@ -2179,6 +2212,14 @@ public:
         const auto& symbols = assembler.get_symbols();
         uint32_t entry_addr = assembler.get_entry_address();
         const bool is_demi_target = Config::assembly_target == AssemblyTarget::DemiBytecode;
+
+        // VM bytecode gate: native object images (x86-elf32/64 targets) are
+        // not VM programs and skip validation.
+        if (is_demi_target &&
+            !validate_program_image(bytecode, entry_addr, Config::assembly_file)) {
+            had_failure_ = true;
+            return;
+        }
 
         if (Config::verbose) {
             std::cout << "Assembly successful. Generated " << bytecode.size() << " bytes of output." << std::endl;
