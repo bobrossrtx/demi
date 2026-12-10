@@ -56,6 +56,59 @@
   (JNS/JNZ TODOs at opcodes_consolidated.cpp) — still open, low priority,
   deferred (easy to break execution paths for marginal safety gain).
 
+## 1a. BOARD P0s -- opened 2026-12-09 (sessions 0071-0073, verified vs live tree post-6f836e1)
+
+> From the full board assessment (0073) and follow-ups. The dispatcher flip
+> (6f836e1) and orphan-dispatcher deletion (451f282) already landed; items
+> below are what remains from that assessment. Order = board's sequence.
+
+- [ ] 🔴 **Golden-vector differential harness** -- one program, byte-identical
+      final state across ALL dispatch paths (inlined default, predictive via
+      DEMI_BRANCH_PRED=1, fallback, step() vs execute()) over tests + kernels +
+      exceptions. The flip shipped without this gate; its two latent
+      divergences (maxsteps watchdog, hot-path 0x42) were caught by test luck.
+      This is also the gate for the ADD-flags fix and the DEBUG migration.
+- [ ] 🔴 **Fallback 0x42 divergence** -- `case 0x42:` at
+      opcode_dispatcher_inlined.cpp:1101 (dispatch_opcode_inlined_fallback)
+      still runs stale debug-directive semantics; the hot path now delegates
+      to handle_exception_family (:473-486). :760 comment still says
+      `// DEBUG`. Fix or delete the block; harness proves it.
+- [ ] 🔴 **ADD flags: one mode-aware helper, all five bodies** -- predictive
+      (opcode_dispatcher_predictive.cpp:130-194): carry mode-blind
+      (`result < old_value`), overflow hardcoded bit 31, FLAG_SIGN never set
+      (JS/JNS see stale sign after ADD), :178-181 registers_64 write clobbers
+      32-bit zero-extension. Fusion sites leave CARRY/OF stale
+      (instruction_fusion.cpp:431-439; :503-511 clears only ZERO|SIGN).
+      set_add_flags helper in cpu_flags.hpp (NOT isa/ -- assembler includes
+      opcodes.hpp); rewrite all bodies + fusion sites; width fix as own hunk;
+      new tests: sign-after-ADD, 64-bit overflow. Rescoped 0072: one unit,
+      five bodies, fusion mandatory (not conditional).
+- [ ] 🟠 **Migrate DEBUG directive off 0x42** -- 0x42 kept = exception family
+      (board decision 0073; hot path done in 6f836e1), but the debug-directive
+      leg (assembler DEBUG syntax + fallback dispatcher + docs) still points
+      at 0x42 and is divergent. Pick a free byte (0x34-0x3A squat marked
+      RESERVED per 0073, reclaim post-harness), update 5+1 sites + tests.
+- [ ] 🟠 **CMP 32-bit fix + benchmark re-timing before publishing numbers** --
+      translate_cmp (disa_compiler.cpp:1617) emits 64-bit CMP; signed compares
+      invert on negatives (mandel: native 960 vs VM+C 120). Whole-process
+      sub-ms timing floor invalidates native/C ratios (empty gcc binary
+      ~2.5ms vs mandel native 1.2ms): re-time in-process with an empty-binary
+      floor gate. 8404599 harness numbers stay unpublished until both land;
+      harness CLI also hangs on `-q` (unknown arg, RC=124) and treats
+      outputs_match=false as WARNING-only.
+- [x] 🟠 **Docs-truth half-day** -- DONE 2026-12-10 (commit c9f6024): README
+      counts synced to the runners (588 asm / 222 dispatchable), every docs
+      number traced to the live tree, CROSS_REFERENCE sources updated off the
+      deleted registry, census made rerunnable (scripts/opcode_census.py).
+      Remaining from this item: debugger status boxes (6a) if still stale.
+- [ ] 🟡 **REPL: banner + ~20-line poison/import package** -- imports silently
+      dropped (parser.cpp:144-148; mod.imports has no consumer in tree),
+      typo-poisoning (buffer appended pre-parse, repl.cpp:231-283), whole
+      program re-executed per input. Cut from the next slice; don't call it
+      repaired.
+
+---
+
 ## 2. SECURITY HARDENING 🟠 (P0–P3 mostly fixed; follow-ups documented)
 
 - [x] ✅ **C API: enable watchdog by default** — `demi_engine_default_config()`
@@ -94,6 +147,8 @@
 - [ ] AVX: VORPD (0xD2), VXORPD (0xD3) — enum'd, no handler
 - [ ] MMX: PSUBD (0xE6), PCMPEQB (0xE7), PCMPEQW (0xE8), PCMPEQD (0xE9), EMMS (0xEA)
 - [ ] DEBUG directive (0x42) — runtime print/break/dump
+  ⚪ STALE 2026-12-09: 0x42 = exception family (board 0073, commit 6f836e1);
+  see §1a -- DEBUG needs migration to a free byte
 - [ ] MODEFLAG (0x73)
 
 ### 3c. SIMD enhancement gaps (`docs/development/MISSING_CURRENTLY.md`)
@@ -343,3 +398,5 @@
 5. **§2** security follow-ups (watchdog default + bounds checks are small)
 6. **§7/§15** test + doc accuracy pass — then §16 promotion becomes safe
 7. **§11** demi.toml — the flagship Phase 4 feature
+8. **§1a** board P0s (2026-12-09): differential harness first (it gates
+   everything else) -> ADD flags -> CMP fix + re-timing -> docs-truth (REPL cut)
