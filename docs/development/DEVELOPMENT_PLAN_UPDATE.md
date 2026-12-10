@@ -14,7 +14,7 @@
 - **Virtual Machine**: Full CPU emulation with device I/O
 - **Test Suite**: 40/40 unit tests passing
 - **Native Executables**: x86-64 ELF generation with embedded VM
-- **Professional Tools**: ImGui debugger, comprehensive logging
+- **Professional Tools**: CLI step debugger, comprehensive logging
 
 ## 🎯 **Next Priority: Demi Language (13 weeks)**
 

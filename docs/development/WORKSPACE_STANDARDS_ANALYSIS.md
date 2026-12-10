@@ -491,7 +491,6 @@ class FileDevice : public Device { ... };
 **External Dependencies**:
 
 - ✅ fmt (modern formatting)
-- ✅ imgui (GUI, optional)
 - ⚠️ Few other dependencies (minimal, good)
 
 ## Standards Adherence Score by Module

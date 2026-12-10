@@ -72,8 +72,6 @@ make sanitize
 ### External Libraries
 
 - **FMT**: Fast, type-safe formatting library
-- **ImGui**: Immediate mode GUI framework
-- **System libraries**: GLFW, OpenGL, GLEW for graphics
 
 ### Smart Prerequisites
 
@@ -153,7 +151,6 @@ build/                    # Build artifacts (debug by default)
 ├── engine/              # Engine object files
 ├── assembler/           # Assembler object files
 ├── fmt/                 # FMT library objects
-└── extern/imgui/        # ImGui library objects
 
 bin/                     # Executables
 ├── demi-engine-debug    # Debug build

@@ -63,7 +63,7 @@ DemiEngine is the backend for **Demi**, a programmable language with customizabl
 - 134-register architecture with full instruction set
 - Assembly toolchain: lexer, parser, assembler, bytecode: Lexer → Parser → Assembler → Bytecode generation
 - ✅ **Native Executable Generation**: x86-64 ELF creation with embedded VM
-- ImGui debugger and logging: ImGui debugger and comprehensive logging
+- Logging and CLI step debugger: comprehensive logging with instruction-level `--debug-step` inspection
 - Test framework: 269 unit + 542 assembly tests: 322 tests passing (145 unit + 177 assembly) with structured validation
 - ✅ **Structured Error Handling**: Comprehensive error codes (0x001-0x5FF) with contextual debugging
 - ✅ **Production Documentation**: Complete technical documentation with error handling guides
@@ -1671,7 +1671,6 @@ Expand the instruction set to enable seamless native code generation and profess
 - **Documentation**: See `docs/development/VM_PERFORMANCE_ANALYSIS.md`
 - ✅ **Test Suite**: 188/188 tests passing (100% coverage)
 - ✅ **Native Executable Generation**: x86-64 ELF creation with embedded VM
-- ✅ **ImGui Debugger**: Professional development and debugging interface
 
 **Current Phase: Opcode Implementation** (See detailed plan above)
 

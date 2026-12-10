@@ -188,7 +188,7 @@ public:
         // Process boolean flags first (debug, verbose, etc.)
         for (const auto& parsed : parsed_args) {
             if (parsed.name == "debug" || parsed.name == "verbose" || parsed.name == "extended_registers" || 
-                parsed.name == "memdump" || parsed.name == "gui" || parsed.name == "interactive" || parsed.name == "sandbox" || parsed.name == "allow_read" || parsed.name == "allow_write" || parsed.name == "allow_exec" || parsed.name == "allow_ioctl" && parsed.name != "vfs_container" || parsed.name == "vfs_container") {
+                parsed.name == "memdump" || parsed.name == "interactive" || parsed.name == "sandbox" || parsed.name == "allow_read" || parsed.name == "allow_write" || parsed.name == "allow_exec" || parsed.name == "allow_ioctl" && parsed.name != "vfs_container" || parsed.name == "vfs_container") {
                 auto def = find_arg_def(parsed.name);
                 if (def && def->value_action) {
                     def->value_action(parsed.value);
@@ -209,7 +209,7 @@ public:
         // Process value arguments next (files, paths, etc.)
         for (const auto& parsed : parsed_args) {
             if (parsed.name != "debug" && parsed.name != "verbose" && parsed.name != "extended_registers" && 
-                parsed.name != "memdump" && parsed.name != "gui" && parsed.name != "interactive" && parsed.name != "sandbox" && parsed.name != "allow_read" && parsed.name != "allow_write" && parsed.name != "allow_exec" && parsed.name != "allow_ioctl" && parsed.name != "vfs_container" &&
+                parsed.name != "memdump" && parsed.name != "interactive" && parsed.name != "sandbox" && parsed.name != "allow_read" && parsed.name != "allow_write" && parsed.name != "allow_exec" && parsed.name != "allow_ioctl" && parsed.name != "vfs_container" &&
                 parsed.name != "help" && parsed.name != "test" && parsed.name != "unit_test" &&
                 parsed.name != "assembly_test" && parsed.name != "assembly_test_quiet" &&
                 parsed.name != "benchmark" &&
@@ -1481,7 +1481,6 @@ public:
 
     // Securely compile standalone executable using execvp (no system())
     bool compile_standalone_main(const std::string& output_name) {
-        // Create a simplified standalone main that doesn't include imgui
         std::string temp_file = "build/tmp_standalone.cpp";
 
         // Write a simplified version of standalone_main.cpp to a temporary file
@@ -1533,7 +1532,6 @@ public:
             fs::create_directory(bin_dir);
         }        // Propietary files
         // Note: fmt library is included in extern/fmt
-        // Note: imgui not included
         std::vector<std::string> extra_files = {
             "src/debug/logger.cpp",
             "src/vhardware/cpu.cpp",

@@ -108,7 +108,7 @@ PACKB packed, R1, R2, R3, R4      ; Pack results
 ### Debug Capabilities
 
 - **Detailed Logging**: Vector operation tracing with element values
-- **Step-through Debugging**: ImGui integration for visual debugging
+- **Step-through Debugging**: CLI step debugger (`--debug-step`) for instruction-level inspection
 - **Assertion Framework**: Comprehensive test validation system
 - **Performance Monitoring**: Execution time tracking and analysis
 

@@ -4,6 +4,16 @@ All notable changes to DemiEngine will be documented in this file.
 
 ## [Unreleased] — Documentation accuracy pass + sandbox VirtualDisk fix
 
+### 🗑️ Removed
+- **ImGui GUI-debugger scaffolding (deprecated, never shipped)** — the
+  scrapped GUI debugger is no longer part of Demi. `make prereqs` no
+  longer clones imgui (the clone path was broken anyway: `IMGUI_DIR`
+  was never defined, so the target would have cloned into the repo
+  root) and no longer installs GLFW/GLEW/Mesa/Xorg system libraries,
+  which existed solely for the GUI. `make check-deps` no longer prints
+  an ImGui objects line. Remaining debugger is the CLI step debugger
+  (`--debug-step`).
+
 ### 🐛 Engine fixes
 - **Sandbox VirtualDisk wired** — `--sandbox` now mounts the `.vfs` container
   (`--vfs-container`, default `/tmp/demi_sandbox.vfs`) into the VFS, so

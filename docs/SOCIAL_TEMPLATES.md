@@ -17,7 +17,6 @@ What exists today:
 - Comprehensive test suite: 500+ tests, 0 failures
 - Standalone ELF compilation (-o flag)
 - Sandbox mode with VFS jail and capability flags
-- ImGui debugger with memory inspection and step-through
 - Embedding C API (libdemi.so / libdemi.a)
 - Code quality integrations: Codacy, SonarCloud, CodeRabbit
 
@@ -40,7 +39,7 @@ Over the past year I've been building Demi, a virtualized compiler engine. The g
 Current state:
 - VM: 134 registers, 94+ opcodes, SIMD, FPU
 - Assembler: full pipeline, supports labels, directives, sections
-- Debugger: ImGui visual debugger with step-through
+- Debugger: CLI step debugger with register inspection
 - Sandbox: VFS jail with capability-based access control
 - Tests: 500+ tests, 0 failures
 - Tools: SonarCloud, CodeRabbit, Codacy integrated
@@ -85,7 +84,6 @@ https://github.com/bobrossrtx/demi
 What exists:
 • 134 registers, 94+ opcodes (SIMD, FPU, I/O)
 • Full assembler (lexer→parser→bytecode)
-• ImGui visual debugger
 • Sandbox with VFS jail
 • Native ELF compilation
 • Embedding C API

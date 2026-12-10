@@ -356,10 +356,9 @@ force-rebuild:
 # Install system prerequisites
 prereqs:
 	@echo "📦 Checking system prerequisites..."
-	@if ! dpkg -s libglfw3-dev libglew-dev libgl1-mesa-dev xorg-dev >/dev/null 2>&1; then \
+	@if ! dpkg -s build-essential pkg-config >/dev/null 2>&1; then \
 		echo "🔧 Installing required system libraries..."; \
 		sudo apt-get -qq update && sudo apt-get -qq install -y \
-			libglfw3-dev libglew-dev libgl1-mesa-dev xorg-dev \
 			build-essential pkg-config; \
 	else \
 		echo "✅ All required system libraries are installed"; \
@@ -370,12 +369,6 @@ prereqs:
 	else \
 		echo "✅ FMT library present"; \
 	fi
-	@if [ ! -d $(IMGUI_DIR) ]; then \
-		echo "📥 Cloning ImGui library..."; \
-		git clone --depth=1 --branch=v1.89.9 https://github.com/ocornut/imgui.git $(IMGUI_DIR); \
-	else \
-		echo "✅ ImGui library present"; \
-	fi
 
 # Dependency check
 check-deps:
@@ -383,7 +376,6 @@ check-deps:
 	@echo "Source files: $(words $(ALL_SRCS))"
 	@echo "Object files: $(words $(ALL_OBJS))"
 	@echo "FMT objects: $(words $(FMT_OBJS))"
-	@echo "ImGui objects: $(words $(IMGUI_OBJS))"
 	@echo "Build type: $(BUILD_TYPE)"
 
 # =============================================================================
