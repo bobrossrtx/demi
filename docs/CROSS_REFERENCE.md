@@ -31,7 +31,7 @@ This document tracks the relationship between documentation and the codebase, en
 
 ## Verification Process
 
-1. **Source of Truth Identification**: Identified the C++ files that define the actual behavior (e.g., `opcode_registry.cpp` for opcodes, `main.cpp` for flags).
+1. **Source of Truth Identification**: Identify the C++ files that define the actual behavior (opcodes: `src/isa/opcodes.hpp` + the dispatch chain in `opcode_dispatcher_inlined.cpp` / `opcodes_consolidated.cpp`; CLI flags: `src/main.cpp`).
 2. **Cross-Check**: Compared documentation claims against the source code.
 3. **Correction**: Updated documentation where discrepancies were found.
 4. **Verification**: Re-checked to ensure accuracy.
