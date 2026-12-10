@@ -296,55 +296,10 @@ void dispatch_opcode_inlined(CPU& cpu, const std::vector<uint8_t>& program, bool
         uint64_t mask = cpu.get_operand_mask();
         uint64_t masked_result = result & mask;
 
-        uint32_t current_flags = cpu.get_flags();
+        // Flags: shared mode-aware setter (G3a) -- identical rules to the
+        // consolidated handler and the fusion engine.
+        set_add_flags(cpu, val1, val2, result);
 
-        // Zero Flag
-        if (masked_result == 0) {
-            current_flags |= FLAG_ZERO;
-        } else {
-            current_flags &= ~FLAG_ZERO;
-        }
-
-        // Carry Flag
-        bool carry = false;
-        if (cpu.is_32bit_mode()) {
-            carry = (result > 0xFFFFFFFF);
-        } else {
-            carry = (result < val1); // Overflow check for 64-bit
-        }
-
-        if (carry) {
-            current_flags |= FLAG_CARRY;
-        } else {
-            current_flags &= ~FLAG_CARRY;
-        }
-
-        // Overflow Flag (Signed)
-        bool sign1, sign2, signR;
-        if (cpu.is_32bit_mode()) {
-            sign1 = (val1 & 0x80000000) != 0;
-            sign2 = (val2 & 0x80000000) != 0;
-            signR = (masked_result & 0x80000000) != 0;
-        } else {
-            sign1 = (val1 & 0x8000000000000000ULL) != 0;
-            sign2 = (val2 & 0x8000000000000000ULL) != 0;
-            signR = (masked_result & 0x8000000000000000ULL) != 0;
-        }
-
-        if ((sign1 == sign2) && (sign1 != signR)) {
-            current_flags |= FLAG_OVERFLOW;
-        } else {
-            current_flags &= ~FLAG_OVERFLOW;
-        }
-        
-        // Sign Flag
-        if (cpu.is_32bit_mode()) {
-             if ((masked_result & 0x80000000) != 0) current_flags |= FLAG_SIGN; else current_flags &= ~FLAG_SIGN;
-        } else {
-             if ((masked_result & 0x8000000000000000ULL) != 0) current_flags |= FLAG_SIGN; else current_flags &= ~FLAG_SIGN;
-        }
-
-        cpu.set_flags(current_flags);
         cpu.set_register_mode_aware(static_cast<Register>(reg1), result);
         
         cpu.set_pc(pc + 3);
@@ -1024,17 +979,15 @@ void dispatch_opcode_inlined_fallback(CPU& cpu, const std::vector<uint8_t>& prog
                 }
                 #endif
                 
-                uint32_t old_val = cpu.get_registers()[reg1];
-                uint32_t new_val = old_val + cpu.get_registers()[reg2];
-                cpu.get_registers()[reg1] = new_val;
-                
-                // Update flags
-                uint32_t flags = cpu.get_flags();
-                flags = (new_val == 0) ? (flags | FLAG_ZERO) : (flags & ~FLAG_ZERO);
-                flags = (new_val < old_val) ? (flags | FLAG_CARRY) : (flags & ~FLAG_CARRY);
-                flags = (((old_val ^ new_val) & (cpu.get_registers()[reg2] ^ new_val) & 0x80000000) != 0) ? (flags | FLAG_OVERFLOW) : (flags & ~FLAG_OVERFLOW);
-                cpu.set_flags(flags);
-                
+                uint64_t val1 = cpu.get_register_mode_aware(static_cast<Register>(reg1));
+                uint64_t val2 = cpu.get_register_mode_aware(static_cast<Register>(reg2));
+                uint64_t result = val1 + val2;
+                cpu.set_register_mode_aware(static_cast<Register>(reg1), result);
+
+                // Flags: shared mode-aware setter (G3a), matching the
+                // threaded dispatcher and consolidated handler.
+                set_add_flags(cpu, val1, val2, result);
+
                 cpu.set_pc(pc + 3);
                 
                 #ifndef NDEBUG

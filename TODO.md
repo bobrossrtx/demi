@@ -14,19 +14,35 @@
 Everything else is backlog. An item ships in the alpha or it is explicitly
 deferred below -- nothing in between. Ordered by severity.
 
-- [ ] 🔴 **G1. Load-time bytecode validation** -- one linear scan over the
-      program image before execution: opcode known, operand lengths fit,
-      register indices valid, jump targets within the image. Today every
-      program-stream bounds check in the inlined dispatcher is `#ifndef
-      NDEBUG` (opcode_dispatcher_inlined.cpp:265-274, :964-966), so release
-      builds execute malformed bytecode with OOB reads (UB). The DBC1
-      container checks declared-vs-actual size (src/isa/opcodes.hpp:394-400)
-      but not instruction well-formedness. Maintainer decision: guest
-      bytecode is treated as UNTRUSTED for the C API. Validate where
-      unpack_bytecode already runs (main.cpp loader + engine_c_api.cpp);
-      permissive-log for one release, then reject. Add fuzz tests (mutate
-      valid payloads). Reference practice: Wasm mandates validation before
-      execution (webassembly.github.io/spec, Validation chapter).
+- [x] ✅ **G1. Load-time bytecode validation** -- DONE 2026-12-10.
+      demi::isa::validate_bytecode (src/isa/encoding.hpp) walks every
+      instruction boundary reachable from the entry point (fallthrough,
+      static jump/call targets, CALL return sites, TRY_PUSH landing pads,
+      tracked MODE32/64 dimension) and rejects reachable instructions that
+      are truncated, name register indexes >= 138, are unroutable (no
+      dispatch case: ENTER/MODEFLAG/AVX/MMX/unknown DEBUG sub-ops), or
+      jump outside the image. Unreachable bytes (data sections) are never
+      decoded. Wired at all load sites: main.cpp (hex loader + .dem + .asm
+      paths, error 0xE608), engine_api.cpp load_executable (C API ->
+      INVALID_BINARY). Policy: reject by default; DEMI_BYTECODE_PERMISSIVE=1
+      downgrades to a stderr warning for the one-release transition.
+      Single-source encoding table also replaces CodeGen::get_instruction_length
+      (fixes its AND64/OR64/XOR64=3, MULEX/DIVEX=4, MODECMP=2, PUSHEX/POPEX=3
+      and default-1 errors -- ~20 opcode families). Assembler fixes so the
+      toolchain only emits VM-decodable bytecode: LOAD_IMM now always emits
+      the 6-byte imm32 form (the old imm8 variant was unreadable by the VM),
+      and the pass-1 size estimator matches MULEX/DIVEX (3 bytes, was 4 --
+      label skew). Tests: 11 new unit tests incl. a 20k-iteration
+      deterministic fuzz over mutated payloads (bytecode_validation category;
+      green in debug AND sanitize builds). Full suites re-verified: 426/426
+      unit, 571+17skip/588 asm, 38/38 + 49+3skip + 8/8 + 8/8 regressions.
+      Provenance: notes/isa-encoding-audit.md (per-opcode handler/emitter
+      audit, 13 conflict classes).
+      RESIDUAL (documented, accepted): a guest that RETs/IRETs to a garbage
+      PC can still make the release-mode dispatcher read past the image
+      (the inlined dispatcher's operand bounds checks stay `#ifndef NDEBUG`).
+      Closing that needs unconditional hot-path bounds checks -- deferred;
+      the C API watchdog caps the damage window.
 
 - [ ] 🔴 **G2. 64-bit default + wire the DBC1 64-bit flag** --
       pack_bytecode writes k_bytecode_flag_64bit into container byte 5
@@ -44,20 +60,33 @@ deferred below -- nothing in between. Ordered by severity.
       Fix the stale comment at main.cpp:2288-2289 ("VM target is the
       64-bit-mode ISA" -- aspirational until this lands).
 
-- [ ] 🔴 **G3. Fusion flag divergence + golden-vector harness** --
-      (a) Fused arithmetic leaves CARRY/OVERFLOW stale: hot-path ADD sets
-      all four flags mode-aware (opcode_dispatcher_inlined.cpp:299-347) but
-      fuse_load_imm_arithmetic (instruction_fusion.cpp:430-439) and
-      fuse_arithmetic_store (:503-512) clear only ZERO|SIGN. LOAD_IMM+ADD
-      followed by JC/JNC/JA/JBE diverges depending on whether fusion fired.
-      Fix: one shared mode-aware set_add_flags/set_sub_flags helper
-      (cpu_flags.hpp -- NOT isa/, assembler includes opcodes.hpp) used by
-      hot path, consolidated handlers, and BOTH fusion sites. Tests:
-      sign-after-ADD, carry-after-fused-ADD, 64-bit overflow.
-      (b) Golden-vector differential harness (ex-§1a P0): one program,
-      byte-identical final state across all dispatch paths AND BOTH MODES
-      (G2 makes mode a harness dimension) over tests + kernels + exceptions.
-      This gates G2's flip and every future dispatch change.
+- [x] ✅ **G3. Fusion flag divergence + golden-vector harness** -- DONE
+      2026-12-10. (a) One shared mode-aware flag family now lives in
+      cpu_flags.hpp (set_add_flags / set_sub_flags / set_logic_flags /
+      set_mul_flags) and replaces the flag bodies in the inlined hot-path
+      ADD, the fallback-dispatcher ADD, consolidated handle_add/handle_sub/
+      handle_cmp, and ALL SIX fusion sites (cmp_branch, load_imm_arithmetic
+      incl. its CMP arm, arithmetic_store, inc_dec_cmp, load_arithmetic,
+      mov_arithmetic). The fused CMP sites were 32-bit-only (raw legacy
+      register reads); they are mode-aware now. Fused MUL/AND/OR/XOR
+      replicate the unfused handlers' flag contract exactly (MUL: C/O =
+      upper half, S stale; logic: C/O cleared, S stale).
+      (b) Golden-vector differential harness (src/test/golden_vector_tests.cpp):
+      14 focused programs, each ending right after the op under test so its
+      flags survive to the compared state; {fusion off, fusion on} x
+      {32-bit, 64-bit initial mode} with full-state comparison (both
+      register arrays + RFLAGS + PC + entire memory); mode-neutral programs
+      must also match across modes; per-pattern FusionTally assertion
+      guarantees each program's intended fusion actually fires (guards
+      against vacuous parity). Negative-tested: reintroducing the old
+      fused-flag bug fails golden_vector_add_store. The sanitize build
+      compiles the fallback switch dispatcher, so the same harness also
+      gates threaded-vs-fallback parity. Suites: 441/441 unit (28 new),
+      571+17skip/588 asm, all four regression suites, debug AND sanitize.
+      DISPATCH QUIRK (documented, by design): DISPATCH_WITH_FUSION skips
+      the fusion attempt for the instruction right after a successful
+      fusion -- behavior is identical either way (the handler runs), but
+      patterns cannot chain across that boundary.
 
 - [x] ✅ **G4. CI runs the language regression suites** -- DONE 2026-12-10.
       All four scripts (regression_demi/x64/libraries/dynamics.sh) wired as
@@ -162,10 +191,10 @@ deferred below -- nothing in between. Ordered by severity.
   the threaded dispatch table (1d975ef).
 - [x] ✅ **In-assembly test execution** -- TODO overstated it; unit suite covers
   execution paths.
-- [ ] 🟡 Jump handlers: no valid-instruction-start validation on targets
-  (opcodes_consolidated.cpp:987, :1010). NOTE (0086): those handlers are NOT
-  the hot path anymore (inlined dispatcher is); superseded in priority by G1,
-  which validates the stream at load time. Re-judge after G1 lands.
+- [x] ✅ Jump handlers: no valid-instruction-start validation on targets
+  (opcodes_consolidated.cpp:987, :1010). RESOLVED by G1 (2026-12-10): the
+  load-time validator rejects reachable jump targets outside the image
+  before execution; the hot path never sees one.
 
 ## 1a. Board P0s -- RESHAPED 2026-12-10 (audit 0086)
 
@@ -426,10 +455,14 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
 ## SUGGESTED WORK ORDER (2026-12-10)
 
 1. ~~**G4** CI regression wiring + harness fail-on-mismatch~~ DONE (2026-12-10)
-2. **G3** fusion flags fix, then golden-vector harness with mode dimension
+2. ~~**G3(a)** fusion flags fix~~ DONE; ~~**G3(b)** golden-vector harness~~
+   DONE (2026-12-10) -- mode dimension already in the harness for G2
 3. **G2** wire the 64-bit flag, flip the default, full-suite both modes
-   (lands with the G3 harness already watching)
-4. **G1** load-time bytecode validation + fuzz tests
+   -- NOTE: G1's validator, the codegen length walk, and the golden-vector
+   harness all carry a mode dimension; G2 must switch the validator and
+   the codegen walk to the image's declared mode (the harness already
+   runs both)
+4. ~~**G1** load-time bytecode validation + fuzz tests~~ DONE (2026-12-10)
 5. **G6** REPL flag disabled + docs scrub
 6. **G7** harness timing fix, then stamp README/CHANGELOG from one JSON
 7. **G5 + G8 + G9** fd policy, hygiene sweep, split debug/release output

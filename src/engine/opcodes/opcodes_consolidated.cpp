@@ -263,64 +263,14 @@ void handle_add(CPU& cpu, const std::vector<uint8_t>& program, [[maybe_unused]] 
         uint64_t mask = cpu.get_operand_mask();
         uint64_t masked_result = result & mask;
 
-        uint32_t current_flags = cpu.get_flags();
+        // Flags: shared mode-aware setter (G3a).
+        set_add_flags(cpu, val1, val2, result);
 
-        // Zero Flag
-        if (masked_result == 0) {
-            current_flags |= FLAG_ZERO;
-        } else {
-            current_flags &= ~FLAG_ZERO;
-        }
-
-        // Carry Flag
-        bool carry = false;
-        if (cpu.is_32bit_mode()) {
-            carry = (result > 0xFFFFFFFF);
-        } else {
-            carry = (result < val1); // Overflow check for 64-bit
-        }
-
-        if (carry) {
-            current_flags |= FLAG_CARRY;
-        } else {
-            current_flags &= ~FLAG_CARRY;
-        }
-
-        // Overflow Flag (Signed)
-        bool sign1, sign2, signR;
-        if (cpu.is_32bit_mode()) {
-            sign1 = (val1 & 0x80000000) != 0;
-            sign2 = (val2 & 0x80000000) != 0;
-            signR = (masked_result & 0x80000000) != 0;
-        } else {
-            sign1 = (val1 & 0x8000000000000000ULL) != 0;
-            sign2 = (val2 & 0x8000000000000000ULL) != 0;
-            signR = (masked_result & 0x8000000000000000ULL) != 0;
-        }
-
-        if ((sign1 == sign2) && (sign1 != signR)) {
-            current_flags |= FLAG_OVERFLOW;
-        } else {
-            current_flags &= ~FLAG_OVERFLOW;
-        }
-        
-        // Sign Flag
-        if (cpu.is_32bit_mode()) {
-             if ((masked_result & 0x80000000) != 0) current_flags |= FLAG_SIGN; else current_flags &= ~FLAG_SIGN;
-        } else {
-             if ((masked_result & 0x8000000000000000ULL) != 0) current_flags |= FLAG_SIGN; else current_flags &= ~FLAG_SIGN;
-        }
-
-        cpu.set_flags(current_flags);
         cpu.set_register_mode_aware(static_cast<Register>(reg1), result);
         
         DEBUG_DETAIL(Logging::DebugCategory::CPU_REGISTERS, "R{}: {} + {} = {} (carry={}, overflow={})", 
-                    reg1, val1, val2, masked_result, (current_flags & FLAG_CARRY) ? 1 : 0, 
-                    (current_flags & FLAG_OVERFLOW) ? 1 : 0);
-        
-        DEBUG_DETAIL(Logging::DebugCategory::CPU_REGISTERS, "R{}: {} + {} = {} (carry={}, overflow={})", 
-                    reg1, val1, val2, masked_result, (current_flags & FLAG_CARRY) ? 1 : 0, 
-                    (current_flags & FLAG_OVERFLOW) ? 1 : 0);
+                    reg1, val1, val2, masked_result, (cpu.get_flags() & FLAG_CARRY) ? 1 : 0, 
+                    (cpu.get_flags() & FLAG_OVERFLOW) ? 1 : 0);
     }
     cpu.set_pc(cpu.get_pc() + 3);
     cpu.print_state("ADD");
@@ -442,68 +392,13 @@ void handle_cmp(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
             uint64_t mask = cpu.get_operand_mask();
             uint64_t masked_result = result & mask;
             
-            uint32_t flags = cpu.get_flags();
-            
-            // Zero Flag
-            if (masked_result == 0) {
-                flags |= FLAG_ZERO;
-            } else {
-                flags &= ~FLAG_ZERO;
-            }
-            
-            // Sign Flag (MSB)
-            bool sign = false;
-            if (cpu.is_32bit_mode()) {
-                sign = (masked_result & 0x80000000) != 0;
-            } else {
-                sign = (masked_result & 0x8000000000000000ULL) != 0;
-            }
-            
-            if (sign) {
-                flags |= FLAG_SIGN;
-            } else {
-                flags &= ~FLAG_SIGN;
-            }
-            
-            // Carry Flag (Borrow)
-            bool borrow = false;
-            if (cpu.is_32bit_mode()) {
-                borrow = (static_cast<uint32_t>(val1) < static_cast<uint32_t>(val2));
-            } else {
-                borrow = (val1 < val2);
-            }
-            
-            if (borrow) {
-                flags |= FLAG_CARRY;
-            } else {
-                flags &= ~FLAG_CARRY;
-            }
-            
-            // Overflow Flag (Signed)
-            bool sign1, sign2, signR;
-            if (cpu.is_32bit_mode()) {
-                sign1 = (val1 & 0x80000000) != 0;
-                sign2 = (val2 & 0x80000000) != 0;
-                signR = (masked_result & 0x80000000) != 0;
-            } else {
-                sign1 = (val1 & 0x8000000000000000) != 0;
-                sign2 = (val2 & 0x8000000000000000) != 0;
-                signR = (masked_result & 0x8000000000000000) != 0;
-            }
-            
-            if ((sign1 != sign2) && (sign1 != signR)) {
-                flags |= FLAG_OVERFLOW;
-            } else {
-                flags &= ~FLAG_OVERFLOW;
-            }
+            // Flags: shared mode-aware setter (G3a) -- CMP is SUB without
+            // the register write.
+            set_sub_flags(cpu, val1, val2, result);
             
             DEBUG_DETAIL(Logging::DebugCategory::CPU_FLAGS, "CMP R{}={} R{}={} Result={} SF={} ZF={} OF={}", 
                 (int)reg1, val1, (int)reg2, val2, (int64_t)masked_result,
-                ((flags & FLAG_SIGN) ? 1 : 0), ((flags & FLAG_ZERO) ? 1 : 0), ((flags & FLAG_OVERFLOW) ? 1 : 0));
-
-
-
-            cpu.set_flags(flags);
+                ((cpu.get_flags() & FLAG_SIGN) ? 1 : 0), ((cpu.get_flags() & FLAG_ZERO) ? 1 : 0), ((cpu.get_flags() & FLAG_OVERFLOW) ? 1 : 0));
         }
         cpu.set_pc(cpu.get_pc() + 3);
     } else {
@@ -2272,52 +2167,9 @@ void handle_sub(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
             uint64_t mask = cpu.get_operand_mask();
             uint64_t masked_result = result & mask;
 
-            uint32_t current_flags = cpu.get_flags();
+            // Flags: shared mode-aware setter (G3a).
+            set_sub_flags(cpu, val1, val2, result);
 
-            // Zero Flag
-            if (masked_result == 0) {
-                current_flags |= FLAG_ZERO;
-            } else {
-                current_flags &= ~FLAG_ZERO;
-            }
-
-            // Carry Flag (Borrow)
-            bool borrow = false;
-            if (cpu.is_32bit_mode()) {
-                // In 32-bit mode, we compare the 32-bit values
-                borrow = (static_cast<uint32_t>(val1) < static_cast<uint32_t>(val2));
-            } else {
-                borrow = (val1 < val2);
-            }
-
-            if (borrow) {
-                current_flags |= FLAG_CARRY;
-            } else {
-                current_flags &= ~FLAG_CARRY;
-            }
-
-            // Overflow Flag (Signed)
-            bool sign1, sign2, signR;
-            if (cpu.is_32bit_mode()) {
-                sign1 = (val1 & 0x80000000) != 0;
-                sign2 = (val2 & 0x80000000) != 0;
-                signR = (masked_result & 0x80000000) != 0;
-            } else {
-                sign1 = (val1 & 0x8000000000000000) != 0;
-                sign2 = (val2 & 0x8000000000000000) != 0;
-                signR = (masked_result & 0x8000000000000000) != 0;
-            }
-
-            // Overflow occurs when subtracting a positive from a negative yields a positive
-            // or subtracting a negative from a positive yields a negative
-            // i.e. sign1 != sign2 AND sign1 != signR
-            if ((sign1 != sign2) && (sign1 != signR)) {
-                current_flags |= FLAG_OVERFLOW;
-            } else {
-                current_flags &= ~FLAG_OVERFLOW;
-            }
-
-            cpu.set_flags(current_flags);
             cpu.set_register_mode_aware(static_cast<Register>(reg1), result);
             if (DebugHandler::instance().debug_enabled()) {
                 DebugHandler::instance().report(DebugCategory::CPU_EXECUTION, fmt::format(

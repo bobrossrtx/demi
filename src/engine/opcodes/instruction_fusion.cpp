@@ -276,14 +276,20 @@ bool FusionEngine::fuse_cmp_branch(CPU& cpu, const std::vector<uint8_t>& program
     
     if (!is_conditional_jump) return false;
     
-    // Get register values
-    uint32_t val1 = cpu.get_registers()[reg1];
-    uint32_t val2 = cpu.get_registers()[reg2];
+    // Get register values (mode-aware: the fused compare must match the
+    // unfused CMP in both address modes).
+    uint64_t val1 = cpu.get_register_mode_aware(static_cast<Register>(reg1));
+    uint64_t val2 = cpu.get_register_mode_aware(static_cast<Register>(reg2));
     
-    // Perform comparison
-    uint32_t result = val1 - val2;
-    bool zero = (result == 0);
-    bool sign = (static_cast<int32_t>(result) < 0);
+    // Perform comparison (SUB semantics, flags set below via the shared
+    // setter (G3a)).
+    uint64_t mask = cpu.get_operand_mask();
+    uint64_t diff = val1 - val2;
+    uint64_t masked = diff & mask;
+    bool zero = (masked == 0);
+    bool sign = cpu.is_32bit_mode()
+        ? (masked & 0x80000000ULL) != 0
+        : (masked & 0x8000000000000000ULL) != 0;
     
     // Get jump target address (32-bit little endian)
     uint32_t target_addr = static_cast<uint32_t>(program[pc + 4]) |
@@ -325,12 +331,8 @@ bool FusionEngine::fuse_cmp_branch(CPU& cpu, const std::vector<uint8_t>& program
         cpu.set_pc(pc + 8);  // Skip both CMP (3) and jump (5)
     }
     
-    // Set CPU flags based on comparison result
-    uint32_t flags = cpu.get_flags();
-    flags &= ~(FLAG_ZERO | FLAG_SIGN);  // Clear zero and sign flags
-    if (zero) flags |= FLAG_ZERO;
-    if (sign) flags |= FLAG_SIGN;
-    cpu.set_flags(flags);
+    // Set CPU flags: CMP semantics via the shared setter (G3a).
+    set_sub_flags(cpu, val1, val2, diff);
     
     // Record fusion success
     stats.record_fusion(pattern);
@@ -366,21 +368,25 @@ bool FusionEngine::fuse_load_imm_arithmetic(CPU& cpu, const std::vector<uint8_t>
     uint64_t val2 = (arith_reg2 == load_reg)
         ? static_cast<uint64_t>(imm)
         : cpu.get_register_mode_aware(static_cast<Register>(arith_reg2));
-    uint64_t result = 0;
+    uint64_t result = 0;      // masked result, written to the register
+    uint64_t unmasked = 0;    // full-width result, drives carry/overflow
     FusionPattern pattern = FusionPattern::NONE;
     uint64_t mask = cpu.get_operand_mask();
 
     switch (arith_op) {
         case Opcode::ADD:
-            result = (static_cast<uint64_t>(imm) + val2) & mask;
+            unmasked = static_cast<uint64_t>(imm) + val2;
+            result = unmasked & mask;
             pattern = FusionPattern::LOAD_IMM_ADD;
             break;
         case Opcode::SUB:
-            result = (static_cast<uint64_t>(imm) - val2) & mask;
+            unmasked = static_cast<uint64_t>(imm) - val2;
+            result = unmasked & mask;
             pattern = FusionPattern::LOAD_IMM_SUB;
             break;
         case Opcode::MUL:
-            result = (static_cast<uint64_t>(imm) * val2) & mask;
+            unmasked = static_cast<uint64_t>(imm) * val2;
+            result = unmasked & mask;
             pattern = FusionPattern::LOAD_IMM_MUL;
             break;
         case Opcode::AND:
@@ -398,20 +404,9 @@ bool FusionEngine::fuse_load_imm_arithmetic(CPU& cpu, const std::vector<uint8_t>
         case Opcode::CMP: {
             // Must write the LOAD_IMM value to the register first
             cpu.set_register_mode_aware(static_cast<Register>(load_reg), imm);
-            // CMP with immediate - set flags based on imm vs val2
-            uint64_t diff = static_cast<uint64_t>(imm) - val2;
-            uint64_t masked_diff = diff & mask;
-            uint32_t flags = cpu.get_flags();
-            flags &= ~(FLAG_ZERO | FLAG_SIGN | FLAG_CARRY | FLAG_OVERFLOW);
-            if (masked_diff == 0) flags |= FLAG_ZERO;
-            if (cpu.is_32bit_mode()) {
-                if (masked_diff & 0x80000000) flags |= FLAG_SIGN;
-                if (static_cast<uint32_t>(imm) < static_cast<uint32_t>(val2)) flags |= FLAG_CARRY;
-            } else {
-                if (masked_diff & 0x8000000000000000ULL) flags |= FLAG_SIGN;
-                if (static_cast<uint64_t>(imm) < val2) flags |= FLAG_CARRY;
-            }
-            cpu.set_flags(flags);
+            // CMP with immediate: SUB semantics without the register write.
+            set_sub_flags(cpu, static_cast<uint64_t>(imm), val2,
+                          static_cast<uint64_t>(imm) - val2);
             cpu.set_pc(pc + 9);
             pattern = FusionPattern::LOAD_IMM_CMP;
             stats.record_fusion(pattern);
@@ -427,16 +422,22 @@ bool FusionEngine::fuse_load_imm_arithmetic(CPU& cpu, const std::vector<uint8_t>
     cpu.set_register_mode_aware(static_cast<Register>(load_reg), result);
     cpu.set_pc(pc + 9);
 
-    // Set flags for arithmetic
-    uint32_t flags = cpu.get_flags();
-    flags &= ~(FLAG_ZERO | FLAG_SIGN);
-    if ((result & mask) == 0) flags |= FLAG_ZERO;
-    if (cpu.is_32bit_mode()) {
-        if (result & 0x80000000) flags |= FLAG_SIGN;
-    } else {
-        if (result & 0x8000000000000000ULL) flags |= FLAG_SIGN;
+    // Flags: per-op shared setters (G3a) -- byte-identical to the
+    // unfused handlers.
+    switch (arith_op) {
+        case Opcode::ADD:
+            set_add_flags(cpu, static_cast<uint64_t>(imm), val2, unmasked);
+            break;
+        case Opcode::SUB:
+            set_sub_flags(cpu, static_cast<uint64_t>(imm), val2, unmasked);
+            break;
+        case Opcode::MUL:
+            set_mul_flags(cpu, unmasked);
+            break;
+        default:  // AND/OR/XOR
+            set_logic_flags(cpu, result);
+            break;
     }
-    cpu.set_flags(flags);
 
     stats.record_fusion(pattern);
 
@@ -477,19 +478,23 @@ bool FusionEngine::fuse_arithmetic_store(CPU& cpu, const std::vector<uint8_t>& p
     uint64_t val2 = cpu.get_register_mode_aware(static_cast<Register>(arith_reg2));
     uint64_t mask = cpu.get_operand_mask();
     uint64_t result = 0;
+    uint64_t unmasked = 0;
     FusionPattern pattern = FusionPattern::NONE;
 
     switch (arith_op) {
         case Opcode::ADD:
-            result = (val1 + val2) & mask;
+            unmasked = val1 + val2;
+            result = unmasked & mask;
             pattern = FusionPattern::ADD_STORE;
             break;
         case Opcode::SUB:
-            result = (val1 - val2) & mask;
+            unmasked = val1 - val2;
+            result = unmasked & mask;
             pattern = FusionPattern::SUB_STORE;
             break;
         case Opcode::MUL:
-            result = (val1 * val2) & mask;
+            unmasked = val1 * val2;
+            result = unmasked & mask;
             pattern = FusionPattern::ADD_STORE; // Use existing ADD_STORE for MUL too
             break;
         default:
@@ -500,16 +505,19 @@ bool FusionEngine::fuse_arithmetic_store(CPU& cpu, const std::vector<uint8_t>& p
     cpu.set_register_mode_aware(static_cast<Register>(arith_reg1), result);
     cpu.get_memory()[addr] = static_cast<uint8_t>(result & 0xFF);
 
-    // Set flags
-    uint32_t flags = cpu.get_flags();
-    flags &= ~(FLAG_ZERO | FLAG_SIGN);
-    if ((result & mask) == 0) flags |= FLAG_ZERO;
-    if (cpu.is_32bit_mode()) {
-        if (result & 0x80000000) flags |= FLAG_SIGN;
-    } else {
-        if (result & 0x8000000000000000ULL) flags |= FLAG_SIGN;
+    // Flags: per-op shared setters (G3a) -- byte-identical to the
+    // unfused handlers.
+    switch (arith_op) {
+        case Opcode::ADD:
+            set_add_flags(cpu, val1, val2, unmasked);
+            break;
+        case Opcode::SUB:
+            set_sub_flags(cpu, val1, val2, unmasked);
+            break;
+        default:  // MUL
+            set_mul_flags(cpu, unmasked);
+            break;
     }
-    cpu.set_flags(flags);
 
     cpu.set_pc(pc + 3 + 2 + addr_size);
     stats.record_fusion(pattern);
@@ -578,23 +586,12 @@ bool FusionEngine::fuse_inc_dec_cmp(CPU& cpu, const std::vector<uint8_t>& progra
 
     // Compute CMP result (new_val - val2)
     uint64_t diff = new_val - val2;
-    uint64_t masked_diff = diff & mask;
-
-    uint32_t flags = cpu.get_flags();
-    flags &= ~(FLAG_ZERO | FLAG_SIGN | FLAG_CARRY | FLAG_OVERFLOW);
-
-    if (masked_diff == 0) flags |= FLAG_ZERO;
-    if (cpu.is_32bit_mode()) {
-        if (masked_diff & 0x80000000) flags |= FLAG_SIGN;
-        if (static_cast<uint32_t>(new_val) < static_cast<uint32_t>(val2)) flags |= FLAG_CARRY;
-    } else {
-        if (masked_diff & 0x8000000000000000ULL) flags |= FLAG_SIGN;
-        if (new_val < val2) flags |= FLAG_CARRY;
-    }
 
     // Update register with inc/dec result
     cpu.set_register_mode_aware(static_cast<Register>(incdec_reg), new_val);
-    cpu.set_flags(flags);
+    // CMP semantics via the shared setter (G3a); CMP overwrites every flag
+    // INC/DEC touches, so no separate INC/DEC flag pass is needed.
+    set_sub_flags(cpu, new_val, val2, diff);
     cpu.set_pc(pc + 5);
     stats.record_fusion(pattern);
 
@@ -670,16 +667,13 @@ bool FusionEngine::fuse_load_arithmetic(CPU& cpu, const std::vector<uint8_t>& pr
     cpu.set_register_mode_aware(static_cast<Register>(load_reg), result);
     cpu.set_pc(pc + 2 + addr_size + 3);
 
-    // Set flags
-    uint32_t flags = cpu.get_flags();
-    flags &= ~(FLAG_ZERO | FLAG_SIGN);
-    if ((result & mask) == 0) flags |= FLAG_ZERO;
-    if (cpu.is_32bit_mode()) {
-        if (result & 0x80000000) flags |= FLAG_SIGN;
+    // Flags: shared mode-aware setter (G3a) -- byte-identical to the
+    // unfused handlers.
+    if (arith_op == Opcode::ADD) {
+        set_add_flags(cpu, mem_val, reg_val, mem_val + reg_val);
     } else {
-        if (result & 0x8000000000000000ULL) flags |= FLAG_SIGN;
+        set_sub_flags(cpu, mem_val, reg_val, mem_val - reg_val);
     }
-    cpu.set_flags(flags);
 
     stats.record_fusion(pattern);
 
@@ -751,16 +745,13 @@ bool FusionEngine::fuse_mov_arithmetic(CPU& cpu, const std::vector<uint8_t>& pro
     cpu.set_register_mode_aware(static_cast<Register>(mov_dst), result);
     cpu.set_pc(pc + 6);
 
-    // Set flags
-    uint32_t flags = cpu.get_flags();
-    flags &= ~(FLAG_ZERO | FLAG_SIGN);
-    if ((result & mask) == 0) flags |= FLAG_ZERO;
-    if (cpu.is_32bit_mode()) {
-        if (result & 0x80000000) flags |= FLAG_SIGN;
+    // Flags: shared mode-aware setter (G3a) -- byte-identical to the
+    // unfused handlers.
+    if (arith_op == Opcode::ADD) {
+        set_add_flags(cpu, src_val, op_val, src_val + op_val);
     } else {
-        if (result & 0x8000000000000000ULL) flags |= FLAG_SIGN;
+        set_sub_flags(cpu, src_val, op_val, src_val - op_val);
     }
-    cpu.set_flags(flags);
 
     stats.record_fusion(pattern);
 
