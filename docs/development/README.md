@@ -14,11 +14,14 @@ This directory contains development plans, roadmaps, and future feature specific
 
 ### Implementation Notes
 
-- **[REGISTER_IMPLEMENTATION_NOTES.md](REGISTER_IMPLEMENTATION_NOTES.md)** - Notes on the extended-register architecture
-- **[INSTRUCTION_FUSION_IMPLEMENTATION.md](INSTRUCTION_FUSION_IMPLEMENTATION.md)** - VM instruction fusion
+- **[ERROR_HANDLING_IMPLEMENTATION.md](ERROR_HANDLING_IMPLEMENTATION.md)** - Structured error codes and reporting
 - **[VERSION_MANAGEMENT.md](VERSION_MANAGEMENT.md)** - Release/changelog tooling
 - **[MAKEFILE_FEATURES.md](MAKEFILE_FEATURES.md)** - Build system reference
 - **[HEXDUMP_USAGE_GUIDE.md](HEXDUMP_USAGE_GUIDE.md)** - Bytecode hexdump usage
+
+Superseded design notes (register implementation, instruction fusion,
+system-call plans, VM performance analysis) moved to
+[../archive/development/](../archive/development/).
 
 ### Historical Documents
 

@@ -71,9 +71,9 @@ docs/
 │   ├── DEMI_LANGUAGE_ARCHITECTURE.md # Demi frontend design
 │   ├── STDLIB_ROADMAP.md        # Standard library plan
 │   ├── NATIVE_COMPILER_PLAN.md  # Native codegen design
-│   ├── REGISTER_IMPLEMENTATION_NOTES.md # Register architecture notes
 │   ├── ERROR_HANDLING_IMPLEMENTATION.md # Error handling implementation
-│   └── DEVELOPMENT_PLAN_UPDATE.md
+│   ├── MISSING_CURRENTLY.md     # Feature-gap reference (Dec 2025 snapshot)
+│   └── ... (historical session records moved to archive/development/)
 │
 ├── testing/                     # Testing documentation
 │   ├── README.md
@@ -81,13 +81,7 @@ docs/
 │   ├── TEST_QUICK_REFERENCE.md       # Quick testing guide
 │   ├── TEST_FLAGS.md                 # Flags testing
 │   ├── TEST_FRAMEWORK_STATUS.md      # Current status
-│   ├── TEST_ENHANCEMENT_SUMMARY.md   # Enhancement history
-│   ├── NEGATIVE_TEST_IMPLEMENTATION.md
-│   ├── TEST_EXECUTION_COMPLETE.md    # Historical: Test completion
-│   ├── TEST_SUITE_SUMMARY.md         # Historical: Suite summary
-│   ├── TEST_STATUS_SUMMARY.md        # Historical: Status summary
-│   ├── TEST_FLAG_IMPLEMENTATION.md   # Historical: Flag implementation
-│   └── VALIDATION_TEST_RESULTS.md    # Historical: Validation results
+│   └── ... (historical status reports moved to archive/testing/)
 │
 ├── codebase/                    # Technical/API documentation
 │   ├── README.md

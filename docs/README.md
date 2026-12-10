@@ -21,6 +21,7 @@
 | | [Assembler Module](codebase/modules/assembler.md) | Assembler architecture |
 | | [Device Manager](codebase/modules/device_manager.md) | Device I/O system |
 | **Support** | [Troubleshooting](usage/TROUBLESHOOTING.md) | Common issues and solutions |
+| | [Archive](archive/README.md) | Superseded plans and historical records |
 | | [Networking](usage/NETWORKING.md) | Socket access from compiled programs |
 | | [Real Syscalls](usage/REAL_SYSCALLS.md) | INT 0x80 host syscall bridge |
 | | [Syscalls & Interrupts Status](usage/SYSCALLS_AND_INTERRUPTS_STATUS.md) | Syscall/interrupt coverage |
@@ -45,7 +46,9 @@ docs/
 │   ├── DEMI_LANGUAGE_ARCHITECTURE.md
 │   ├── NATIVE_COMPILER_PLAN.md
 │   ├── STDLIB_ROADMAP.md
-│   └── REGISTER_IMPLEMENTATION_NOTES.md
+│   ├── ERROR_HANDLING_IMPLEMENTATION.md
+│   ├── MISSING_CURRENTLY.md
+│   └── ... (plus banner-marked historical references)
 ├── testing/
 │   ├── TEST_FRAMEWORK_DESIGN.md
 │   ├── TEST_QUICK_REFERENCE.md
@@ -67,7 +70,9 @@ docs/
 │   ├── EMBEDDING_API.md
 │   └── TROUBLESHOOTING.md
 └── archive/
-    └── ... (historical docs)
+    ├── development/              # superseded plans and session records
+    ├── testing/                  # historical test-status reports
+    └── ... (other historical docs)
 ```
 
 ## Task-Based Guides

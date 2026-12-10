@@ -13,16 +13,14 @@ This directory contains all testing-related documentation for DemiEngine, includ
 ### Status & Implementation
 
 - **[TEST_FRAMEWORK_STATUS.md](TEST_FRAMEWORK_STATUS.md)** - Current testing status and coverage
-- **[TEST_ENHANCEMENT_SUMMARY.md](TEST_ENHANCEMENT_SUMMARY.md)** - Summary of test framework improvements
-- **[NEGATIVE_TEST_IMPLEMENTATION.md](NEGATIVE_TEST_IMPLEMENTATION.md)** - Negative/error case testing implementation
 
 ### Historical Test Status Reports
 
-- **[TEST_EXECUTION_COMPLETE.md](TEST_EXECUTION_COMPLETE.md)** - Historical test completion report
-- **[TEST_SUITE_SUMMARY.md](TEST_SUITE_SUMMARY.md)** - Historical test suite summary
-- **[TEST_STATUS_SUMMARY.md](TEST_STATUS_SUMMARY.md)** - Historical status summary
-- **[TEST_FLAG_IMPLEMENTATION.md](TEST_FLAG_IMPLEMENTATION.md)** - Historical flag implementation notes
-- **[VALIDATION_TEST_RESULTS.md](VALIDATION_TEST_RESULTS.md)** - Historical validation results
+The point-in-time status reports, enhancement summaries, and implementation
+notes (TEST_EXECUTION_COMPLETE, TEST_SUITE_SUMMARY, TEST_STATUS_SUMMARY,
+TEST_ENHANCEMENT_SUMMARY, TEST_FLAG_IMPLEMENTATION, VALIDATION_TEST_RESULTS,
+NEGATIVE_TEST_IMPLEMENTATION, OPCODE_VERIFICATION_REPORT) live in
+[../archive/testing/](../archive/testing/).
 
 ## Current Test Status
 

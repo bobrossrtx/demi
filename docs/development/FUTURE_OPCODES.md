@@ -40,7 +40,7 @@ DemiEngine currently has **63 core opcodes** fully implemented and tested. These
 
 - **Quick wins available**: Threaded code + inlining for 2-5x improvement
 - **Timeline**: 2-4 weeks
-- **See**: `docs/development/VM_PERFORMANCE_ANALYSIS.md` for detailed analysis
+- **See**: `docs/archive/development/VM_PERFORMANCE_ANALYSIS.md` for detailed analysis
 
 ### Remaining Planned Additions (57 Opcodes)
 
@@ -122,7 +122,7 @@ DemiEngine currently has **63 core opcodes** fully implemented and tested. These
 
 **Expected Result**: 5-10x overall performance improvement
 
-**Documentation**: See `docs/development/VM_PERFORMANCE_ANALYSIS.md`
+**Documentation**: See `docs/archive/development/VM_PERFORMANCE_ANALYSIS.md`
 
 ---
 
