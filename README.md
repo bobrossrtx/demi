@@ -10,9 +10,9 @@
 
 _Complete custom toolchain for the Demi programming language - the Vim of programming languages_
 
-**Demi is the Vim of programming languages** - infinitely customizable, with every aspect configurable to match your exact needs. Just as Vim lets you tailor your editor to perfection, Demi lets you customize syntax, semantics, behavior, and tooling on a per-project basis.
+Infinitely customizable: every aspect configurable to match your exact needs. Just as Vim lets you tailor your editor to perfection, Demi lets you customize syntax, semantics, behavior, and tooling on a per-project basis.
 
-DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 138 registers, 256 defined opcodes (163 dispatchable at runtime — see `./bin/demi-engine-debug --version` and `docs/reference/OPCODE_STATUS.md`), and a combined suite of 415 unit tests and 588 assembly tests with 0 failures (20 intentionally skipped: 14 sandbox/vdisk tests without `--sandbox` + 3 `.skip` markers + 3 framework demos; 585/588 with `--sandbox`), DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
+DemiEngine is the foundational backend for **Demi**, a programming language designed for deep customization. With a virtual machine featuring 138 registers, 256 defined opcodes (163 dispatchable at runtime — see `./bin/demi-engine-debug --version` and `docs/reference/OPCODE_STATUS.md`), and a combined suite of 415 unit tests and 588 assembly tests with 0 failures (17 intentionally skipped without `--sandbox`: 14 sandbox/vdisk tests + 3 `.skip` markers; 585/588 with `--sandbox`), DemiEngine provides the infrastructure for a dual-mode execution system: rapid interpretation for development and native compilation for production performance.
 
 ---
 
@@ -27,7 +27,7 @@ DemiEngine serves as the foundation for the **Demi programming language**. The p
 - 🌍 **Project-Specific Dialects**: Different language variants per project without touching core (planned)
 - 🚀 **Performance**: Native x86-64 codegen instead of interpretation (shipped; measured below)
 
-### 📊 **Measured performance** (benchmarks/comparison.py, i7-8700, gcc 13.3)
+### 📊 **Measured performance** (benchmarks/run_comparison.py, i7-8700, gcc 13.3)
 
 | kernel | VM | native | C (gcc -O2) | VM/native | native/C |
 |---|---:|---:|---:|---:|---:|
@@ -41,8 +41,9 @@ DemiEngine serves as the foundation for the **Demi programming language**. The p
 | 7000 calls | 210 ms | 0.64 ms | 0.51 ms | 331x | 1.25x |
 
 Native compilation runs the same Demi source **172-1964x faster than the
-VM** and within **1.25-2.3x of gcc -O2** on identical algorithms, with
-output equality verified across all three implementations. Full
+VM** and within **1.25-2.3x of gcc -O2** on identical algorithms. Native
+output is verified equal to the C baseline for every kernel —
+`benchmarks/run_comparison.py` fails the run on any mismatch. Full
 methodology and reproducible results: `benchmarks/README.md`.
 
 ### 📈 **Development Roadmap**
@@ -65,7 +66,7 @@ methodology and reproducible results: `benchmarks/README.md`.
 ### Prerequisites
 
 ```bash
-# Only build tools required — fmt is vendored in extern/fmt
+# Only build tools required — make fetches fmt into extern/fmt on first build
 sudo apt install build-essential
 ```
 

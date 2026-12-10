@@ -47,7 +47,7 @@ Thank you for your interest in contributing to DemiEngine! This guide explains h
 
 **Required Libraries**:
 
-- fmt library for string formatting (vendored in `extern/fmt` by the build)
+- fmt library for string formatting (fetched into `extern/fmt` by the build)
 
 **Installation on Ubuntu/Debian**:
 

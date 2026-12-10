@@ -18,7 +18,7 @@ All notable changes to DemiEngine will be documented in this file.
   without it (undefined-reference link errors); example 07 also jumped to a
   stale entry point (0x200 instead of the guest's 0x100).
 - **Opcode dispatch count corrected** — `--version` and `src/config.hpp` now
-  report 158 dispatchable opcodes (measured by executing every byte value),
+  report 163 dispatchable opcodes (measured by executing every byte value),
   not 249. The opcode registry registers 221 handlers, but the active
   computed-goto dispatcher chain never reaches the AVX/MMX/string-op/SETcc/
   BT-family/CMOV/MULEX-class handlers.
@@ -172,8 +172,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add ADDEX instruction for extended register operations (08f4385) - Owen Boreham
 - add test directive parsing and CPU exception handling (3f04b55) - Owen Boreham
 - Implement comprehensive FPU operations (0e47007) - Owen Boreham
-- Implement multi-provider AI system for auto growth scripts (dd342c1) - Owen Boreham
-- Complete automated community growth system with AI integration (ca2a8b9) - Owen Boreham
 - implement MOD instruction and fix assembly test issues (3cad9b4) - Owen Boreham
 - implement FINIT instruction and fix register synchronization (322e76d) - Owen Boreham
 - implement FLD, FST, and FSTP floating point instructions (9de18d3) - Owen Boreham
@@ -337,10 +335,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enhance Makefile structure and add dependency tracking (147476c) - Bobrossrtx
 - enhance test infrastructure with error handling (524c4ec) - Bobrossrtx
 
-### 👷 Continuous Integration
-
-- disable autogrowth workflow until properly configured (0c7ec34) - Owen Boreham
-
 ### 🔨 Chores
 
 - Refactor CPU header: Clean up formatting and maintain consistency & update terminal output with box-creation unicode (a981e8d) - Bobrossrtx
@@ -364,7 +358,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - remove obsolete hex test files (9ed13dc) - Owen Boreham
 - Clean up legacy test files and add comprehensive documentation (dc9d4d4) - Owen Boreham
 - Repository cleanup and maintenance (6d87ce0) - Owen Boreham
-- remove automated community growth scripts (c5c0ceb) - Owen Boreham
 - Update .gitignore with development artifacts (63daa09) - Owen Boreham
 
 ### 🔄 Other Changes
@@ -422,8 +415,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix assembly test metadata printing and completion message placement (3e226f0) - Owen Boreham
 - Exclude examples from default assembly test runs (67f2611) - Owen Boreham
 - Integrate 20 comprehensive features into development roadmap (5e254ce) - Owen Boreham
-- Fix GitHub Actions workflow for Gemini AI and Twitter-only mode (107f966) - Owen Boreham
-- Remove OpenAI dependency from daily post generator (18a8225) - Owen Boreham
 - Fix formatting and update test results in README (6dcab54) - Owen Boreham
 - Add packed byte manipulation instructions (3e653e1) - Owen Boreham
 - Add LOADR indirect addressing instruction (3eb1189) - Owen Boreham
