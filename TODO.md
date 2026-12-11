@@ -419,7 +419,7 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
 ## 8. INSTRUCTION FUSION 🟡
 
 - [x] ✅ Bug 1.3 fixed (5ad9840): fusion defers under pending WIDE prefix.
-- [ ] 🔴 Flags divergence -> G3(a) (release gate).
+- [x] ✅ Flags divergence -> RESOLVED as G3(a) (shared mode-aware flag setters + golden-vector harness, 2026-12-10).
 - [ ] Complete LOAD_IMM + arithmetic fusion / arithmetic + STORE fusion stubs
       (only if still worthwhile AFTER G3 -- measure first)
 - [ ] More patterns: PUSH+CALL, MOV+MOV, INC/DEC+CMP; fusion benchmarking
