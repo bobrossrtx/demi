@@ -25,18 +25,18 @@ Latest results (floor-corrected; see methodology below):
 
 | kernel        |   VM ms | native ms | C ms | VM/native | native/C |
 |---------------|--------:|----------:|-----:|----------:|---------:|
-| alg_fib_rec | 8670.81 | 5.20 | 0.22 | 1667.0x | 23.24x |
-| alg_matrix | 3831.31 | 2.34 | 0.02 | 1637.5x | 97.42x |
-| alg_mandel_int | 9192.59 | 3.06 | 0.41 | 2999.0x | 7.4x |
-| alg_sort_bubble | 6392.35 | 4.44 | 0.00 | 1438.7x | 1055.18x \* |
-| alg_primes | 4961.18 | 2.97 | 0.49 | 1669.8x | 6.03x |
-| alg_collatz | 10966.59 | 6.97 | 0.93 | 1574.0x | 7.52x |
-| lang_while | 6535.28 | 2.76 | 0.00 | 2364.4x | 136527.96x \* |
-| lang_calls | 9651.80 | 5.83 | 0.07 | 1654.7x | 86.6x |
+| alg_fib_rec | 1861.41 | 5.31 | 0.23 | 350.5x | 23.55x |
+| alg_matrix | 844.03 | 2.37 | 0.02 | 356.8x | 97.91x |
+| alg_mandel_int | 2124.17 | 3.06 | 0.42 | 693.0x | 7.33x |
+| alg_sort_bubble | 1442.80 | 4.36 | 0.00 | 331.3x | 1035.56x \* |
+| alg_primes | 1177.82 | 2.98 | 0.50 | 394.9x | 5.93x |
+| alg_collatz | 2477.53 | 6.99 | 0.94 | 354.6x | 7.46x |
+| lang_while | 1530.34 | 2.81 | 0.00 | 544.4x | n/a \* |
+| lang_calls | 2216.23 | 5.90 | 0.07 | 375.8x | 86.28x |
 
-Measured 2026-12-10 on Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz, gcc 13.3.0, median of 7 timed runs per binary; whole-process times minus each toolchain's empty-binary floor (C 0.478 ms, Demi native 0.508 ms). Excluded by the floor gate (measurement dominated by process startup): alg_sort_bubble, lang_while.
+Measured 2026-12-11 on Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz, gcc 13.3.0, median of 7 timed runs per binary; whole-process times minus each toolchain's empty-binary floor (C 0.484 ms, Demi native 0.51 ms). VM times are measured in-process by the release engine's -bd executor (demi-engine-release). Excluded by the floor gate (measurement dominated by process startup): alg_sort_bubble, lang_while.
 
-Read: native Demi compilation delivers **1574-2999x** over the VM and lands within **6.03-97.42x** of gcc -O2 on the same algorithms - a hand-rolled compiler built from this repo's own assembler.
+Read: native Demi compilation delivers **350-693x** over the VM and lands within **5.93-97.91x** of gcc -O2 on the same algorithms - a hand-rolled compiler built from this repo's own assembler.
 <!-- headline:generated:end -->
 
 ## Methodology
@@ -70,8 +70,10 @@ computes its nested-loop counters in closed form, so no kernel work
 remains to measure. The kernels in `demi/` are sized so their native
 runs clear the gate; if a kernel ever reports floor-gated, grow the
 kernel (and its C twin by the same factor) rather than trusting the
-ratio. The VM column is measured in-process by the engine's `-bd`
-executor and has no floor.
+ratio. The VM column is measured in-process by the **release** engine's
+`-bd` executor and has no floor. (It must be the release build: the debug
+engine runs the same bytecode ~4x slower under `-O0` with full bounds
+validation, which would inflate the VM/native headline by that factor.)
 
 `python3 benchmarks/stamp_results.py` regenerates the headline here,
 README's Measured performance section, and the CHANGELOG performance
