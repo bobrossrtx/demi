@@ -33,9 +33,25 @@ Measured 2026-12-10 on Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz, gcc 13.3.0, medi
 
 ## Quick Start
 
+Install with one command (Linux x86-64; builds from source into `~/.local`,
+no root required):
+
 ```bash
-# Build (only build-essential required; fmt is fetched on first build)
-sudo apt install build-essential
+curl -fsSL https://raw.githubusercontent.com/bobrossrtx/demi/main/install.sh | sh
+```
+
+Then:
+
+```bash
+demi -A hello.asm                          # run on the VM
+demi -A hello.dem -o hello && ./hello      # compile to a native executable
+```
+
+Or build manually:
+
+```bash
+# Build (build-essential + libx11-dev required; fmt is fetched on first build)
+sudo apt install build-essential libx11-dev
 git clone https://github.com/bobrossrtx/demi.git
 cd demi
 make
@@ -49,6 +65,7 @@ make test
 # Compile a Demi program to a standalone native executable
 ./bin/demi-engine-debug -A examples/demi/fib.dem -o fib
 ./fib
+```
 ```
 
 ### A taste of the language
