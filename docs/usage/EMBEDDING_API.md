@@ -50,6 +50,13 @@ When `--sandbox` (or `enable_sandbox`) is enabled:
 ### Watchdog Protection
 When allowing untrusted assembly code, infinite loops (e.g. `loop: JMP loop`) can tie up the host thread. `max_execution_ticks` creates a quota system; if the VM executes more instructions than allowed, `run()` returns with the completion reason `WATCHDOG_TIMEOUT` instead of running forever.
 
+### Process-Control Syscalls (fork/execve/waitpid)
+These syscalls replace or duplicate the host process, so they are gated
+in **all** modes behind `Config::allow_exec` (C++:
+`config.allow_exec = true`; CLI: `-allow-exec`). Default **off**: an
+untrusted guest cannot fork or execve unless you opt in. When gated, the
+syscall reports a security fault and the guest sees `-EPERM`.
+
 ### Bytecode Validation (load-time gate)
 `load_executable()` (and the C helper `demi_engine_load_executable()`) validates
 the program image before any byte reaches the dispatcher: every instruction
