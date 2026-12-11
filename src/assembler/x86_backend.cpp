@@ -382,7 +382,14 @@ BackendArtifact X86Backend::emit(const IRProgram& program_in) {
                 if (op.kind == IROperandKind::Symbol) {
                     auto it = eq.find(std::get<IRSymbolOperand>(op.value).name);
                     if (it != eq.end()) {
-                        op = IROperand{IROperandKind::Immediate, IRImmediateOperand{it->second}};
+                        // Assign the alternative directly: the current
+                        // alternative always differs here (Symbol -> Immediate),
+                        // so variant::operator=(T&&) destroys and reconstructs
+                        // instead of move-assigning through the optional-bearing
+                        // alternatives (which trips a GCC 13 LTO
+                        // -Wmaybe-uninitialized false positive in libstdc++) .
+                        op.value = IRImmediateOperand{it->second};
+                        op.kind = IROperandKind::Immediate;
                     }
                 }
             }
@@ -2463,8 +2470,14 @@ EncodedInstructionResult X86Backend::encode_instruction(
             const auto d = encode_register_id(std::get<IRRegisterOperand>(dst.value).name);
             if (!d) { errors.push_back("bad register in " + inst.mnemonic); return result; }
             const auto& mem = std::get<IRMemoryOperand>(src.value);
-            const auto mbase = mem.base ? parse_reg_id(upper_copy(*mem.base)) : std::nullopt;
-            const auto midx = mem.index ? parse_reg_id(upper_copy(*mem.index)) : std::nullopt;
+            // Default-initialize then conditionally assign: a ternary between
+            // parse_reg_id() and nullopt makes GCC 13's LTO optimizer lose the
+            // initialization path and report a -Wmaybe-uninitialized false
+            // positive on the optional payloads below.
+            std::optional<uint8_t> mbase = std::nullopt;
+            std::optional<uint8_t> midx = std::nullopt;
+            if (mem.base) mbase = parse_reg_id(upper_copy(*mem.base));
+            if (mem.index) midx = parse_reg_id(upper_copy(*mem.index));
             if (!mem.base && !mem.index) {
                 errors.push_back(inst.mnemonic + " requires a base or index register");
                 return result;

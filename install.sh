@@ -130,11 +130,15 @@ say "Installing Demi $VERSION"
 if [ -d "$INSTALL_DIR/.git" ]; then
     say "Updating existing checkout at $INSTALL_DIR..."
     git -C "$INSTALL_DIR" fetch --tags --force --depth 1 origin
-    # The install dir is managed by this script; local edits would only
-    # silently rot, so bring it to the exact requested revision.
-    git -C "$INSTALL_DIR" checkout --force "$VERSION" \
-        || git -C "$INSTALL_DIR" checkout --force -B "$VERSION" "origin/$VERSION"
-    git -C "$INSTALL_DIR" reset --hard "$VERSION"
+    # Resolve the exact commit through unambiguous full ref paths (a tag and
+    # branch can share a name; short names would warn and pick arbitrarily),
+    # then detach -- the install dir is managed by this script, so a detached
+    # checkout at the exact revision is the correct state.
+    REV=$(git -C "$INSTALL_DIR" rev-parse --verify --quiet "refs/tags/$VERSION^{commit}" \
+        || git -C "$INSTALL_DIR" rev-parse --verify --quiet "refs/heads/$VERSION" \
+        || git -C "$INSTALL_DIR" rev-parse --verify --quiet "refs/remotes/origin/$VERSION" \
+        || die "version '$VERSION' not found in $REPO")
+    git -C "$INSTALL_DIR" checkout --force --detach -q "$REV"
 else
     say "Cloning Demi into $INSTALL_DIR..."
     mkdir -p "$(dirname "$INSTALL_DIR")"
