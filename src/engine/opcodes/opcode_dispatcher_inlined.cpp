@@ -177,6 +177,147 @@ extern void handle_popex(CPU& cpu, const std::vector<uint8_t>& program, bool& ru
 
 extern void dispatch_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& running);
 
+/**
+ * Dispatch the extended opcode families (ADC/SBB/IMUL/IDIV, 64-bit ALU,
+ * MOVEX, CMOVcc, SETcc, string ops, BT/CMPXCHG/XADD, shifts-by-name) to
+ * their consolidated handlers.
+ *
+ * The threaded dispatcher inlines this switch at its op_handler label; the
+ * switch-case fallback calls it from its default arm. Shared so both
+ * dispatchers recognize exactly the same instruction set — the fallback
+ * previously missed these families entirely and raised invalid-opcode
+ * faults for programs the threaded dispatcher ran fine.
+ *
+ * @return true if the opcode was recognized and handled.
+ */
+static bool dispatch_extended_opcode(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+    switch (program[cpu.get_pc()]) {
+        // Common opcodes the op_handler switch routes to handlers directly
+        // (and then chains via DISPATCH_WITH_FUSION). The fallback must call
+        // the identical handlers or programs like JMP/CMP loops change step
+        // boundaries relative to the computed-goto path.
+        case static_cast<uint8_t>(Opcode::SUB): handle_sub(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::JMP): handle_jmp(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::LOAD): handle_load(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::STORE): handle_store(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::PUSH): handle_push(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::POP): handle_pop(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::CMP): handle_cmp(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::JZ): handle_jz(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::JNZ): handle_jnz(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::JS): handle_js(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::JNS): handle_jns(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::JC): handle_jc(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::JNC): handle_jnc(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::JO): handle_jo(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::JNO): handle_jno(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::JG): handle_jg(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::JL): handle_jl(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::JGE): handle_jge(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::JLE): handle_jle(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::MOD): handle_mod(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::CALL): handle_call(cpu, program, running); break;
+        case static_cast<uint8_t>(Opcode::RET): handle_ret(cpu, program, running); break;
+        case 0x44: handle_adc(cpu, program, running); break;   // ADC
+        case 0x45: handle_sbb(cpu, program, running); break;   // SBB
+        case 0x46: handle_imul(cpu, program, running); break;  // IMUL
+        case 0x47: handle_idiv(cpu, program, running); break;  // IDIV
+        case 0x48: handle_sal(cpu, program, running); break;   // SAL
+        case 0x49: handle_sar(cpu, program, running); break;   // SAR
+        case 0x4A: handle_clc(cpu, program, running); break;   // CLC
+        case 0x4B: handle_stc(cpu, program, running); break;   // STC
+        case 0x4C: handle_cmc(cpu, program, running); break;   // CMC
+        case 0x4D: handle_cld(cpu, program, running); break;   // CLD
+        case 0x4E: handle_std(cpu, program, running); break;   // STD
+        case 0x4F: handle_lahf(cpu, program, running); break;  // LAHF
+        case 0x74: handle_sahf(cpu, program, running); break;  // SAHF
+        case 0x75: handle_cbw(cpu, program, running); break;   // CBW
+        case 0x76: handle_cwde(cpu, program, running); break;  // CWDE
+        case 0x77: handle_cwd(cpu, program, running); break;   // CWD
+        case 0x78: handle_cdq(cpu, program, running); break;   // CDQ
+        case 0x79: handle_rol(cpu, program, running); break;   // ROL
+        case 0x7A: handle_ror(cpu, program, running); break;   // ROR
+        case 0x7B: handle_loop(cpu, program, running); break;  // LOOP
+        case 0x7C: handle_loope(cpu, program, running); break; // LOOPE
+        case 0x7D: handle_loopne(cpu, program, running); break; // LOOPNE
+        case 0x7E: handle_rcl(cpu, program, running); break;   // RCL
+        case 0x7F: handle_rcr(cpu, program, running); break;   // RCR
+        case 0x3A: handle_cmovo(cpu, program, running); break; // CMOVO
+        case 0x3B: handle_cmovno(cpu, program, running); break; // CMOVNO
+        case 0x3C: handle_cmovc(cpu, program, running); break; // CMOVC
+        case 0x3D: handle_cmovnc(cpu, program, running); break; // CMOVNC
+        case 0x3E: handle_cmovz(cpu, program, running); break; // CMOVZ
+        case 0x3F: handle_cmovnz(cpu, program, running); break; // CMOVNZ
+        case 0x6A: handle_cmovs(cpu, program, running); break; // CMOVS
+        case 0x6B: handle_cmovns(cpu, program, running); break; // CMOVNS
+        case 0x6C: handle_cmovg(cpu, program, running); break; // CMOVG
+        case 0x6D: handle_cmovge(cpu, program, running); break; // CMOVGE
+        case 0x6E: handle_cmovl(cpu, program, running); break; // CMOVL
+        case 0x6F: handle_cmovle(cpu, program, running); break; // CMOVLE
+        case 0xEB: handle_setz(cpu, program, running); break;  // SETZ
+        case 0xEC: handle_setnz(cpu, program, running); break; // SETNZ
+        case 0xED: handle_setc(cpu, program, running); break;  // SETC
+        case 0xEE: handle_setnc(cpu, program, running); break; // SETNC
+        case 0xEF: handle_seto(cpu, program, running); break;  // SETO
+        case 0xF0: handle_setno(cpu, program, running); break; // SETNO
+        case 0xF1: handle_sets(cpu, program, running); break;  // SETS
+        case 0xF2: handle_setns(cpu, program, running); break; // SETNS
+        case 0xF3: handle_setg(cpu, program, running); break;  // SETG
+        case 0xF4: handle_setge(cpu, program, running); break; // SETGE
+        case 0xF5: handle_setl(cpu, program, running); break;  // SETL
+        case 0xF6: handle_setle(cpu, program, running); break; // SETLE
+        case 0xF7: handle_xchg(cpu, program, running); break;  // XCHG
+        case 0xF8: handle_bswap(cpu, program, running); break; // BSWAP
+        case 0xF9: handle_movsx(cpu, program, running); break; // MOVSX
+        case 0xFC: handle_movzx(cpu, program, running); break; // MOVZX
+        case 0xFD: handle_cmova(cpu, program, running); break; // CMOVA
+        case 0xFE: handle_cmovbe(cpu, program, running); break; // CMOVBE
+        case 0x9A: handle_movsb(cpu, program, running); break; // MOVSB
+        case 0x9B: handle_movsw(cpu, program, running); break; // MOVSW
+        case 0x9C: handle_movsd(cpu, program, running); break; // MOVSD
+        case 0x9D: handle_stosb(cpu, program, running); break; // STOSB
+        case 0x9E: handle_stosw(cpu, program, running); break; // STOSW
+        case 0x9F: handle_stosd(cpu, program, running); break; // STOSD
+        case 0xB7: handle_lodsb(cpu, program, running); break; // LODSB
+        case 0xB8: handle_lodsw(cpu, program, running); break; // LODSW
+        case 0xB9: handle_lodsd(cpu, program, running); break; // LODSD
+        case 0xBA: handle_bt(cpu, program, running); break;    // BT
+        case 0xBB: handle_bts(cpu, program, running); break;   // BTS
+        case 0xBC: handle_btr(cpu, program, running); break;   // BTR
+        case 0xBD: handle_btc(cpu, program, running); break;   // BTC
+        case 0xBE: handle_cmpxchg(cpu, program, running); break; // CMPXCHG
+        case 0xBF: handle_xadd(cpu, program, running); break;  // XADD
+        case 0x50: handle_add64(cpu, program, running); break; // ADD64
+        case 0x51: handle_sub64(cpu, program, running); break; // SUB64
+        case 0x52: handle_mov64(cpu, program, running); break; // MOV64
+        case 0x54: handle_mul64(cpu, program, running); break; // MUL64
+        case 0x55: handle_div64(cpu, program, running); break; // DIV64
+        case 0x56: handle_and64(cpu, program, running); break; // AND64
+        case 0x57: handle_or64(cpu, program, running); break;  // OR64
+        case 0x58: handle_xor64(cpu, program, running); break; // XOR64
+        case 0x59: handle_not64(cpu, program, running); break; // NOT64
+        case 0x5A: handle_shl64(cpu, program, running); break; // SHL64
+        case 0x5B: handle_shr64(cpu, program, running); break; // SHR64
+        case 0x5C: handle_cmp64(cpu, program, running); break; // CMP64
+        case 0x5D: handle_inc64(cpu, program, running); break; // INC64
+        case 0x5E: handle_dec64(cpu, program, running); break; // DEC64
+        case 0x5F: handle_mod64(cpu, program, running); break; // MOD64
+        case 0x60: handle_movex(cpu, program, running); break; // MOVEX
+        case 0x61: handle_addex(cpu, program, running); break; // ADDEX
+        case 0x62: handle_subex(cpu, program, running); break; // SUBEX
+        case 0x63: handle_mulex(cpu, program, running); break; // MULEX
+        case 0x64: handle_divex(cpu, program, running); break; // DIVEX
+        case 0x65: handle_cmpex(cpu, program, running); break; // CMPEX
+        case 0x66: handle_loadex(cpu, program, running); break; // LOADEX
+        case 0x67: handle_storex(cpu, program, running); break; // STOREX
+        case 0x68: handle_pushex(cpu, program, running); break; // PUSHEX
+        case 0x69: handle_popex(cpu, program, running); break; // POPEX
+        default: return false;
+    }
+    return true;
+}
+
+
 // Check for computed goto support at compile time
 #if USE_THREADED_CODE
 
@@ -940,11 +1081,7 @@ void dispatch_opcode_inlined_fallback(CPU& cpu, const std::vector<uint8_t>& prog
                 }
                 #endif
                 
-                cpu.get_registers()[reg] = value;
-                // Also update the 64-bit register array to maintain consistency
-                if (reg < cpu.get_registers_64().size()) {
-                    cpu.get_registers_64()[reg] = static_cast<uint64_t>(value);
-                }
+                cpu.set_register_mode_aware(static_cast<Register>(reg), value);
                 cpu.set_pc(pc + 6);
                 
                 #ifndef NDEBUG
@@ -1022,10 +1159,9 @@ void dispatch_opcode_inlined_fallback(CPU& cpu, const std::vector<uint8_t>& prog
                 }
                 #endif
                 
-                // Copy from both register arrays for consistency
-                uint32_t value = cpu.get_registers()[reg_src];
-                cpu.get_registers()[reg_dst] = value;
-                cpu.get_registers_64()[reg_dst] = value; // Also update 64-bit array
+                // Mode-aware copy, mirroring the threaded dispatcher
+                uint64_t value = cpu.get_register_mode_aware(static_cast<Register>(reg_src));
+                cpu.set_register_mode_aware(static_cast<Register>(reg_dst), value);
                 cpu.set_pc(pc + 3);
                 
                 #ifndef NDEBUG
@@ -1097,15 +1233,20 @@ void dispatch_opcode_inlined_fallback(CPU& cpu, const std::vector<uint8_t>& prog
                 }
                 #endif
                 
-                // Store in both 64-bit and 32-bit register arrays for compatibility
-                cpu.get_registers_64()[reg] = value;
-                cpu.get_registers()[reg] = static_cast<uint32_t>(value); // Also update legacy 32-bit array
+                // Store as int64_t (signed 64-bit), mirroring the threaded dispatcher
+                cpu.set_register_64(static_cast<Register>(reg), static_cast<int64_t>(value));
                 cpu.set_pc(pc + 10); // opcode + register + 8 bytes
                 break;
             }
             
             // Non-inlined operations - delegate to original handlers
             default: {
+                // Extended opcode families (ADC/SBB, 64-bit ALU, CMOVcc,
+                // SETcc, string ops, BT...) live in the shared helper --
+                // the consolidated dispatcher does not know them.
+                if (dispatch_extended_opcode(cpu, program, running)) {
+                    break;
+                }
                 // Delegate to the consolidated dispatcher for anything not inlined above.
                 // Guard against a stall: if dispatch_opcode returns without advancing PC
                 // (and running is still true), the opcode was not recognised — stop
@@ -1123,8 +1264,30 @@ void dispatch_opcode_inlined_fallback(CPU& cpu, const std::vector<uint8_t>& prog
                     #endif
                     running = false;
                 }
-                break;
+                // The computed-goto path returns right after a consolidated
+                // dispatch (its op_handler default arm does not chain), so a
+                // pending interrupt is picked up by the caller's loop/next
+                // step — mirror that here instead of running on.
+                return;
             }
+        }
+
+        // Chain tail: mirrors DISPATCH_WITH_FUSION for the switch dispatcher.
+        // Inlined and extended opcodes chain in the computed-goto path and
+        // consume the dispatch step budget 1:1; the fallback must do the same
+        // or step() executes whole programs per call, execute()'s max_steps
+        // accounting drifts, and queued interrupts (SYSCALL/INT) never get
+        // dispatched because the program halts inside a single call.
+        if (!running || cpu.get_pc() >= program.size()) {
+            return;
+        }
+        if (cpu.get_dispatch_step_budget() != 0) {
+            if (cpu.get_dispatch_step_budget() == 1) {
+                cpu.set_dispatch_step_budget(0);
+                cpu.note_dispatch_budget_exhausted();
+                return;
+            }
+            cpu.set_dispatch_step_budget(cpu.get_dispatch_step_budget() - 1);
         }
     }
 }

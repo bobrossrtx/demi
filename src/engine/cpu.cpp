@@ -60,7 +60,7 @@ constexpr uint32_t MAX_GROW_SIZE = 1024 * 1024;
 
 CPU::CPU(size_t memory_size)
     : cpu_mode(CPUMode::MODE_32BIT),
-      registers(TOTAL_REGISTERS, 0), legacy_registers(CPU_LEGACY_REGISTER_COUNT, 0) {
+      registers(TOTAL_REGISTERS, 0), legacy_registers(TOTAL_REGISTERS, 0) {
 
     // G2 mode selection: explicit -x86/-x64 win, then the DBC1 container's
     // mode flag, then the 64-bit default.
@@ -545,7 +545,10 @@ void CPU::execute(const std::vector<uint8_t>& program, uint32_t entry_address, s
 void CPU::print_registers() const {
     std::ostringstream oss;
     oss << "Registers:" << std::endl;
-    for (size_t i = 0; i < legacy_registers.size(); ++i) {
+    // Legacy printout covers R0-R7 only: that is the range sync_legacy_registers
+    // maintains; the extended slots exist so unchecked legacy-array indexing in
+    // opcode handlers stays in bounds, not as a synced view.
+    for (size_t i = 0; i < CPU_LEGACY_REGISTER_COUNT; ++i) {
         oss << "R" << i << "=0x" << std::setw(2) << std::setfill('0') << std::hex << std::uppercase << static_cast<int>(legacy_registers[i]) << " ";
     }
     oss << "SP=0x" << std::setw(3) << std::setfill('0') << std::hex << std::uppercase << get_sp() << " ";

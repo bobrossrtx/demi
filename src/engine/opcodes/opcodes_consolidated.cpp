@@ -1568,7 +1568,8 @@ void handle_outb(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 
         DebugHandler::instance().report(DebugCategory::IO_DEVICE, fmt::format(
             "[PC=0x{:04X}] [OUTB] PC={} port {} <- R{}={}",
-            pc, pc, port, reg, cpu.get_registers()[reg]
+            pc, pc, port, reg,
+            (reg < DemiEngine_Registers::TOTAL_REGISTERS ? cpu.get_registers()[reg] : 0)
         ), DebugLevel::DETAIL);
 
         if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
@@ -1593,7 +1594,8 @@ void handle_out(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 
         DebugHandler::instance().report(DebugCategory::IO_DEVICE, fmt::format(
             "[PC=0x{:04X}] [OUT] PC={} port {} <- R{}={}",
-            pc, pc, port, reg, cpu.get_registers()[reg]
+            pc, pc, port, reg,
+            (reg < DemiEngine_Registers::TOTAL_REGISTERS ? cpu.get_registers()[reg] : 0)
         ), DebugLevel::DETAIL);
 
         if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
@@ -1714,12 +1716,15 @@ void handle_pop_arg(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& progr
     // In standalone context, arg_offset remains 0 (initialized value)
     if (cpu.get_arg_offset() > 0) {
         // Function context: use frame pointer + offset
-        cpu.get_registers()[reg] = cpu.read_mem32(cpu.get_fp() + cpu.get_arg_offset());
+        uint32_t value = cpu.read_mem32(cpu.get_fp() + cpu.get_arg_offset());
+        if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
+            cpu.get_registers()[reg] = value;
+        }
 
         DebugHandler::instance().report(DebugCategory::CPU_STACK, fmt::format(
             "[PC=0x{:04X}] [POP_ARG] Function context: FP={} arg_offset={} addr={} value={}",
             pc, cpu.get_fp(), cpu.get_arg_offset(),
-            (cpu.get_fp() + cpu.get_arg_offset()), cpu.get_registers()[reg]
+            (cpu.get_fp() + cpu.get_arg_offset()), value
         ), DebugLevel::DETAIL);
 
         cpu.set_arg_offset(cpu.get_arg_offset() + 4);
@@ -1824,15 +1829,17 @@ void handle_push_arg(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& prog
         throw CPUException(message);
     }
 
+    const uint32_t pushed = (reg < DemiEngine_Registers::TOTAL_REGISTERS)
+        ? cpu.get_registers()[reg] : 0;
     DebugHandler::instance().report(DebugCategory::CPU_STACK, fmt::format(
         "[PC=0x{:04X}] [PUSH_ARG] SP={} Pushing R{}={}",
-        pc, cpu.get_sp(), static_cast<int>(reg), cpu.get_registers()[reg]
+        pc, cpu.get_sp(), static_cast<int>(reg), pushed
     ), DebugLevel::DETAIL);
 
     uint64_t sp = cpu.get_sp() - 4;
     cpu.set_sp(sp);
     cpu.get_registers()[4] = sp;
-    cpu.write_mem32(sp, cpu.get_registers()[reg]);
+    cpu.write_mem32(sp, pushed);
 
     // Don't set PC - fetch_operand already advanced it
     cpu.print_state("PUSH_ARG");
