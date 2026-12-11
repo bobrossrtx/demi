@@ -200,6 +200,8 @@ public:
 
     // FPU register access (80-bit floating point)
     void get_fpu_register(Register st_reg, uint64_t& mantissa, uint64_t& exponent_sign) const {
+        mantissa = 0;
+        exponent_sign = 0;
         if (RegisterNames::is_fpu(st_reg)) {
             mantissa = get_register(st_reg);
             // Get corresponding metadata part
