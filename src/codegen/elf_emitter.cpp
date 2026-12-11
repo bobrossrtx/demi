@@ -129,47 +129,130 @@ void ELFEmitter::write_phdr(std::vector<uint8_t>& buf, uint32_t flags,
 //
 // Emit a hand-assembled fault handler + rt_sigaction registration for the
 // 64-bit stub. The handler is placed at the end of the code image; a static
-// function records where it landed so the caller can bind it. Handler body
-// (RDI = signum, RSI = siginfo_t*, RDX = ucontext_t*):
-//   lea  rsi, [rip+msg]      ; "demi: native fault, signal N (code 132)\n"
-//   mov  edx, msg_len
-//   mov  edi, 2
-//   mov  eax, 1              ; SYS_write
-//   syscall
-//   mov  edi, 132            ; 128 + SIGSEGV (highest-likelihood fault)
-//   mov  eax, 60             ; SYS_exit
-//   syscall
-// The signal number in the message is fixed per handler instance: the stub
-// registers one copy of this blob per signal with a patched digit byte.
-// Message offsets inside kFaultHandlerTemplate: the printable message starts
-// after the code bytes; the signal digit and the exit-code immediate are the
-// bytes patched per handler copy.
-//   code: lea(7) + mov edx(5) + mov edi(5) + mov eax(5) + syscall(2)
-//       + mov edi exit(5) + mov eax(5) + syscall(2) = 36 bytes
-//   message: "demi: native fault, signal N\n" + NUL = 30 bytes, digit at 27
-static constexpr size_t kHandlerCodeSize = 36;
-static constexpr size_t kMsgDigitOffset  = kHandlerCodeSize + 27;
-static constexpr size_t kExitCodeOffset  = 25;   // imm32 of "mov edi, <exit>"
+// function records where it landed so the caller can bind it.
+//
+// D5: the handler prints the faulting PC and a full integer-register dump.
+// The kernel hands the handler (rdi=signum, rsi=siginfo_t*, rdx=ucontext_t*):
+// uc_mcontext.gregs lives at ucontext+40 (sys/ucontext.h) with rip at
+// gregs[REG_RIP=16] (+168) and the integer registers in gregs[0..15]
+// (r8,r9,r10,r11,r12,r13,r14,r15,rdi,rsi,rbp,rbx,rdx,rax,rcx,rsp).
+//
+// The handler is straight-line code with NO stack usage (a stack-overflow
+// SIGSEGV must not double-fault), staging hex output in a per-blob scratch
+// buffer and issuing one write(2) per dumped value. Syscalls clobber only
+// rax/rcx/r11, so the working set (r15 ucontext, r14 scratch, r13 hex
+// table, rbx offsets cursor, r10 counter, r9 greg offset) survives.
+//
+// Output shape:
+//   demi: native fault, signal N
+//     gregs (rip r8 ... rsp):
+//   <one "0x%016x\n" line per gregs entry, in the dump order above>
+//
+// Shared tables (hex digits, greg offsets) live after the per-signal
+// blobs; their vaddrs are patched as immediates per copy.
 
-// lea rsi,[rip+rel32] sits at blob offset 0 with RIP = 7 after the instruction;
-// the message begins at kHandlerCodeSize, so the displacement is (36 - 7).
-static constexpr uint32_t kMsgLeaRel32 = static_cast<uint32_t>(kHandlerCodeSize - 7);
+// The greg offsets the dump prints, in order (rip first, then the 16 GPRs).
+static constexpr size_t kDumpRegs = 17;
+static constexpr size_t kGregOffset(size_t i) {
+    return 40 + (i == 0 ? 16 * 8 : (i - 1) * 8);
+}
 
-static const uint8_t kFaultHandlerTemplate[] = {
-    0x48, 0x8D, 0x35, 0x00, 0x00, 0x00, 0x00,   // lea rsi, [rip+rel32] (patched)
-    0xBA, 0x1D, 0x00, 0x00, 0x00,               // mov edx, 29 (message length w/o NUL)
-    0xBF, 0x02, 0x00, 0x00, 0x00,               // mov edi, 2
-    0xB8, 0x01, 0x00, 0x00, 0x00,               // mov eax, 1 (SYS_write)
-    0x0F, 0x05,                                 // syscall
-    0xBF, 0x84, 0x00, 0x00, 0x00,               // mov edi, 132 (patched exit)
-    0xB8, 0x3C, 0x00, 0x00, 0x00,               // mov eax, 60 (SYS_exit)
-    0x0F, 0x05,                                 // syscall
-    // message (30 bytes incl. NUL, digit at index 27):
-    // "demi: native fault, signal N\n"
-    0x64, 0x65, 0x6D, 0x69, 0x3A, 0x20, 0x6E, 0x61, 0x74, 0x69, 0x76, 0x65,
-    0x20, 0x66, 0x61, 0x75, 0x6C, 0x74, 0x2C, 0x20, 0x73, 0x69, 0x67, 0x6E,
-    0x61, 0x6C, 0x20, 0x35, 0x0A, 0x00,
-};
+// Prefix message (29 chars incl newline, the signal digit at index 27)
+// followed by the dump label (77 chars incl newline) in the same write.
+static constexpr char kFaultPrefix[] = "demi: native fault, signal N\n";
+static constexpr size_t kFaultPrefixLen = 29;
+static constexpr size_t kFaultDigitOff = 27;
+static constexpr char kGregsLabel[] =
+    "  gregs (rip r8 r9 r10 r11 r12 r13 r14 r15 rdi rsi rbp rbx rdx rax rcx rsp):\n";
+static constexpr size_t kGregsLabelLen = 77;
+static constexpr size_t kFaultMsgLen = kFaultPrefixLen + kGregsLabelLen;  // 106, no NULs
+
+// D5 blob-area layout arithmetic: total bytes of [5 blobs][hex digits][greg
+// offsets][dump label] (the rt_sigreturn trampoline follows, not part of
+// this sum). Used to place the shared tables before any bytes exist.
+static uint64_t area_base_size(size_t blobs, size_t blob_size, size_t hexdigits,
+                               size_t offsets_table, size_t labels) {
+    return blobs * blob_size + hexdigits + offsets_table + labels;
+}
+
+// Build one handler blob's CODE (no prefix/scratch/tables). The vaddr
+// immediates are patched by the caller with the final blob-area layout.
+// Instruction lengths are fixed, so the code size is vaddr-independent.
+static std::vector<uint8_t> build_fault_handler_code(
+    uint64_t scratch_vaddr, uint64_t hexdigits_vaddr,
+    uint64_t offsets_vaddr, uint32_t signum) {
+    std::vector<uint8_t> c;
+    auto push = [&](std::initializer_list<uint8_t> b) {
+        c.insert(c.end(), b.begin(), b.end());
+    };
+    auto push32 = [&](uint32_t v) {
+        for (int i = 0; i < 4; ++i) c.push_back((v >> (i * 8)) & 0xFF);
+    };
+    auto push64 = [&](uint64_t v) {
+        for (int i = 0; i < 8; ++i) c.push_back((v >> (i * 8)) & 0xFF);
+    };
+    auto jnz8 = [&](size_t target) {
+        // rel8 back-jump to `target`; caller emits at the loop end
+        c.push_back(0x75);
+        c.push_back(static_cast<uint8_t>(static_cast<long>(target) -
+                                         static_cast<long>(c.size() + 1)));
+    };
+
+    // mov r15, rdx (ucontext): opcode 8B copies rm->reg, so r15 = the reg
+    // field (111 + REX.R) and rdx = the rm field: 4C, ModRM 11 111 010.
+    push({0x4C, 0x8B, 0xFA});
+    // write(2, prefix, 28): the prefix lives right after this code; the
+    // lea rel32 is patched once the code length is known.
+    const size_t prefix_lea = c.size();
+    push({0x48, 0x8D, 0x35, 0, 0, 0, 0});       // lea rsi, [rip+rel32]
+    push({0xBA}); push32(static_cast<uint32_t>(kFaultMsgLen));  // mov edx, len
+    push({0xBF, 0x02, 0, 0, 0});                // mov edi, 2
+    push({0xB8, 0x01, 0, 0, 0});                // mov eax, 1 (SYS_write)
+    push({0x0F, 0x05});                         // syscall
+    // working set
+    push({0x49, 0xBE}); push64(scratch_vaddr);  // mov r14, scratch
+    push({0x49, 0xBD}); push64(hexdigits_vaddr);  // mov r13, hex digits
+    push({0x48, 0xBB}); push64(offsets_vaddr);  // mov rbx, greg offsets
+    push({0x41, 0xBA, kDumpRegs, 0, 0, 0});     // mov r10d, 17
+    // gregloop: r9 = next greg offset, print "0x%016x\n" from [r15+r9]
+    const size_t gregloop = c.size();
+    push({0x4C, 0x8B, 0x0B});                   // mov r9, [rbx]
+    push({0x48, 0x83, 0xC3, 0x08});             // add rbx, 8
+    push({0x4C, 0x89, 0xF7});                   // mov rdi, r14
+    push({0x66, 0xC7, 0x07, 0x30, 0x78});       // mov word [rdi], "0x"
+    push({0x48, 0x83, 0xC7, 0x02});             // add rdi, 2
+    // [r15+r9*1] needs mod=01 + disp8=0: SIB base=101 with mod=00 would
+    // mean "no base, disp32", and SIB base bits 101 name r13 (with
+    // REX.B) -- r15 is base bits 111: SIB = 00 001 111 = 0x0F.
+    push({0x4B, 0x8B, 0x44, 0x0F, 0x00});       // mov rax, [r15+r9*1]
+    push({0xB9, 16, 0, 0, 0});                  // mov ecx, 16
+    const size_t hexloop = c.size();
+    push({0x48, 0xC1, 0xC0, 0x04});             // rol rax, 4
+    push({0x89, 0xC2});                         // mov edx, eax
+    push({0x83, 0xE2, 0x0F});                   // and edx, 15
+    // [r13+rdx*1] needs mod=01 + disp8=0: SIB base=101 with mod=00 means
+    // "no base, disp32" and drops the r13 base register.
+    push({0x41, 0x8A, 0x54, 0x15, 0x00});       // mov dl, [r13+rdx*1]
+    push({0x88, 0x17});                         // mov [rdi], dl
+    push({0x48, 0xFF, 0xC7});                   // inc rdi
+    push({0xFF, 0xC9});                         // dec ecx
+    jnz8(hexloop);                              // jnz hexloop
+    push({0xC6, 0x07, 0x0A});                   // mov byte [rdi], '\n'
+    push({0x48, 0xFF, 0xC7});                   // inc rdi
+    push({0x4C, 0x89, 0xF6});                   // mov rsi, r14
+    push({0x48, 0x89, 0xFA});                   // mov rdx, rdi
+    push({0x48, 0x29, 0xF2});                   // sub rdx, rsi
+    push({0xBF, 0x02, 0, 0, 0});                // mov edi, 2
+    push({0xB8, 0x01, 0, 0, 0});                // mov eax, 1
+    push({0x0F, 0x05});                         // syscall
+    push({0x41, 0xFF, 0xCA});                   // dec r10d
+    jnz8(gregloop);                             // jnz gregloop
+    // exit(128 + signum)
+    push({0xBF}); push32(128 + signum);         // mov edi, exit code
+    push({0xB8, 0x3C, 0, 0, 0});                // mov eax, 60 (SYS_exit)
+    push({0x0F, 0x05});                         // syscall
+    return c;
+}
 
 // Register a handler for `signum` using rt_sigaction with SA_SIGINFO |
 // SA_RESTORER; `handler_vaddr` is the absolute address of the handler blob
@@ -399,22 +482,57 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
     std::vector<uint8_t> reg_code;
     std::vector<uint64_t> handler_vaddrs;
     auto build_blob_area = [&](uint64_t base_vaddr, std::vector<uint64_t>& out_vaddrs) {
+        // D5 layout: 5 blobs of [handler code][prefix+label][scratch], then
+        // the shared dump tables (hex digits, greg offsets). Every element
+        // has a vaddr-independent size, so the whole layout is computable
+        // before any bytes are built.
+        std::vector<uint8_t> probe = build_fault_handler_code(0, 0, 0, 11);
+        const size_t hcode = probe.size();
+        constexpr size_t kScratchSize = 512;
+        const size_t blob_size = hcode + kFaultMsgLen + kScratchSize;
+        const size_t nregs = kDumpRegs;
+        const uint64_t hexdigits_vaddr = base_vaddr + blob_size * 5;
+        const uint64_t offsets_vaddr = hexdigits_vaddr + 16;
+        const size_t labels_len = std::strlen(kGregsLabel);
+        
+
         std::vector<uint8_t> area;
         for (const auto& fault : kFaults) {
             out_vaddrs.push_back(base_vaddr + area.size());
-            const size_t blob_start = area.size();
-            area.insert(area.end(), kFaultHandlerTemplate,
-                        kFaultHandlerTemplate + sizeof(kFaultHandlerTemplate));
-            for (int i = 0; i < 4; i++) {
-                area[blob_start + 3 + i] = (kMsgLeaRel32 >> (i * 8)) & 0xFF;
+            const uint64_t blob_vaddr = base_vaddr + area.size();
+            const uint64_t scratch_vaddr = blob_vaddr + hcode + kFaultMsgLen;
+            std::vector<uint8_t> code = build_fault_handler_code(
+                scratch_vaddr, hexdigits_vaddr, offsets_vaddr, fault.signum);
+            
+            // patch the prefix write's lea rsi,[rip+rel32]: the message
+            // starts at code_len, the lea ends at offset 3+3+4=10, so
+            // rel32 = code_len - (lea_pos + 7) = code_len - 10.
+            {
+                const size_t lea_pos = 3;  // after "mov r15, rdx"
+                for (int i = 0; i < 4; ++i) {
+                    code[lea_pos + 3 + i] =
+                        static_cast<uint8_t>(((hcode - (lea_pos + 7)) >> (8 * i)) & 0xFF);
+                }
             }
-            area[blob_start + kMsgDigitOffset] = fault.digit;
-            area[blob_start + kExitCodeOffset + 0] = fault.exit_code & 0xFF;
-            area[blob_start + kExitCodeOffset + 1] = (fault.exit_code >> 8) & 0xFF;
-            area[blob_start + kExitCodeOffset + 2] = (fault.exit_code >> 16) & 0xFF;
-            area[blob_start + kExitCodeOffset + 3] = (fault.exit_code >> 24) & 0xFF;
+            area.insert(area.end(), code.begin(), code.end());
+            // prefix: "demi: native fault, signal N\n" + dump label, digit patched
+            const size_t prefix_start = area.size();
+            area.insert(area.end(), kFaultPrefix, kFaultPrefix + kFaultPrefixLen);
+            area.insert(area.end(), kGregsLabel, kGregsLabel + kGregsLabelLen);
+            area[prefix_start + kFaultDigitOff] = fault.digit;
+            // scratch (zeroed; the handler overwrites it per dump)
+            area.resize(area.size() + kScratchSize, 0);
         }
-        // rt_sigreturn trampoline after the blobs (SA_RESTORER target; the
+        // hex digits "0123456789abcdef"
+        for (uint8_t d = 0; d < 16; ++d) {
+            area.push_back(d < 10 ? ('0' + d) : ('a' + d - 10));
+        }
+        // greg offsets: rip first, then the 16 GPRs (uc_mcontext at +40)
+        for (size_t i = 0; i < nregs; ++i) {
+            const uint64_t off = 40 + (i == 0 ? 16 * 8 : (i - 1) * 8);
+            for (int b = 0; b < 8; ++b) area.push_back((off >> (8 * b)) & 0xFF);
+        }
+        // rt_sigreturn trampoline after the tables (SA_RESTORER target; the
         // handlers exit directly and never return through it, but the kernel
         // validates sa_restorer on registration).
         const uint64_t restorer_vaddr = base_vaddr + area.size();
@@ -435,9 +553,13 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
     // [call(5)][exit path(9)][compiled code]. The call + exit bytes (14)
     // are emitted below, after the registration.
     handler_vaddrs.clear();
-    constexpr size_t kCallAndExitSize = 1 + 5 + 2 + 5 + 2;  // push rsi + call + xor edi + mov eax + syscall
+    // Between the stub prefix and the blob area: push rsi(1) + reg_code +
+    // pop rsi(1) + call rel32(5) + xor edi(2) + mov eax(5) + syscall(2).
+    // (The push/pop pair preserves the VM base across the registrations.)
+    constexpr size_t kCallAndExitSize = 1 + 1 + 5 + 2 + 5 + 2;
     const uint64_t blob_base = stub_vaddr + stub.size() + reg_size +
                                kCallAndExitSize + compiled_code_size_;
+    
     crash_blob_area_ = build_blob_area(blob_base, handler_vaddrs);
 
     // Restore RSI = VM memory base: emit_rt_sigaction reuses RSI as the
@@ -572,6 +694,7 @@ std::vector<uint8_t> ELFEmitter::generate_executable(
     // its blob area LAST with the final layout — see build_start_stub's
     // two-pass sizing using compiled_code_size_.
     if (!crash_blob_area_.empty()) {
+        
         elf.insert(elf.end(), crash_blob_area_.begin(), crash_blob_area_.end());
     }
 
@@ -579,6 +702,13 @@ std::vector<uint8_t> ELFEmitter::generate_executable(
     // strings on section-less images).
     elf.insert(elf.end(), reinterpret_cast<const uint8_t*>(DEMI_COMMENT),
                reinterpret_cast<const uint8_t*>(DEMI_COMMENT) + std::strlen(DEMI_COMMENT) + 1);
+
+    // The crash-handler blob and .comment extend past the p_filesz computed
+    // up front (which covered only the stub + code). The handler READS its
+    // own tables and WRITES its scratch buffer, so the tail must be mapped:
+    // grow the segment to the real end of file.
+    le64(&elf[ELF_EH_SIZE + 32], elf.size());  // p_filesz
+    le64(&elf[ELF_EH_SIZE + 40], elf.size());  // p_memsz
 
     // ---- Dynamic linking tail (only when undefined extern symbols exist)
     // Appends .interp/.dynstr/.dynsym/.hash/.rela.plt/.got.plt/.plt/

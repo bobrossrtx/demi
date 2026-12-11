@@ -579,9 +579,22 @@ is broken at the last mile:
 - [ ] 🟡 **D4. No .eh_frame / CFI** -- backtraces rely on frame-pointer
       heuristics (prologues push rbp -- verified in disassembly). Emit
       minimal CFI or document FP-only unwinding.
-- [ ] 🟡 **D5. Crash stub lacks state** -- native fault handler prints
-      "demi: native fault, signal N" with a fixed digit
-      (elf_emitter.cpp:133-145); add faulting PC + a register dump.
+- [x] ✅ **D5. Crash stub lacks state** -- RESOLVED 2026-12-11. The
+      hand-assembled fault handler now prints the full integer-register
+      dump (rip first, then r8-r15/rdi/rsi/rbp/rbx/rdx/rax/rcx/rsp in
+      ucontext gregs order) read from the ucontext the kernel hands the
+      SA_SIGINFO handler, plus the signal-specific message and exit code
+      as before. The handler is straight-line code with no stack usage
+      (safe on stack-overflow faults), staging hex output in a per-blob
+      scratch buffer; shared hex-digit/offset tables live after the five
+      blobs. Dumped rip symbolizes against the G9 debug companion
+      (`demi_main + N` via gdb). ALSO FIXED en route: the crash blob was
+      never mapped -- p_filesz covered only stub+code, so the handler's
+      reads/writes of its own tables hit unmapped memory (the old handler
+      silently EFAULT'd on its message write and exited 139 with no
+      output; the "silent 139" was this bug), and the blob_base
+      arithmetic missed the push/pop rsi pair around the rt_sigaction
+      registrations (handler vaddrs one byte early).
 - [ ] 🟡 **D6. PT_DYNAMIC/section mismatch** -- readelf errors "no .dynamic
       section in the dynamic segment" on Demi native binaries; GDB tolerates
       it, other tooling may not. Align program headers and section headers.
