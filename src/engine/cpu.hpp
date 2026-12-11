@@ -583,6 +583,12 @@ public:
     void set_allow_ioctl(bool v) { allow_ioctl_ = v; }
     bool allow_ioctl() const { return allow_ioctl_; }
 
+    // R1: fork/execve/waitpid pass through to the host, so they are gated
+    // in ALL modes (SC-005 pattern, like the ioctl gate) -- not just when
+    // the sandbox dispatcher is attached. Default off.
+    void set_allow_exec(bool v) { allow_exec_ = v; }
+    bool allow_exec() const { return allow_exec_; }
+
     uint64_t get_executed_instructions() const { return executed_instructions_; }
     void reset_executed_instructions() { executed_instructions_ = 0; }
 
@@ -635,6 +641,7 @@ private:
     std::shared_ptr<vhw::TimerDevice> timer_device_;
     vhw::GfxDevice* gfx_device_ = nullptr;  // not owned; registered in init.cpp
     bool allow_ioctl_ = false;  // SC-005: raw ioctl gate (all modes)
+    bool allow_exec_ = false;   // R1: fork/execve/waitpid host passthrough gate (all modes)
 
     // Heap bump allocator pointer (64-bit; starts after code+stack at 0x10000)
     uint64_t heap_ptr_ = 0x10000;

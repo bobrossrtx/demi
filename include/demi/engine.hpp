@@ -14,6 +14,10 @@ struct Config {
     std::string virtual_disk_path;   // if set, file I/O routes through this .vfs container
     uint64_t max_execution_ticks = 0;
     size_t memory_size = 1024 * 1024 * 16;
+    // R1: fork/execve/waitpid pass through to the host, so they are gated
+    // in ALL modes (sandboxed or not). Default off -- untrusted guests can
+    // neither fork nor replace the process image.
+    bool allow_exec = false;
 };
 
 class Engine {

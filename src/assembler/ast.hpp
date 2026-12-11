@@ -96,8 +96,8 @@ public:
 class BinaryExpression : public Expression {
 public:
     std::unique_ptr<Expression> left;
-    std::unique_ptr<Expression> right;
     char op;  // '+', '-', '*', '/'
+    std::unique_ptr<Expression> right;
 
     BinaryExpression(std::unique_ptr<Expression> l, char o, std::unique_ptr<Expression> r, size_t ln = 0, size_t col = 0)
         : Expression(ASTNodeType::EXPRESSION, ln, col), left(std::move(l)), op(o), right(std::move(r)) {}

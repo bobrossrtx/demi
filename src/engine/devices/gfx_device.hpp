@@ -17,6 +17,7 @@
 // dispatcher off, among others). Pop them on scope exit; this header must be
 // included LAST or after anything that pins those macros itself.
 #pragma push_macro("__has_feature")
+#pragma GCC diagnostic ignored "-Wbuiltin-macro-redefined"
 #undef __has_feature
 #endif
 
@@ -170,6 +171,7 @@ private:
 // Restore macros clobbered by Xlib.h (see the include note above).
 #ifdef DEMI_HAVE_X11
 #pragma pop_macro("__has_feature")
+#pragma GCC diagnostic pop
 #endif
 };
 

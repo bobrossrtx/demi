@@ -13,21 +13,20 @@ class CPU;
 // threaded dispatcher used; it must stay in this header because
 // cpu.cpp includes it before X11 headers (Xlib.h defines __has_feature(x)
 // to 0, which would otherwise disable the computed-goto dispatcher).
+// Note: GCC 14+ defines __has_feature (Clang compatibility), so the ASan
+// probe must never be gated on the macro's existence — check __clang__
+// and __SANITIZE_ADDRESS__ first.
 #ifndef USE_THREADED_CODE
 #if defined(__SANITIZE_ADDRESS__)
     #define USE_THREADED_CODE 0  // AddressSanitizer detected (GCC) - use fallback
-#elif defined(__has_feature)
-    #if __has_feature(address_sanitizer)
+#elif defined(__clang__)
+    #if defined(__has_feature) && __has_feature(address_sanitizer)
         #define USE_THREADED_CODE 0  // AddressSanitizer detected (Clang) - use fallback
-    #elif defined(__clang__)
-        #define USE_THREADED_CODE 1  // Clang with computed goto support
     #else
-        #define USE_THREADED_CODE 0  // Fallback for unknown compiler
+        #define USE_THREADED_CODE 1  // Clang with computed goto support
     #endif
 #elif defined(__GNUC__) && (__GNUC__ > 2 || (__GNUC__ == 2 && __GNUC_MINOR__ >= 95))
     #define USE_THREADED_CODE 1  // GCC with computed goto support
-#elif defined(__clang__)
-    #define USE_THREADED_CODE 1  // Clang also supports computed goto
 #else
     #define USE_THREADED_CODE 0  // Fallback to switch-case for other compilers
 #endif

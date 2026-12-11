@@ -19,4 +19,4 @@ jobs:
       - name: Building Demi Engine
         run: make
       - name: Running Tests
-        run: make test
+        run: stdbuf -oL -eL make test
