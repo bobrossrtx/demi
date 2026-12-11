@@ -78,7 +78,8 @@ def main() -> int:
     meta = (f"Measured {date} on {cpu}, {gcc}, median of {runs} timed runs "
             f"per binary; whole-process times minus each toolchain's "
             f"empty-binary floor (C {floors['c']} ms, Demi native "
-            f"{floors['demi_native']} ms).")
+            f"{floors['demi_native']} ms). VM times are measured in-process "
+            f"by the release engine's -bd executor ({data.get('engine', 'demi-engine-release')}).")
 
     gate_note = ""
     if gated:
@@ -89,10 +90,11 @@ def main() -> int:
     rows = []
     for name, r in kernels.items():
         gate = " \\*" if r.get("floor_gated") else ""
+        nc = f"{r['native_vs_c']}x" if r.get("native_vs_c") is not None else "n/a"
         rows.append(f"| {name} | {r['vm_ms_median']:.2f} ms | "
                     f"{r['native_s_corrected_ms']:.2f} ms | "
                     f"{r['c_s_corrected_ms']:.2f} ms | "
-                    f"{r['vm_vs_native']}x | {r['native_vs_c']}x{gate} |")
+                    f"{r['vm_vs_native']}x | {nc}{gate} |")
     table = "\n".join(
         ["| kernel | VM | native | C (gcc -O2) | VM/native | native/C |",
          "|---|---:|---:|---:|---:|---:|"] + rows)
@@ -115,10 +117,11 @@ def main() -> int:
     brows = []
     for name, r in kernels.items():
         gate = " \\*" if r.get("floor_gated") else ""
+        nc = f"{r['native_vs_c']}x" if r.get("native_vs_c") is not None else "n/a"
         brows.append(f"| {name} | {r['vm_ms_median']:.2f} | "
                      f"{r['native_s_corrected_ms']:.2f} | "
                      f"{r['c_s_corrected_ms']:.2f} | "
-                     f"{r['vm_vs_native']}x | {r['native_vs_c']}x{gate} |")
+                     f"{r['vm_vs_native']}x | {nc}{gate} |")
     btable = "\n".join(
         ["| kernel        |   VM ms | native ms | C ms | VM/native | native/C |",
          "|---------------|--------:|----------:|-----:|----------:|---------:|"] + brows)

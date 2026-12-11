@@ -13,22 +13,22 @@ One toolchain binary runs Demi programs two ways: interpreted on a VM with 138 r
 ## Measured performance
 
 <!-- benchmarks:generated:start -->
-Native compilation runs the same Demi source **1574-2999x faster than the VM** and within **6.03-97.42x of gcc -O2** on identical algorithms (floor-corrected kernel times; 6 of 8 kernels above the floor gate). Output is verified identical across VM, native, and a C baseline for every kernel - `benchmarks/run_comparison.py` fails the run on any mismatch.
+Native compilation runs the same Demi source **350-693x faster than the VM** and within **5.93-97.91x of gcc -O2** on identical algorithms (floor-corrected kernel times; 6 of 8 kernels above the floor gate). Output is verified identical across VM, native, and a C baseline for every kernel - `benchmarks/run_comparison.py` fails the run on any mismatch.
 
 | kernel | VM | native | C (gcc -O2) | VM/native | native/C |
 |---|---:|---:|---:|---:|---:|
-| alg_fib_rec | 8670.81 ms | 5.20 ms | 0.22 ms | 1667.0x | 23.24x |
-| alg_matrix | 3831.31 ms | 2.34 ms | 0.02 ms | 1637.5x | 97.42x |
-| alg_mandel_int | 9192.59 ms | 3.06 ms | 0.41 ms | 2999.0x | 7.4x |
-| alg_sort_bubble | 6392.35 ms | 4.44 ms | 0.00 ms | 1438.7x | 1055.18x \* |
-| alg_primes | 4961.18 ms | 2.97 ms | 0.49 ms | 1669.8x | 6.03x |
-| alg_collatz | 10966.59 ms | 6.97 ms | 0.93 ms | 1574.0x | 7.52x |
-| lang_while | 6535.28 ms | 2.76 ms | 0.00 ms | 2364.4x | 136527.96x \* |
-| lang_calls | 9651.80 ms | 5.83 ms | 0.07 ms | 1654.7x | 86.6x |
+| alg_fib_rec | 1861.41 ms | 5.31 ms | 0.23 ms | 350.5x | 23.55x |
+| alg_matrix | 844.03 ms | 2.37 ms | 0.02 ms | 356.8x | 97.91x |
+| alg_mandel_int | 2124.17 ms | 3.06 ms | 0.42 ms | 693.0x | 7.33x |
+| alg_sort_bubble | 1442.80 ms | 4.36 ms | 0.00 ms | 331.3x | 1035.56x \* |
+| alg_primes | 1177.82 ms | 2.98 ms | 0.50 ms | 394.9x | 5.93x |
+| alg_collatz | 2477.53 ms | 6.99 ms | 0.94 ms | 354.6x | 7.46x |
+| lang_while | 1530.34 ms | 2.81 ms | 0.00 ms | 544.4x | n/a \* |
+| lang_calls | 2216.23 ms | 5.90 ms | 0.07 ms | 375.8x | 86.28x |
 
 \* floor-gated: whole-process time within 5x of the toolchain's empty-binary startup; the ratio is not provable at this kernel size.
 
-Measured 2026-12-10 on Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz, gcc 13.3.0, median of 7 timed runs per binary; whole-process times minus each toolchain's empty-binary floor (C 0.478 ms, Demi native 0.508 ms). Methodology and reproducible results: [benchmarks/README.md](benchmarks/README.md).
+Measured 2026-12-11 on Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz, gcc 13.3.0, median of 7 timed runs per binary; whole-process times minus each toolchain's empty-binary floor (C 0.484 ms, Demi native 0.51 ms). VM times are measured in-process by the release engine's -bd executor (demi-engine-release). Methodology and reproducible results: [benchmarks/README.md](benchmarks/README.md).
 <!-- benchmarks:generated:end -->
 
 ## Quick Start
@@ -65,7 +65,6 @@ make test
 # Compile a Demi program to a standalone native executable
 ./bin/demi-engine-debug -A examples/demi/fib.dem -o fib
 ./fib
-```
 ```
 
 ### A taste of the language

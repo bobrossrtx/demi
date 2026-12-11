@@ -42,7 +42,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-ENGINE = REPO / "bin" / "demi-engine-debug"
+# The VM column must be measured on the RELEASE build: the debug engine
+# (-O0, full bounds validation, debug hooks) runs the same bytecode ~4x
+# slower, which used to inflate the VM/native headline by that factor.
+ENGINE = REPO / "bin" / "demi-engine-release"
 KERNELS_DIR = REPO / "benchmarks" / "demi"
 BASELINE_DIR = REPO / "benchmarks" / "baseline"
 RESULTS_DIR = REPO / "benchmarks" / "results"
@@ -169,14 +172,16 @@ def main() -> int:
     args = ap.parse_args()
 
     if not ENGINE.exists():
-        print(f"engine not found: {ENGINE}", file=sys.stderr)
+        print(f"release engine not found: {ENGINE}", file=sys.stderr)
+        print("build it first: make release", file=sys.stderr)
         return 1
     if shutil.which("gcc") is None:
         print("gcc not found (needed for the C baseline)", file=sys.stderr)
         return 1
 
     tmp = Path(tempfile.mkdtemp(prefix="demi_bench_"))
-    results = {"machine": machine_info(), "runs": args.runs, "kernels": {}}
+    results = {"machine": machine_info(), "engine": ENGINE.name,
+               "runs": args.runs, "kernels": {}}
     rows = []
 
     try:
