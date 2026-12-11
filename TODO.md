@@ -290,6 +290,10 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
 - [x] ✅ **SC-004: sys_open rejects unsupported flag bits with -EINVAL**
   instead of silent masking (cpu.cpp:1287-1299); vdisk path supports the
   full flag set.
+- [x] ✅ **R1: fork/execve/waitpid host passthrough gated in ALL modes**
+      (2026-12-11, SC-005 pattern) -- default off; `-allow-exec` /
+      `set_allow_exec` / `Config::allow_exec` opts in. Non-sandboxed
+      guests can no longer fork or replace the process image unimpeded.
 - [x] ✅ **Guest fd passthrough for read/write** -- G5, DONE 2026-12-10.
       One shared fd classification (CPU::classify_guest_fd +
       guest_fd_operation_allowed, cpu.hpp) now governs EVERY fd-taking
