@@ -43,12 +43,14 @@ jobs:
       - name: Run assembly tests
         id: asm
         run: |
-          OUTPUT=$(./bin/demi-engine-debug -atq 2>&1)
+          OUTPUT=$(./bin/demi-engine-debug -at 2>&1)
           echo "$OUTPUT"
-          # Summary line format: "Assembly Tests: N passed / M"
+          # Summary: "Assembly Tests: N passed / M"; skips listed separately
+          # as "⊘ N test(s) skipped:" (skips are not failures)
           PASSED=$(echo "$OUTPUT" | grep -oP 'Assembly Tests:\s+\K\d+(?= passed)' || echo 0)
           TOTAL=$(echo "$OUTPUT" | grep -oP 'Assembly Tests:\s+\d+ passed / \K\d+' || echo 0)
-          FAILED=$((TOTAL - PASSED))
+          SKIPPED=$(echo "$OUTPUT" | grep -oP '\K\d+(?= test\(s\) skipped)' || echo 0)
+          FAILED=$((TOTAL - PASSED - SKIPPED))
           echo "asm_total=$TOTAL" >> $GITHUB_OUTPUT
           echo "asm_passed=$PASSED" >> $GITHUB_OUTPUT
           echo "asm_failed=$FAILED" >> $GITHUB_OUTPUT
