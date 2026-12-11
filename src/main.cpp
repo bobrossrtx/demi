@@ -2431,13 +2431,59 @@ public:
             CodeGen::ELFEmitter elf_emitter;
             elf_emitter.set_vm_memory_size(resolve_memory_size());
             std::vector<uint8_t> elf_data;
+            // D3: per-function symbols for the .symtab — assembler labels
+            // (bytecode offsets) mapped to native offsets by the compiler.
+            std::vector<std::pair<uint64_t, std::string>> function_symbols;
+            if (Config::debug_info) {
+                const auto& native_entries = compiler.function_native_entries();
+                const auto& syms = assembler.get_symbols();
+                for (const auto& [bc_pos, nat_off] : native_entries) {
+                    for (const auto& [name, sym] : syms) {
+                        if (sym.defined && sym.address == bc_pos) {
+                            function_symbols.push_back({nat_off, name});
+                            break;
+                        }
+                    }
+                }
+            }
             if (is_64bit) {
                 elf_data = elf_emitter.generate_executable(native_code, "_start",
                     Config::debug_info, Config::assembly_file,
                     Config::debug_info ? &compiler.get_line_entries() : nullptr,
-                    compiler.rodata_used() ? compiler.rodata_min_size() : 0);
+                    compiler.rodata_used() ? compiler.rodata_min_size() : 0,
+                    compiler.undefined_sites(),
+                    Config::debug_info ? &function_symbols : nullptr);
             } else {
                 elf_data = elf_emitter.generate_executable_32(native_code);
+            }
+
+            // G9: with -g, write the split pair — `out` (stripped, with a
+            // .gnu_debuglink naming the companion) and `out.debug` (symtab +
+            // DWARF + section headers). Code bytes are identical; only the
+            // section tail differs. This is a debug-INFO split: the native
+            // codegen has no optimization levels.
+            if (is_64bit && Config::debug_info) {
+                const std::string debug_path = output_name + ".debug";
+                const std::string debug_name = fs::path(output_name).filename().string() + ".debug";
+                const std::vector<uint8_t> stripped =
+                    elf_emitter.build_stripped_with_debuglink(elf_data, debug_name);
+                if (!elf_emitter.write_to_file(elf_data, debug_path) ||
+                    !elf_emitter.write_to_file(stripped, output_name)) {
+                    std::cerr << "Error: failed to write " << output_name
+                              << " / " << debug_path << std::endl;
+                    return;
+                }
+                fs::permissions(output_name, fs::perms::owner_exec |
+                                 fs::perms::group_exec | fs::perms::others_exec,
+                                fs::perm_options::add);
+                std::cout << "Successfully compiled to executable: " << output_name
+                          << " (debug info in " << debug_path << ")" << std::endl;
+                std::string run_path = output_name;
+                if (run_path.substr(0, 2) != "./") {
+                    run_path = "./" + run_path;
+                }
+                std::cout << "You can run it with: " << run_path << std::endl;
+                return;
             }
 
             if (should_print_compile_details()) {

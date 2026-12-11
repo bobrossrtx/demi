@@ -25,6 +25,9 @@ public:
     // compiled_code: native x86-64 machine code (from DISAToX86Compiler)
     // entry_name: entry point symbol name (default: _start)
     // rodata_size: bytes appended after the code belonging to .rodata
+    // function_symbols: optional per-function symbols as (native offset
+    //   within compiled_code, name), emitted as FUNC symbols into .symtab
+    //   when debug info is requested (D3)
     // Returns the complete ELF binary data ready to write to a file
     std::vector<uint8_t> generate_executable(
         const std::vector<uint8_t>& compiled_code,
@@ -33,7 +36,17 @@ public:
         const std::string& source_file = "",
         const std::vector<std::pair<uint64_t, uint32_t>>* line_entries = nullptr,
         size_t rodata_size = 0,
-        const std::vector<std::pair<uint64_t, std::string>>& undefined_sites = {});
+        const std::vector<std::pair<uint64_t, std::string>>& undefined_sites = {},
+        const std::vector<std::pair<uint64_t, std::string>>* function_symbols = nullptr);
+
+    // G9: stripped companion of a -g image. Removes .symtab, its .strtab,
+    // and the .debug_* sections; keeps .text/.rodata/.comment/.shstrtab and
+    // any dynamic-linking tail intact; appends a .gnu_debuglink section
+    // naming `debug_filename` whose payload carries the CRC32 of the debug
+    // image (objcopy convention) so `gdb ./out` auto-loads ./out.debug.
+    std::vector<uint8_t> build_stripped_with_debuglink(
+        const std::vector<uint8_t>& debug_elf,
+        const std::string& debug_filename);
 
     // Write the generated ELF to a file
     bool write_to_file(const std::vector<uint8_t>& elf_data,
@@ -78,7 +91,8 @@ private:
         uint64_t code_start, size_t stub_size, size_t code_size,
         const std::string& source_file,
         const std::vector<std::pair<uint64_t, uint32_t>>* line_entries,
-        size_t rodata_size = 0, size_t comment_size = 0);
+        size_t rodata_size, size_t comment_size,
+        const std::vector<std::pair<uint64_t, std::string>>* function_symbols = nullptr);
 };
 
 } // namespace CodeGen

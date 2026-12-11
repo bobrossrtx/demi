@@ -480,7 +480,8 @@ std::vector<uint8_t> ELFEmitter::generate_executable(
     const std::string& source_file,
     const std::vector<std::pair<uint64_t, uint32_t>>* line_entries,
     size_t rodata_size,
-    const std::vector<std::pair<uint64_t, std::string>>& undefined_sites)
+    const std::vector<std::pair<uint64_t, std::string>>& undefined_sites,
+    const std::vector<std::pair<uint64_t, std::string>>* function_symbols)
 {
     // Build the _start stub (crash-handler vaddrs need the compiled size)
     compiled_code_size_ = compiled_code.size();
@@ -825,7 +826,7 @@ std::vector<uint8_t> ELFEmitter::generate_executable(
 
     // If debug info requested, append ELF section headers with DWARF stubs
     if (include_debug_info) {
-        add_debug_sections(elf, code_start, stub_size, compiled_code.size(), source_file, line_entries, rodata_size, std::strlen(DEMI_COMMENT) + 1);
+        add_debug_sections(elf, code_start, stub_size, compiled_code.size(), source_file, line_entries, rodata_size, std::strlen(DEMI_COMMENT) + 1, function_symbols);
         // Fix PT_LOAD filesz/memsz to cover the appended sections
         le64(&elf[ELF_EH_SIZE + 32], elf.size());  // p_filesz
         le64(&elf[ELF_EH_SIZE + 40], elf.size());  // p_memsz
@@ -838,28 +839,32 @@ void ELFEmitter::add_debug_sections(std::vector<uint8_t>& elf,
     uint64_t code_start, size_t stub_size, size_t code_size,
     const std::string& source_file,
     const std::vector<std::pair<uint64_t, uint32_t>>* line_entries,
-    size_t rodata_size, size_t comment_size)
+    size_t rodata_size, size_t comment_size,
+    const std::vector<std::pair<uint64_t, std::string>>* function_symbols)
 {
     auto push32 = [&](uint32_t v) { for(int i=0;i<4;i++) elf.push_back((v>>(i*8))&0xFF); };
     auto push64 = [&](uint64_t v) { for(int i=0;i<8;i++) elf.push_back((v>>(i*8))&0xFF); };
 
-    // Section name strings
-    const uint8_t shstr_data[] = {
-        0, '.','t','e','x','t',0,
-        '.','s','h','s','t','r','t','a','b',0,
-        '.','s','y','m','t','a','b',0,
-        '.','s','t','r','t','a','b',0,
-        '.','d','e','b','u','g','_','i','n','f','o',0,
-        '.','d','e','b','u','g','_','l','i','n','e',0,
-        '.','d','e','b','u','g','_','a','b','b','r','e','v',0,
-        '.','d','e','b','u','g','_','s','t','r',0,
-        '.','r','o','d','a','t','a',0,
-        '.','c','o','m','m','e','n','t',0,
+    // Section name string table, built programmatically so the name offsets
+    // can never drift (D1: the hand-written offsets were off by one, which
+    // stripped the leading dot from every section name readelf/gdb saw).
+    std::string shstr(1, '\0');
+    auto add_name = [&](const std::string& n) -> uint32_t {
+        uint32_t off = static_cast<uint32_t>(shstr.size());
+        shstr.insert(shstr.end(), n.begin(), n.end());
+        shstr.push_back('\0');
+        return off;
     };
-    std::string shstr(reinterpret_cast<const char*>(shstr_data), sizeof(shstr_data));
-    uint32_t name_null=0, name_text=1, name_shstrtab=7, name_symtab=18, name_strtab=26;
-    uint32_t name_debug_info=34, name_debug_line=46, name_debug_abbrev=58, name_debug_str=72;
-    uint32_t name_rodata=82, name_comment=90;
+    const uint32_t name_text = add_name(".text");
+    const uint32_t name_shstrtab = add_name(".shstrtab");
+    const uint32_t name_symtab = add_name(".symtab");
+    const uint32_t name_strtab = add_name(".strtab");
+    const uint32_t name_debug_info = add_name(".debug_info");
+    const uint32_t name_debug_line = add_name(".debug_line");
+    const uint32_t name_debug_abbrev = add_name(".debug_abbrev");
+    const uint32_t name_debug_str = add_name(".debug_str");
+    const uint32_t name_rodata = add_name(".rodata");
+    const uint32_t name_comment = add_name(".comment");
 
     uint64_t text_size = stub_size + code_size;
     uint64_t text_offset = code_start;
@@ -895,22 +900,55 @@ void ELFEmitter::add_debug_sections(std::vector<uint8_t>& elf,
     uint64_t debug_abbrev_off = write_dwarf(debug_abbrev_data);
     uint64_t debug_str_off = write_dwarf(debug_str_data);
 
-    // Build minimal .strtab + .symtab so GDB can resolve "_start" by name
-    std::string sym_name = "_start";
+    // Build .strtab + .symtab (D3): one FUNC symbol per function boundary
+    // plus the runtime stub and the compiled program, so GDB can name
+    // frames and break on real functions. `_start` is the ELF entry point
+    // (the runtime stub) — previously it named the compiled code while the
+    // entry pointed at the stub, so `break _start` missed the entry.
     std::vector<uint8_t> strtab = {0};
-    strtab.insert(strtab.end(), sym_name.begin(), sym_name.end());
-    strtab.push_back(0);
+    auto add_sym_name = [&](const std::string& n) -> uint32_t {
+        uint32_t off = static_cast<uint32_t>(strtab.size());
+        strtab.insert(strtab.end(), n.begin(), n.end());
+        strtab.push_back(0);
+        return off;
+    };
+
+    struct SymEntry { uint32_t name; uint8_t info; uint32_t shndx; uint64_t value; uint64_t size; };
+    std::vector<SymEntry> syms;
+
+    const uint64_t stub_vaddr = BASE_ADDR + code_start;
+    const uint64_t main_vaddr = BASE_ADDR + code_start + stub_size;
+    const uint32_t text_shndx = 1;
+    syms.push_back({add_sym_name("_start"), 0x12, text_shndx, stub_vaddr, stub_size});
+    syms.push_back({add_sym_name("demi_main"), 0x12, text_shndx, main_vaddr,
+                    static_cast<uint64_t>(code_size - rodata_size)});
+    if (function_symbols) {
+        // Sizes = distance to the next function (native offset order);
+        // the last one runs to the end of the compiled text.
+        std::vector<std::pair<uint64_t, std::string>> fns = *function_symbols;
+        std::sort(fns.begin(), fns.end());
+        for (size_t i = 0; i < fns.size(); ++i) {
+            const uint64_t start = fns[i].first;
+            const uint64_t end = (i + 1 < fns.size()) ? fns[i + 1].first
+                                                      : (code_size - rodata_size);
+            if (start >= end) continue;
+            syms.push_back({add_sym_name(fns[i].second), 0x12, text_shndx,
+                            main_vaddr + start, end - start});
+        }
+    }
 
     std::vector<uint8_t> symtab;
     auto push32s = [&](uint32_t v) { for(int i=0;i<4;i++) symtab.push_back((v>>(i*8))&0xFF); };
     auto push64s = [&](uint64_t v) { for(int i=0;i<8;i++) symtab.push_back((v>>(i*8))&0xFF); };
     for(int i=0;i<24;i++) symtab.push_back(0);  // NULL entry
-    push32s(1);                                   // st_name = 1 ("_start")
-    symtab.push_back(0x12);                      // STB_GLOBAL | STT_FUNC
-    symtab.push_back(0);
-    symtab.push_back(1); symtab.push_back(0);    // st_shndx = 1
-    push64s(BASE_ADDR + code_start + stub_size); // st_value (compiled code, past stub)
-    push64s(text_size - stub_size);              // st_size (compiled code only)
+    for (const auto& s : syms) {
+        push32s(s.name);                            // st_name
+        symtab.push_back(s.info);                   // STB_GLOBAL | STT_FUNC
+        symtab.push_back(0);                        // st_other
+        symtab.push_back(s.shndx); symtab.push_back(0);  // st_shndx
+        push64s(s.value);                           // st_value
+        push64s(s.size);                            // st_size
+    }
 
     uint64_t symtab_off = elf.size(); elf.insert(elf.end(), symtab.begin(), symtab.end());
     uint64_t strtab_off = elf.size(); elf.insert(elf.end(), strtab.begin(), strtab.end());
@@ -921,7 +959,8 @@ void ELFEmitter::add_debug_sections(std::vector<uint8_t>& elf,
     // the whole code blob. Sizes are 0 for .asm images (no pool).
     uint64_t rodata_off = code_start + stub_size + (code_size - rodata_size);
     uint64_t comment_off = code_start + stub_size + code_size;
-    uint8_t shnum = 11;  // NULL + .text + .shstrtab + .symtab + .strtab + 4 DWARF + .rodata + .comment
+    // NULL + .text + .shstrtab + .symtab + .strtab + 4 DWARF + .rodata + .comment
+    uint8_t shnum = 11;
 
     // Section headers — rewrite: remove old shnum declaration
     uint64_t shdr_start = elf.size();
@@ -975,6 +1014,188 @@ void ELFEmitter::add_debug_sections(std::vector<uint8_t>& elf,
     push32(name_comment); push32(1); push64(0);
     push64(0); push64(comment_off); push64(comment_size);
     push32(0); push32(0); push64(1); push64(0);
+}
+
+// Standard CRC-32 (IEEE 802.3, reflected), the polynomial objcopy's
+// .gnu_debuglink payload uses.
+static uint32_t debuglink_crc32(const uint8_t* data, size_t size) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < size; ++i) {
+        crc ^= data[i];
+        for (int b = 0; b < 8; ++b) {
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1)));
+        }
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+
+// G9: stripped companion of a -g image. Removes .symtab, its .strtab, and
+// the .debug_* sections; keeps .text/.rodata/.comment/.shstrtab and any
+// dynamic-linking tail (their file offsets are untouched); appends a
+// .gnu_debuglink section naming `debug_filename` with the CRC32 of the
+// debug image, so `gdb ./out` auto-loads ./out.debug.
+std::vector<uint8_t> ELFEmitter::build_stripped_with_debuglink(
+    const std::vector<uint8_t>& debug_elf,
+    const std::string& debug_filename)
+{
+    auto rd16 = [&](size_t off) -> uint16_t {
+        return static_cast<uint16_t>(debug_elf[off] |
+                                     (static_cast<uint16_t>(debug_elf[off + 1]) << 8));
+    };
+    auto rd32 = [&](size_t off) -> uint32_t {
+        return static_cast<uint32_t>(debug_elf[off]) |
+               (static_cast<uint32_t>(debug_elf[off + 1]) << 8) |
+               (static_cast<uint32_t>(debug_elf[off + 2]) << 16) |
+               (static_cast<uint32_t>(debug_elf[off + 3]) << 24);
+    };
+    auto rd64 = [&](size_t off) -> uint64_t {
+        uint64_t v = 0;
+        for (int i = 0; i < 8; ++i) v |= static_cast<uint64_t>(debug_elf[off + i]) << (8 * i);
+        return v;
+    };
+    auto le32 = [&](std::vector<uint8_t>& buf, uint32_t v) {
+        for (int i = 0; i < 4; ++i) buf.push_back((v >> (i * 8)) & 0xFF);
+    };
+    auto le64 = [&](std::vector<uint8_t>& buf, uint64_t v) {
+        for (int i = 0; i < 8; ++i) buf.push_back((v >> (i * 8)) & 0xFF);
+    };
+
+    const uint64_t shoff = rd64(0x28);
+    const uint16_t shnum = rd16(0x3C);
+    const uint16_t shentsize = rd16(0x3A);
+    const uint16_t shstrndx = rd16(0x3E);
+
+    // Section header i lives at shoff + i * shentsize; fields per ELF64:
+    // name(4) type(4) flags(8) addr(8) offset(8) size(8) link(4) info(4)
+    // addralign(8) entsize(8).
+    auto sh_name = [&](size_t h) { return rd32(h + 0); };
+    auto sh_type = [&](size_t h) { return rd32(h + 4); };
+    auto sh_offset = [&](size_t h) { return rd64(h + 24); };
+    auto sh_size = [&](size_t h) { return rd64(h + 32); };
+    auto sh_link = [&](size_t h) { return rd32(h + 40); };
+
+    // shstrtab bytes (kept verbatim so kept sections' name offsets stay valid)
+    const size_t shstr_h = shoff + static_cast<size_t>(shstrndx) * shentsize;
+    const uint64_t shstr_off = sh_offset(shstr_h);
+    const uint64_t shstr_size = sh_size(shstr_h);
+
+    // Build the removal set: .symtab (and its linked .strtab) plus every
+    // .debug_* section. Everything else keeps its data and header. Section
+    // names live in .shstrtab at each header's sh_name offset.
+    const char* shstr_base = reinterpret_cast<const char*>(&debug_elf[shstr_off]);
+    auto sec_name = [&](size_t h) -> std::string {
+        const uint32_t noff = sh_name(h);
+        if (noff >= shstr_size) return "";
+        return std::string(shstr_base + noff);
+    };
+    std::vector<bool> remove(shnum, false);
+    uint32_t symtab_link_strtab = 0xFFFFFFFFu;
+    for (uint16_t i = 0; i < shnum; ++i) {
+        const size_t h = shoff + static_cast<size_t>(i) * shentsize;
+        const std::string name = sec_name(h);
+        if (sh_type(h) == 2 /*SHT_SYMTAB*/) {
+            remove[i] = true;
+            symtab_link_strtab = sh_link(h);
+        } else if (name.rfind(".debug", 0) == 0) {
+            remove[i] = true;
+        }
+    }
+    if (symtab_link_strtab != 0xFFFFFFFFu && symtab_link_strtab < shnum) {
+        remove[symtab_link_strtab] = true;
+    }
+
+    // The region up to the end of .shstrtab is kept verbatim: ELF headers,
+    // program headers, code, crash blob, .comment, any dynamic-linking
+    // tail, then the section-name table. Everything from the first removed
+    // section after that to shoff is dropped.
+    uint64_t kept_end = shstr_off + shstr_size;
+    std::vector<uint8_t> out(debug_elf.begin(), debug_elf.begin() + static_cast<long>(kept_end));
+
+    // New shstrtab = the old bytes + ".gnu_debuglink\0" (old offsets valid);
+    // the copied .shstrtab header's size is patched below to cover it.
+    const uint32_t name_debuglink = static_cast<uint32_t>(shstr_size);
+    out.insert(out.end(), {'.', 'g', 'n', 'u', '_', 'd', 'e', 'b', 'u', 'g',
+                           'l', 'i', 'n', 'k', '\0'});
+
+    // .gnu_debuglink payload: file name, NUL-padded to 4-byte alignment,
+    // then the CRC32 of the debug file.
+    const uint32_t crc = debuglink_crc32(debug_elf.data(), debug_elf.size());
+    const uint64_t dl_data_off = out.size();
+    out.insert(out.end(), debug_filename.begin(), debug_filename.end());
+    out.push_back('\0');
+    // gdb aligns the CRC within the section payload (name NUL-padded to a
+    // 4-byte boundary from the section start), not the file offset.
+    while ((out.size() - dl_data_off) % 4 != 0) out.push_back('\0');
+    le32(out, crc);
+    const uint64_t dl_payload_size = out.size() - dl_data_off;
+
+    // Section headers: keep headers in their original order (header 0 is
+    // the mandatory NULL section and is kept like any other; removed
+    // sections are skipped), then the debuglink header. Track the
+    // shstrtab's new index.
+    const uint64_t new_shoff = out.size();
+    uint16_t new_shstrndx = 0;
+    uint16_t count = 0;
+    auto emit_header = [&](const uint8_t* src) {
+        out.insert(out.end(), src, src + shentsize);
+        ++count;
+    };
+    for (uint16_t i = 0; i < shnum; ++i) {
+        if (remove[i]) continue;
+        const size_t h = shoff + static_cast<size_t>(i) * shentsize;
+        if (i == shstrndx) new_shstrndx = count;
+        emit_header(&debug_elf[h]);
+    }
+    // The copied .shstrtab header still declares the OLD table size; the
+    // appended ".gnu_debuglink" name extends it in place.
+    {
+        uint8_t* shstr_hdr = &out[new_shoff + static_cast<size_t>(new_shstrndx) * shentsize];
+        const uint64_t old_size = static_cast<uint64_t>(shstr_size);
+        for (int i = 0; i < 8; ++i) {
+            shstr_hdr[32 + i] = static_cast<uint8_t>((old_size + 15) >> (8 * i));
+        }
+    }
+
+    // .gnu_debuglink: SHT_PROGBITS, no flags/addr, points at the payload.
+    {
+        std::vector<uint8_t> hdr(shentsize, 0);
+        auto st32 = [&](size_t off, uint32_t v) {
+            for (int i = 0; i < 4; ++i) hdr[off + i] = (v >> (i * 8)) & 0xFF;
+        };
+        auto st64 = [&](size_t off, uint64_t v) {
+            for (int i = 0; i < 8; ++i) hdr[off + i] = (v >> (i * 8)) & 0xFF;
+        };
+        st32(0, name_debuglink);
+        st32(4, 1);  // SHT_PROGBITS
+        st64(24, dl_data_off);
+        st64(32, dl_payload_size);
+        st64(48, 4);  // sh_addralign
+        out.insert(out.end(), hdr.begin(), hdr.end());
+        ++count;
+    }
+
+    // Patch the ELF header and the first PT_LOAD segment.
+    auto put16 = [&](size_t off, uint16_t v) {
+        out[off] = v & 0xFF;
+        out[off + 1] = (v >> 8) & 0xFF;
+    };
+    auto put32 = [&](size_t off, uint32_t v) {
+        for (int i = 0; i < 4; ++i) out[off + i] = (v >> (i * 8)) & 0xFF;
+    };
+    auto put64 = [&](size_t off, uint64_t v) {
+        for (int i = 0; i < 8; ++i) out[off + i] = (v >> (i * 8)) & 0xFF;
+    };
+    put64(0x28, new_shoff);                 // e_shoff
+    put16(0x3A, static_cast<uint16_t>(shentsize));  // e_shentsize
+    put16(0x3C, count);                     // e_shnum
+    put16(0x3E, new_shstrndx);              // e_shstrndx
+    // The loadable content ends where the section-name table began; the
+    // stripped file only carries that part of the segment. The first
+    // program header sits at ELF_EH_SIZE (64) — p_filesz @ +32, p_memsz @ +40.
+    put64(64 + 32, kept_end);  // p_filesz
+    put64(64 + 40, kept_end);  // p_memsz
+
+    return out;
 }
 
 bool ELFEmitter::write_to_file(const std::vector<uint8_t>& elf_data,

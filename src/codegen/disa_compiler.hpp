@@ -254,11 +254,20 @@ private:
     // dynamic-linking plumbing (PLT/GOT/.dynamic) for them.
     std::vector<std::pair<uint64_t, std::string>> extern_undefined_;
     std::vector<std::pair<uint64_t, std::string>> undefined_sites_;
+    std::vector<std::pair<uint64_t, uint64_t>> function_native_entries_; // (bytecode pos, native pos)
 public:
     // Image offsets (within the compiled code) of undefined-symbol call
     // sites, available after compile_program.
     const std::vector<std::pair<uint64_t, std::string>>& undefined_sites() const {
         return undefined_sites_;
+    }
+
+    // D3: native code offsets of function entries (CALL targets),
+    // (bytecode position, native offset within the compiled code),
+    // available after compile_program. Feeds the ELF emitter's
+    // per-function symbol table.
+    const std::vector<std::pair<uint64_t, uint64_t>>& function_native_entries() const {
+        return function_native_entries_;
     }
 
 public:

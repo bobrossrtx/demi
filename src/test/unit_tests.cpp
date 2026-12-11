@@ -5593,6 +5593,128 @@ TEST_CASE(codegen_struct_read_field, "demi_codegen") {
     ctx.assert_register_eq(0, 77);
 }
 
+// G9: the -g split — the stripped executable carries no symbol/DWARF
+// sections but a .gnu_debuglink naming the companion with the CRC32 of
+// the debug image; the debug image carries .symtab + .debug_* with
+// dot-prefixed names (D1) and per-callable symbols (D3). Both share the
+// entry point and identical code bytes.
+TEST_CASE(elf_split_debug_and_stripped, "elf_emitter") {
+    CodeGen::ELFEmitter emitter;
+    // RET (0xC3) + a function symbol at native offset 0
+    std::vector<uint8_t> code = {0xC3};
+    std::vector<std::pair<uint64_t, std::string>> funcs = {{0, "kern_fn"}};
+    const std::vector<std::pair<uint64_t, uint32_t>> no_lines;
+    auto debug = emitter.generate_executable(code, "_start", /*include_debug_info=*/true,
+                                             "test.asm", &no_lines, 0, {}, &funcs);
+    const std::string debug_name = "test.debug";
+    auto stripped = emitter.build_stripped_with_debuglink(debug, debug_name);
+
+    auto section_names = [](const std::vector<uint8_t>& e) {
+        // returns {name, type} pairs parsed from the section headers
+        auto rd16 = [&](size_t o) { return static_cast<uint16_t>(e[o] | (e[o + 1] << 8)); };
+        auto rd32 = [&](size_t o) {
+            return static_cast<uint32_t>(e[o] | (e[o+1] << 8) | (e[o+2] << 16) | (e[o+3] << 24));
+        };
+        auto rd64 = [&](size_t o) {
+            uint64_t v = 0;
+            for (int i = 0; i < 8; ++i) v |= static_cast<uint64_t>(e[o + i]) << (8 * i);
+            return v;
+        };
+        const uint64_t shoff = rd64(0x28);
+        const uint16_t shnum = rd16(0x3C);
+        const uint16_t shent = rd16(0x3A);
+        const uint16_t shstrndx = rd16(0x3E);
+        const uint64_t shstr_h = shoff + static_cast<size_t>(shstrndx) * shent;
+        const uint64_t str_off = rd64(shstr_h + 24);
+        std::vector<std::pair<std::string, uint32_t>> out;
+        for (uint16_t i = 0; i < shnum; ++i) {
+            const uint64_t h = shoff + static_cast<size_t>(i) * shent;
+            const uint32_t noff = rd32(h);
+            std::string name(reinterpret_cast<const char*>(&e[str_off + noff]));
+            out.push_back({name, rd32(h + 4)});
+        }
+        return out;
+    };
+
+    // Debug image: symtab + DWARF, dot-prefixed names (D1).
+    bool dbg_has_symtab = false, dbg_has_debug_info = false, dbg_has_debug_line = false;
+    for (const auto& [n, t] : section_names(debug)) {
+        if (n == ".symtab") dbg_has_symtab = true;
+        if (n == ".debug_info") dbg_has_debug_info = true;
+        if (n == ".debug_line") dbg_has_debug_line = true;
+        // D1: every non-empty name must start with a dot (or be the NULL name)
+        if (!n.empty() && n[0] != '.') {
+            throw AssertionFailure("debug image has un-prefixed section name: " + n);
+        }
+    }
+    ctx.assert_eq(true, dbg_has_symtab, "debug image has .symtab");
+    ctx.assert_eq(true, dbg_has_debug_info, "debug image has .debug_info");
+    ctx.assert_eq(true, dbg_has_debug_line, "debug image has .debug_line");
+
+    // Stripped image: no .symtab / .debug_*, but .gnu_debuglink present.
+    bool stp_symtab = false, stp_debug = false, stp_link = false, stp_text = false;
+    for (const auto& [n, t] : section_names(stripped)) {
+        if (n == ".symtab") stp_symtab = true;
+        if (n.rfind(".debug", 0) == 0) stp_debug = true;
+        if (n == ".gnu_debuglink") stp_link = true;
+        if (n == ".text") stp_text = true;
+        if (!n.empty() && n[0] != '.') {
+            throw AssertionFailure("stripped image has un-prefixed section name: " + n);
+        }
+    }
+    ctx.assert_eq(false, stp_symtab, "stripped image has no .symtab");
+    ctx.assert_eq(false, stp_debug, "stripped image has no .debug_*");
+    ctx.assert_eq(true, stp_link, "stripped image has .gnu_debuglink");
+    ctx.assert_eq(true, stp_text, "stripped image keeps .text");
+
+    // Both share the entry point; code bytes are identical.
+    auto rd64 = [](const std::vector<uint8_t>& e, size_t o) {
+        uint64_t v = 0;
+        for (int i = 0; i < 8; ++i) v |= static_cast<uint64_t>(e[o + i]) << (8 * i);
+        return v;
+    };
+    ctx.assert_eq(rd64(debug, 0x18), rd64(stripped, 0x18), "e_entry identical");
+    const size_t code_off = 64 + 56;  // ELF header + program header
+    for (size_t i = 0; i < code.size(); ++i) {
+        ctx.assert_eq(debug[code_off + i], stripped[code_off + i], "code byte identical");
+    }
+
+    // .gnu_debuglink payload: the companion name NUL-padded to 4 bytes,
+    // then the CRC32 of the debug image (zlib-compatible CRC-32).
+    auto crc32_of = [](const std::vector<uint8_t>& d) {
+        uint32_t crc = 0xFFFFFFFFu;
+        for (uint8_t b : d) {
+            crc ^= b;
+            for (int b2 = 0; b2 < 8; ++b2) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1)));
+        }
+        return crc ^ 0xFFFFFFFFu;
+    };
+    // find the debuglink section data via its header (last section)
+    auto names = section_names(stripped);
+    (void)names;
+    // locate by name offset in the new shstrtab: scan sections for the one
+    // whose data contains "test.debug"
+    bool found_payload = false;
+    auto rd16v = [&](const std::vector<uint8_t>& e, size_t o) {
+        return static_cast<uint16_t>(e[o] | (e[o + 1] << 8));
+    };
+    const uint64_t shoff2 = rd64(stripped, 0x28);
+    const uint16_t shnum2 = rd16v(stripped, 0x3C);
+    const uint16_t shent2 = rd16v(stripped, 0x3A);
+    for (uint16_t i = 0; i < shnum2; ++i) {
+        const uint64_t h = shoff2 + static_cast<size_t>(i) * shent2;
+        const uint64_t off = rd64(stripped, h + 24);
+        const uint64_t size = rd64(stripped, h + 32);
+        if (size < 16 || off + size > stripped.size()) continue;
+        if (std::memcmp(&stripped[off], "test.debug", 10) != 0) continue;
+        found_payload = true;
+        uint32_t embedded = 0;
+        std::memcpy(&embedded, &stripped[off + 12], 4);
+        ctx.assert_eq(crc32_of(debug), embedded, ".gnu_debuglink CRC32 matches the debug image");
+    }
+    ctx.assert_eq(true, found_payload, ".gnu_debuglink payload found");
+}
+
 TEST_CASE(elf_emitter_valid_header, "elf_emitter") {
     CodeGen::ELFEmitter emitter;
     std::vector<uint8_t> code = {0xC3};

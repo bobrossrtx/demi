@@ -9,10 +9,10 @@
 
 ---
 
-## 0. v0.1.0-ALPHA RELEASE GATE 🔴 (2026-12-10 audit)
+## 0. v0.1.0-ALPHA RELEASE GATE ✅ CLEARED (2026-12-10)
 
-Everything else is backlog. An item ships in the alpha or it is explicitly
-deferred below -- nothing in between. Ordered by severity.
+All gate items G1-G9 are done (see the per-item marks below); what remains
+here is the deferred list.
 
 - [x] ✅ **G1. Load-time bytecode validation** -- DONE 2026-12-10.
       demi::isa::validate_bytecode (src/isa/encoding.hpp) walks every
@@ -189,21 +189,22 @@ deferred below -- nothing in between. Ordered by severity.
         already bounds-checks and reports before them, and the validators'
         bool result was discarded -- dead calls.
 
-- [ ] 🟠 **G9. Split debug/release native output** (maintainer request) --
-      one compile, two artifacts, gcc/objcopy convention:
-      - `-o out` -> `out` (stripped) + `out.debug` (DWARF + symtab +
-        section headers), wired with a .gnu_debuglink section so
-        `gdb ./out` auto-loads symbols from out.debug.
-      - Today the dichotomy already half-exists: no -g -> ZERO section
-        headers (verified: e_shnum=0, "no section header"); -g -> sections
-        + broken DWARF (D1) + one-symbol symtab (D3). The stripped side
-        should keep at least .shstrtab/.comment/section headers so size,
-        nm and triage tooling still work on release binaries.
-      - Code bytes are identical; only the section tail differs -- the
-        emitter forks after codegen and truncates for the stripped copy
-        (e_shoff=0), so cost is ~zero.
-      - Explicitly a debug-INFO split, not an optimization split: native
-        codegen has no -O levels today; do not pretend otherwise in docs.
+- [x] ✅ **G9. Split debug/release native output** (maintainer request) --
+      DONE 2026-12-10. One compile, two artifacts, gcc/objcopy convention:
+      with `-g` the emitter writes `out` (stripped: code bytes + .text/
+      .shstrtab/.rodata/.comment/.gnu_debuglink section headers so size/nm/
+      triage tooling still work) + `out.debug` (.symtab + DWARF + section
+      headers). The stripped side carries a .gnu_debuglink section naming
+      the companion with the CRC32 of the debug file (objcopy convention,
+      payload 4-byte aligned from the section start), so `gdb ./out`
+      auto-loads ./out.debug -- verified: `info address fib` resolves
+      through the companion with no CRC warning. Code bytes and the entry
+      point are identical in both. Explicitly a debug-INFO split, not an
+      optimization split: native codegen has no -O levels today; docs do
+      not pretend otherwise. Built on the D1 + D3 prereqs (both resolved,
+      section 17). Pinned by the elf_split_debug_and_stripped unit test
+      (stripped has no symtab/DWARF + valid debuglink CRC, debug has
+      symtab + .debug_* + dot names, e_entry and code bytes identical).
       - Prereqs: D1 (dot names), D3 (per-function symbols) or the debug
         artifact is pointless. Tests: stripped file has no symtab/DWARF,
         debug file has both + valid debuglink; both run identically.
@@ -534,7 +535,8 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
 6. ~~**G7** harness timing fix, then stamp README/CHANGELOG from one JSON~~
    DONE (2026-12-10)
 7. ~~**G5 + G8 + G9** fd policy, hygiene sweep, split debug/release output~~
-   G5 + G8 DONE (2026-12-10); G9 remaining
+   ALL DONE (2026-12-10) -- the v0.1.0-alpha release gate (section 0) is
+   fully cleared: G1-G9 done.
 8. Post-alpha: §1a DEBUG migration -> §4 stdlib Phase 3 -> §11 demi.toml
 
 ---
@@ -547,13 +549,13 @@ backtrace, register/memory set; plus --debug-step, trace logging, --hexdump,
 .lst, opcode profiler, sanitize build). Native-side GDB/decompiler support
 is broken at the last mile:
 
-- [ ] 🟠 **D1. DWARF section names lack the leading dot** -- shstrtab emits
-      "debug_info"/"debug_line"/"symtab"/"strtab" without dots
-      (elf_emitter.cpp:847-861). Binutils/GDB identify DWARF by exact name,
-      so GDB says "No debugging symbols found" even though real DWARF bytes
-      are present for the .asm path (verified: readelf shows non-empty
-      sections; `gdb hello_g` -> "No debugging symbols found"; GDB only
-      recognizes `.debug_*`). Fix the string table; re-verify with gdb.
+- [x] ✅ **D1. DWARF section names lack the leading dot** -- RESOLVED
+      2026-12-10 (G9). Root cause: the hand-written shstrtab name offsets
+      were off by one (name_symtab=18 where ".symtab\0" starts at 17),
+      stripping the leading dot from every name readelf/gdb saw. The
+      shstrtab is now built programmatically (add_name helper returning
+      offsets) so the class of bug is gone; readelf shows .text/.symtab/
+      .debug_info/... and gdb resolves symbols.
 - [ ] 🟠 **D2. .dem -> native emits EMPTY debug info** -- all four DWARF
       sections are size 0 in `fib.dem -g` output (verified). Root cause: the
       bytecode->line map only exists in the DASM assembler
@@ -562,12 +564,19 @@ is broken at the last mile:
       disa_compiler.cpp:288-296 records nothing. Fix: IR generator emits a
       bytecode-offset->line map; thread through compile_program. At minimum,
       warn when -g produces empty debug info instead of failing silently.
-- [ ] 🟠 **D3. One symbol for the whole image** -- symtab contains a single
-      FUNC `_start` covering all 23.5 KB (elf_emitter.cpp:898-913; readelf
-      verified). GDB has no function boundaries; decompilers see one giant
-      function. Emit per-function FUNC symbols (the assembler already has
-      get_symbols()); also cover the runtime stub (entry point 0x400078 vs
-      `_start` at 0x4002bb -- `break _start` is not the kernel entry).
+      PARTIAL IMPROVEMENT (G9, 2026-12-10): the .dem debug image now carries
+      a real .symtab with per-function FUNC symbols (fib, main, ...) and
+      rides the G9 split pair; the DWARF line/info sections remain stubs
+      until the IR generator tracks a line map.
+- [x] ✅ **D3. One symbol for the whole image** -- RESOLVED 2026-12-10 (G9).
+      The symtab now carries `_start` (the runtime stub, == the ELF entry
+      point, so `break _start` breaks at the real entry), `demi_main` (the
+      compiled program), and one FUNC symbol per function boundary:
+      compiler-recorded CALL-target native offsets (DISAToX86Compiler::
+      function_native_entries) matched against assembler labels (.asm) or
+      IR symbol_offsets (.dem), sized to the next boundary. Verified with
+      gdb (`info address fib` resolves through the G9 companion) and
+      readelf.
 - [ ] 🟡 **D4. No .eh_frame / CFI** -- backtraces rely on frame-pointer
       heuristics (prologues push rbp -- verified in disassembly). Emit
       minimal CFI or document FP-only unwinding.

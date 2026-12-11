@@ -43,6 +43,7 @@ std::vector<uint8_t> DISAToX86Compiler::compile_program(const std::vector<uint8_
     function_has_calls = false;
     bytecode_line_map = line_map;
     dwarf_line_entries.clear();
+    function_native_entries_.clear();
 
     // Deterministic slots for VM R0-R7 (argument/return registers) — every
     // function allocates them FIRST so their frame offsets are identical.
@@ -125,6 +126,10 @@ std::vector<uint8_t> DISAToX86Compiler::compile_program(const std::vector<uint8_
         if (current_bytecode_pos != static_cast<size_t>(entry_point) &&
             call_target_addresses.count(current_bytecode_pos)) {
             function_has_calls = true;
+            // D3: record the function's native code offset for the ELF
+            // emitter's per-function symbol table (bytecode pos -> native).
+            function_native_entries_.push_back(
+                {current_bytecode_pos, encoder.size()});
             emit_callee_prologue();
         }
 

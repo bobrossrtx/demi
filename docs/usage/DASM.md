@@ -42,6 +42,11 @@ The native backends cover the core integer instruction set plus x86 system/privi
 - **ELF32 executables**: `.text`, `.data`, `.rodata`, `.bss` sections, entry stub, `chmod 0755` - run directly
 - **ELF64 executables**: same sections with `RELA` relocations (`R_X86_64_64`, `R_X86_64_PC32`, `R_X86_64_32`)
 - **DWARF debug info**: `--debug-info` / `-g` emits `.debug_line`/`.debug_info` sections
+  and a per-function symbol table (`_start` = the runtime entry, `demi_main`
+  = the compiled program, plus one FUNC symbol per function), and writes
+  the gcc/objcopy split pair: `out` (stripped, with a `.gnu_debuglink`
+  naming the companion) + `out.debug` (symtab + DWARF + section headers),
+  so `gdb ./out` auto-loads symbols from `out.debug`
 - **Verified**: the `examples/x86/ground-up/` series compiles with `-o` and runs correctly
 
 ## ABI-Aware Lowering

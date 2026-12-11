@@ -358,12 +358,46 @@ bool compile_dem_to_native(const std::string& source_path,
     CodeGen::ELFEmitter elf_emitter;
     elf_emitter.set_vm_memory_size(Config::memory_size);
     size_t rodata_size = compiler.rodata_used() ? result.rodata.size() : 0;
+
+    // D3: per-function symbols — .dem function labels (bytecode offsets)
+    // mapped to native offsets by the compiler.
+    std::vector<std::pair<uint64_t, std::string>> function_symbols;
+    if (include_debug_info) {
+        for (const auto& [bc_pos, nat_off] : compiler.function_native_entries()) {
+            for (const auto& [name, off] : result.symbol_offsets) {
+                if (off == bc_pos) {
+                    function_symbols.push_back({nat_off, name});
+                    break;
+                }
+            }
+        }
+    }
+
     auto elf_data = elf_emitter.generate_executable(native_code, "_start", include_debug_info, source_path,
         include_debug_info ? &compiler.get_line_entries() : nullptr, rodata_size,
-        compiler.undefined_sites());
-    
+        compiler.undefined_sites(),
+        include_debug_info ? &function_symbols : nullptr);
+
     std::cout << "ELF image: " << elf_data.size() << " bytes" << std::endl;
-    
+
+    // G9: with -g, write the split pair — the executable (stripped, with a
+    // .gnu_debuglink naming the companion) plus `<out>.debug` carrying the
+    // symtab + DWARF + section headers. Code bytes are identical.
+    if (include_debug_info) {
+        const std::string debug_path = output_path + ".debug";
+        const std::string debug_name =
+            std::filesystem::path(output_path).filename().string() + ".debug";
+        const std::vector<uint8_t> debug_image = elf_data;
+        elf_data = elf_emitter.build_stripped_with_debuglink(debug_image, debug_name);
+        if (!elf_emitter.write_to_file(debug_image, debug_path)) {
+            diag.error(DemiLanguage::DiagnosticCode::CLI_INVALID_VALUE,
+                       "failed to write ELF file: " + debug_path);
+            diag.flush();
+            return false;
+        }
+        std::cout << "Debug info: " << debug_path << std::endl;
+    }
+
     // Write to file, then make executable
     if (elf_emitter.write_to_file(elf_data, output_path)) {
         std::string cmd = "chmod +x " + output_path;
