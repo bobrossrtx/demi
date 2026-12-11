@@ -1,2 +1,0 @@
-Hello from the HackerCraft VFS container!
-
