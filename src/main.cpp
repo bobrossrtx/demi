@@ -1667,6 +1667,7 @@ public:
         CPU cpu(resolve_memory_size());
         cpu.reset();
         cpu.set_allow_ioctl(Config::allow_ioctl);
+        cpu.set_allow_exec(Config::allow_exec);
         // ── Sandbox setup ──
         std::unique_ptr<demi::sandbox::SyscallDispatcher> _sandbox_disp;
         std::unique_ptr<demi::sandbox::VirtualFileSystem> _sandbox_vfs;
@@ -1689,6 +1690,7 @@ public:
             }
             cpu.set_sandbox_environment(_sandbox_disp.get(), _sandbox_vfs.get());
             cpu.set_allow_ioctl(Config::allow_ioctl);
+        cpu.set_allow_exec(Config::allow_exec);
             // Config::quiet is a runtime toggle (--quiet flag). When set,
             // sandbox status output is suppressed — intentional, not dead code.
             if (!Config::quiet && !Config::test_mode) {
@@ -2109,6 +2111,7 @@ public:
             CPU cpu(resolve_memory_size());
             cpu.reset();
             cpu.set_allow_ioctl(Config::allow_ioctl);
+        cpu.set_allow_exec(Config::allow_exec);
             initialize_devices(&cpu);  // register console, devices
 
             // If the program declares extern (stdlib) functions, load
@@ -2508,6 +2511,7 @@ public:
         CPU cpu(resolve_memory_size());
         cpu.reset();
         cpu.set_allow_ioctl(Config::allow_ioctl);
+        cpu.set_allow_exec(Config::allow_exec);
         // ── Sandbox setup ──
         std::unique_ptr<demi::sandbox::SyscallDispatcher> _sandbox_disp;
         std::unique_ptr<demi::sandbox::VirtualFileSystem> _sandbox_vfs;
@@ -2530,6 +2534,7 @@ public:
             }
             cpu.set_sandbox_environment(_sandbox_disp.get(), _sandbox_vfs.get());
             cpu.set_allow_ioctl(Config::allow_ioctl);
+        cpu.set_allow_exec(Config::allow_exec);
             // Config::quiet is a runtime toggle (--quiet flag). When set,
             // sandbox status output is suppressed — intentional, not dead code.
             if (!Config::quiet && !Config::test_mode) {

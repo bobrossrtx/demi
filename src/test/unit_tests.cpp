@@ -17,6 +17,36 @@
 
 // Example unit tests using the new framework
 
+// R2: the dispatcher pads the program vector with NOPs so out-of-image
+// dispatch reads and dynamic-PC landings execute harmless NOPs and fall
+// off the end cleanly -- no OOB reads in release builds.
+TEST_CASE(execution_tail_padding_clean_halt, "cpu") {
+    CPU cpu;
+    cpu.resize_memory(64 * 1024);
+    ctx.cpu = std::move(cpu);
+    ctx.cpu.reset();
+
+    // Program ends with a truncated LOAD_IMM opcode (0x01) at the last
+    // byte: load-time validation would reject this, but the dispatcher
+    // must also be safe against a dynamic PC landing there.
+    std::vector<uint8_t> prog(16, 0x00);  // NOP sled
+    prog.push_back(0x01);                 // truncated LOAD_IMM at the tail
+    ctx.cpu.set_pc(0);
+    bool threw = false;
+    try {
+        ctx.cpu.execute(prog, 0, 10000);
+    } catch (const std::exception& e) {
+        threw = true;
+    }
+    ctx.assert_eq(false, threw, "tail execution must not throw");
+    // PC ran through the NOP sled, the truncated opcode's padded operand
+    // bytes (also NOPs), the NOP padding, and fell off the end cleanly.
+    // (The truncated LOAD_IMM consumed 5 padded bytes; the dispatcher then
+    // continued NOP-sliding through the rest of the padding.)
+    ctx.assert_eq(static_cast<uint32_t>(prog.size() + 16), ctx.cpu.get_pc(),
+                  "PC at image end + full padding");
+}
+
 TEST_CASE(cpu_reset, "cpu") {
     // Test that CPU reset works properly
     ctx.cpu.reset();

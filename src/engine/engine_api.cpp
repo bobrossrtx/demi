@@ -74,6 +74,7 @@ public:
           syscall_dispatcher_(config.enable_sandbox),
           vfs_(config.io_root_path, config.strict_io) {
         cpu_.set_sandbox_environment(&syscall_dispatcher_, &vfs_);
+        cpu_.set_allow_exec(config.allow_exec);
 
         if (!config.virtual_disk_path.empty()) {
             virtual_disk_ = std::make_unique<sandbox::VirtualDisk>();
@@ -361,6 +362,7 @@ public:
         try {
             cpu_.reset();
             cpu_.set_sandbox_environment(&syscall_dispatcher_, &vfs_);
+            cpu_.set_allow_exec(config_.allow_exec);
             wire_cpu_hooks();
             current_ticks_ = 0;
             cpu_.clear_security_fault();

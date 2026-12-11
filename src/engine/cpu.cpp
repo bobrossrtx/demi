@@ -50,6 +50,10 @@ constexpr size_t CPU_DEFAULT_MEMORY_SIZE = DEMI_DEFAULT_MEMORY_SIZE;
 constexpr size_t CPU_MIN_MEMORY_SIZE = DEMI_MIN_MEMORY_SIZE;
 constexpr size_t CPU_MAX_MEMORY_SIZE = DEMI_MAX_MEMORY_SIZE;
 const uint32_t INVALID_ADDR = static_cast<uint32_t>(-1);
+// R2: NOP (0x00) padding appended to the program vector copy so out-of-image
+// dispatch reads and dynamic-PC landings execute harmless NOPs and fall off
+// the end cleanly instead of reading past the vector.
+constexpr size_t kProgramPadBytes = 16;
 // Cap for grow-on-null array writes ([] then a[i]=v): prevents a runaway
 // index from demanding the whole heap in one allocation.
 constexpr uint32_t MAX_GROW_SIZE = 1024 * 1024;
@@ -454,6 +458,16 @@ void CPU::execute(const std::vector<uint8_t>& program, uint32_t entry_address, s
     
     // Copy program into memory
     std::copy(program.begin(), program.end(), memory.begin());
+
+    // R2: the dispatcher reads the program vector, which may end anywhere
+    // (the last instruction can be truncated, and a dynamic PC -- RET/IRET
+    // to a garbage address -- can land in the tail). Pad the vector with
+    // NOPs so any out-of-image read or landing executes harmless NOPs and
+    // falls off the end cleanly instead of reading past the vector. The
+    // padding mirrors the image in VM memory (which is zero there), so VM
+    // and native semantics agree.
+    std::vector<uint8_t> padded_program(program);
+    padded_program.insert(padded_program.end(), kProgramPadBytes, 0x00);
     
     // Debug: Print entry address and PC before setting
     DEBUG_CPU("Starting execution at entry address 0x{:04X}, initial PC was 0x{:04X}", entry_address, get_pc());
@@ -466,7 +480,7 @@ void CPU::execute(const std::vector<uint8_t>& program, uint32_t entry_address, s
     size_t step_count = 0;
     executed_instructions_ = 0;
 
-    while (get_pc() < program.size() && running) {
+    while (get_pc() < padded_program.size() && running) {
         DEBUG_DETAIL(Logging::DebugCategory::CPU_EXECUTION, "Execution loop iteration: running={}, step_count={}", running, step_count);
 
         // Check step limit if provided (0 means unlimited)
@@ -475,7 +489,7 @@ void CPU::execute(const std::vector<uint8_t>& program, uint32_t entry_address, s
         }
 
         // Handle pending interrupts before executing next instruction
-        if (handle_pending_interrupts(program, running)) {
+        if (handle_pending_interrupts(padded_program, running)) {
             DEBUG_INFO(Logging::DebugCategory::CPU_EXECUTION, "Interrupt handled, PC now at 0x{:04X}", get_pc());
         }
         if (!running) {
@@ -505,7 +519,7 @@ void CPU::execute(const std::vector<uint8_t>& program, uint32_t entry_address, s
                 } else {
                     set_dispatch_step_budget(0);
                 }
-                dispatch_opcode_inlined_optimized(*this, program, running);
+                dispatch_opcode_inlined_optimized(*this, padded_program, running);
                 if (max_steps > 0) {
                     // The dispatcher consumed budget 1:1 with dispatches;
                     // resync the outer counter so the limit holds.
@@ -659,14 +673,20 @@ bool CPU::step(const std::vector<uint8_t>& program) {
         registers[static_cast<size_t>(Register::RBP)] = get_sp();
     }
 
-    if (get_pc() >= program.size()) {
+    // R2: same NOP-padding guard as execute() -- a single-step debugger or
+    // guest can reach the tail of the image through a dynamic PC.
+    static thread_local std::vector<uint8_t> padded;
+    padded.assign(program.begin(), program.end());
+    padded.insert(padded.end(), kProgramPadBytes, 0x00);
+
+    if (get_pc() >= padded.size()) {
         return false; // Program ended
     }
 
     bool running = true;
     
     // Check for pending interrupts before executing instruction
-    handle_pending_interrupts(program, running);
+    handle_pending_interrupts(padded, running);
     if (!running) return false;
     
     // Tick the timer device (fires periodic interrupts)
@@ -675,8 +695,8 @@ bool CPU::step(const std::vector<uint8_t>& program) {
     }
     
     // Try instruction fusion first, fall back to optimized dispatch
-    if (!InstructionFusion::try_instruction_fusion(*this, program, running)) {
-        dispatch_opcode_inlined_optimized(*this, program, running);
+    if (!InstructionFusion::try_instruction_fusion(*this, padded, running)) {
+        dispatch_opcode_inlined_optimized(*this, padded, running);
     }
 
     executed_instructions_++;
@@ -1122,7 +1142,24 @@ void CPU::handle_syscall(bool& running) {
         fmt::format("[SYSCALL] INT 0x80: {}({}), args=({}, {}, {}, {}, {})",
             sc_name, syscall_num, arg1, arg2, arg3, arg4, arg5),
         Logging::DebugLevel::INFO);
-    
+
+    // R1: host process control (fork/execve/waitpid) is gated in ALL
+    // modes (SC-005 pattern) -- a guest may not fork or replace the
+    // process image unless the embedder/operator explicitly allowed it.
+    if (!allow_exec_ &&
+        (sc == Syscall::SYS_FORK || sc == Syscall::SYS_EXECVE ||
+         sc == Syscall::SYS_WAITPID)) {
+        Logging::ErrorHandler::instance().report_runtime(
+            Logging::ErrorCode::CPU_GENERIC,
+            fmt::format("[SECURITY FAULT] Denied syscall: {} -- requires allow-exec", sc_name),
+            get_pc(),
+            "Process-control syscall refused (all-modes exec gate)");
+        set_register_32(Register::RAX, static_cast<uint32_t>(-EPERM));
+        has_security_fault_ = true;
+        running = false;
+        return;
+    }
+
     long result = -ENOSYS;
     
     // Dispatch to appropriate handler

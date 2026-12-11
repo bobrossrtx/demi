@@ -176,6 +176,7 @@ TestResult DemiBenchmarkExecutor::benchmark_one(const std::string& name,
             CPU cpu(Config::memory_size);
             cpu.reset();
             cpu.set_allow_ioctl(Config::allow_ioctl);
+        cpu.set_allow_exec(Config::allow_exec);
             initialize_devices(&cpu);
             if (!extern_symbols.empty()) {
                 auto fns = DemiLanguage::load_library_symbols(extern_symbols, extern_libraries);
@@ -197,6 +198,7 @@ TestResult DemiBenchmarkExecutor::benchmark_one(const std::string& name,
             CPU cpu(Config::memory_size);
             cpu.reset();
             cpu.set_allow_ioctl(Config::allow_ioctl);
+        cpu.set_allow_exec(Config::allow_exec);
             initialize_devices(&cpu);
             if (!extern_symbols.empty()) {
                 auto fns = DemiLanguage::load_library_symbols(extern_symbols, extern_libraries);
