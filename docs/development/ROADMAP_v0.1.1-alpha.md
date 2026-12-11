@@ -136,7 +136,9 @@ installs `main`). Patch development accumulates on `develop`; users get
 updates when a gated merge lands on `main` and the tag is pushed (the
 install script's default tracks the newest `v*` tag). Never name a branch
 after the release tag — the v0.1.0 release shipped a branch and tag with the
-same name, which made the refname ambiguous.
+same name, which made the refname ambiguous. Old release branches are not
+deleted: once fully merged and tagged they are renamed to
+`archive/<name>` (e.g. `archive/v0.1.0-alpha`) as a historical record.
 
 1. `VERSION` -> `0.1.1-alpha`; CHANGELOG gets a `[0.1.1-alpha]` section
    (patch section: fixes + hygiene, no performance claims unless re-measured
