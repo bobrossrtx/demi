@@ -542,9 +542,13 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
    ALL DONE (2026-12-10) -- the v0.1.0-alpha release gate (section 0) is
    fully cleared: G1-G9 done.
 8. Post-alpha: §1a DEBUG migration -> §4 stdlib Phase 3 -> §11 demi.toml
-9. v0.1.1-alpha scope (first patch): docs/development/ROADMAP_v0.1.1-alpha.md
-   -- P0 = dynamic-array defect (R3) + CWD-dependent library resolution;
-   patches ship fixes/hygiene, feature surfaces deferred to later v0.1.*
+9. v0.1.1-alpha (first patch; work on develop, merge to main + tag):
+   dynamic-array defect (R3), CWD-dependent library resolution, native
+   codegen gaps (HALT exit, .data loading, I/O opcodes), DEBUG 0x42
+   migration, SYS_CREAT + FPU constant loads, DASM Stage 2 + directive
+   parity audit (VM vs native), section-7 P1 coverage push.
+   Detailed plan: ~/Documents/demi/v0.1.1-alpha-roadmap.md (not in repo).
+   Still out: stdlib Phase 3 (v0.1.2), demi.toml (v0.1.3+), SIMD, REPL.
 
 ---
 
