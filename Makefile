@@ -17,7 +17,10 @@ MAKEFLAGS += -j$(NPROCS)
 # Directory structure
 SRC_DIR := src
 INCLUDE_DIR := include
-BUILD_DIR := build
+# Object files are per-profile: switching BUILD_TYPE without a clean must
+# never link objects compiled under another profile's flags. Deferred (=, not
+# :=) so it tracks the profile selected from MAKECMDGOALS below.
+BUILD_DIR = build/$(BUILD_TYPE)
 BIN_DIR := bin
 EXTERN_DIR := extern
 DOC_DIR := docs
@@ -27,6 +30,22 @@ TEST_DIR := tests
 BUILD_TYPE ?= debug
 CONFIG_FILE := .build_config
 PLATFORM ?= linux
+
+# Selecting a profile as a goal (`make release`) switches the profile within
+# this same invocation instead of recursing into $(MAKE): a sub-make resets
+# the jobserver (the '-jN forced in makefile' warning) and serializes LTO.
+ifneq (,$(filter debug,$(MAKECMDGOALS)))
+    BUILD_TYPE := debug
+endif
+ifneq (,$(filter release,$(MAKECMDGOALS)))
+    BUILD_TYPE := release
+endif
+ifneq (,$(filter profile,$(MAKECMDGOALS)))
+    BUILD_TYPE := profile
+endif
+ifneq (,$(filter sanitize,$(MAKECMDGOALS)))
+    BUILD_TYPE := sanitize
+endif
 
 EXE_EXT :=
 STATIC_EXT := .a
@@ -53,11 +72,11 @@ endif
 
 # Release build
 ifeq ($(BUILD_TYPE),release)
-CXXFLAGS := -Wall -Wextra -std=c++17 -O3 -DNDEBUG -MMD -MP -flto
+CXXFLAGS := -Wall -Wextra -std=c++17 -O3 -DNDEBUG -MMD -MP -flto=auto
 CXXFLAGS += -march=native -mtune=native -fomit-frame-pointer
 CXXFLAGS += -DVM_RELEASE -DVM_NO_BOUNDS_CHECK -DVM_NO_DEBUG_LOG
 CXXFLAGS += -DDEMI_RELEASE_BUILD
-LDFLAGS := -O3 -flto -s
+LDFLAGS := -O3 -flto=auto -s
 BUILD_SUFFIX := -release
 endif
 
@@ -251,21 +270,18 @@ $(BUILD_DIR) $(BIN_DIR):
 # Build Configuration Management
 # =============================================================================
 
-# Configuration targets
-debug:
-	@$(MAKE) BUILD_TYPE=debug all
+# Configuration targets (BUILD_TYPE is selected from MAKECMDGOALS above;
+# these just build with that profile and record it)
+debug: all
 	@echo "BUILD_TYPE=debug" > $(CONFIG_FILE)
 
-release:
-	@$(MAKE) BUILD_TYPE=release all
+release: all
 	@echo "BUILD_TYPE=release" > $(CONFIG_FILE)
 
-profile:
-	@$(MAKE) BUILD_TYPE=profile all
+profile: all
 	@echo "BUILD_TYPE=profile" > $(CONFIG_FILE)
 
-sanitize:
-	@$(MAKE) BUILD_TYPE=sanitize all
+sanitize: all
 	@echo "BUILD_TYPE=sanitize" > $(CONFIG_FILE)
 
 # =============================================================================
@@ -349,7 +365,7 @@ test: unit-test
 # Clean build artifacts
 clean:
 	@echo "🧹 Cleaning build artifacts..."
-	@rm -rf $(BUILD_DIR) $(BIN_DIR)
+	@rm -rf build $(BIN_DIR)
 	@rm -f $(CONFIG_FILE)
 	@echo "✅ Clean complete"
 
