@@ -1,8 +1,0 @@
-./fault: No such file or directory.
-Breakpoint 1 at 0x4003c5
-No executable file specified.
-Use the "file" or "exec-file" command.
-The program is not being run.
-The program is not being run.
-$1 = void
-Value can't be converted to integer.
