@@ -159,7 +159,6 @@ static std::vector<uint8_t> make_elf64_shared(const IRProgram& program,
     uint64_t text_off = page_up(off);   off = text_off + text_sec.size();
     uint64_t ro_off = align_up(off, 8); off = ro_off + rodata_sec.size();
     // RX segment: [ehdr_vaddr .. rx_end_vaddr)
-    uint64_t ehdr_vaddr = 0;            // bias-relative; loader slides
     uint64_t text_vaddr = text_off;     // file offset == vaddr pre-bias
     uint64_t ro_vaddr = ro_off;
     uint64_t rx_end = ro_off + rodata_sec.size();
@@ -409,9 +408,8 @@ std::vector<uint8_t> make_elf64_executable(
     uint16_t shstrndx = r16(rel, 62);
     uint64_t strtab_off = r64(rel, shoff + shstrndx * 64 + 24);
 
-    uint32_t text_idx = 0, data_idx = 0, rodata_idx = 0, bss_idx = 0;
     uint64_t text_off = 0, text_sz = 0, data_off = 0, data_sz = 0;
-    uint64_t rodata_off = 0, rodata_sz = 0, bss_sz = 0;
+    uint64_t rodata_off = 0, rodata_sz = 0;
     uint64_t symtab_off = 0, symtab_sz = 0, strtab_ofs = 0, strtab_sz = 0;
     uint64_t rela_text_off = 0, rela_text_sz = 0;
     uint64_t rela_data_off = 0, rela_data_sz = 0;
@@ -420,7 +418,6 @@ std::vector<uint8_t> make_elf64_executable(
     for (uint16_t i = 0; i < shnum; i++) {
         uint64_t base = shoff + i * 64;
         uint32_t name_off = r32(rel, base);
-        uint32_t sh_type = r32(rel, base + 4);
         uint64_t sh_sz = r64(rel, base + 32);
         uint64_t sh_off = r64(rel, base + 24);
 
@@ -428,10 +425,9 @@ std::vector<uint8_t> make_elf64_executable(
         for (size_t j = strtab_off + name_off; j < rel.size() && rel[j]; j++)
             name += (char)rel[j];
 
-        if (name == ".text") { text_idx = i; text_off = sh_off; text_sz = sh_sz; }
-        else if (name == ".data") { data_idx = i; data_off = sh_off; data_sz = sh_sz; }
-        else if (name == ".rodata") { rodata_idx = i; rodata_off = sh_off; rodata_sz = sh_sz; }
-        else if (name == ".bss") { bss_idx = i; bss_sz = sh_sz; }
+        if (name == ".text") { text_off = sh_off; text_sz = sh_sz; }
+        else if (name == ".data") { data_off = sh_off; data_sz = sh_sz; }
+        else if (name == ".rodata") { rodata_off = sh_off; rodata_sz = sh_sz; }
         else if (name == ".symtab") { symtab_off = sh_off; symtab_sz = sh_sz; }
         else if (name == ".strtab") { strtab_ofs = sh_off; strtab_sz = sh_sz; }
         else if (name == ".rela.text") { rela_text_off = sh_off; rela_text_sz = sh_sz; }

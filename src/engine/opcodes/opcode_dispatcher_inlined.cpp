@@ -434,8 +434,6 @@ void dispatch_opcode_inlined(CPU& cpu, const std::vector<uint8_t>& program, bool
         uint64_t val1 = cpu.get_register_mode_aware(static_cast<Register>(reg1));
         uint64_t val2 = cpu.get_register_mode_aware(static_cast<Register>(reg2));
         uint64_t result = val1 + val2;
-        uint64_t mask = cpu.get_operand_mask();
-        uint64_t masked_result = result & mask;
 
         // Flags: shared mode-aware setter (G3a) -- identical rules to the
         // consolidated handler and the fusion engine.

@@ -514,7 +514,7 @@ BackendArtifact X86Backend::emit(const IRProgram& program_in) {
             fprintf(stderr, "[map] idx=%zu off=%llu\n", idx, (unsigned long long)off);
         for (const auto& sym : program.symbols)
             if (sym.section == IRSectionKind::Text && sym.defined)
-                fprintf(stderr, "[labels] %s logical=%u\n", sym.name.c_str(), sym.offset);
+                fprintf(stderr, "[labels] %s logical=%zu\n", sym.name.c_str(), sym.offset);
     }
     auto adjusted_program = adjust_program_for_encoded_text(program, text_offset_map);
 
@@ -709,7 +709,7 @@ BackendArtifact X86Backend::emit_executable(const IRProgram& program) {
         size_t offset = 0;
         for (const auto& instr : program.instructions) {
             if (instr.section == IRSectionKind::Text && instr.line > 0) {
-                line_entries.push_back({offset, instr.line});
+                line_entries.push_back({offset, static_cast<uint32_t>(instr.line)});
             }
             offset += 4;  // approximate
         }

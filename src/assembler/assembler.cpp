@@ -2606,7 +2606,7 @@ void Assembler::AssemblerEngine::handle_memory_directive(const std::vector<std::
         return;
     }
 
-    if (size > DEMI_MAX_MEMORY_SIZE) { // 4GB max (64-bit addressing)
+    if (size > static_cast<int64_t>(DEMI_MAX_MEMORY_SIZE)) { // 4GB max (64-bit addressing)
         add_error(".memory directive cannot exceed 4GB (4294967296 bytes)");
         return;
     }

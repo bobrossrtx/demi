@@ -9,7 +9,7 @@ namespace CodeGen {
 // Single source of truth for instruction lengths is demi::isa (G1).
 // Encodings are mode-invariant (G2): one table covers both VM modes, so
 // the linear walk needs no mode parameter.
-size_t get_instruction_length(uint8_t opcode_byte, const uint8_t* program, size_t pos, size_t size) {
+size_t get_instruction_length([[maybe_unused]] uint8_t opcode_byte, const uint8_t* program, size_t pos, size_t size) {
     return demi::isa::instruction_length_at(program, pos, size);
 }
 
@@ -835,7 +835,7 @@ X86Register DISAToX86Compiler::get_writable_physical(uint8_t virt_reg) {
 // --- Data section support ---
 
 void DISAToX86Compiler::emit_data_initialization(const std::vector<uint8_t>& bytecode,
-                                                   uint32_t entry_point) {
+                                                   [[maybe_unused]] uint32_t entry_point) {
     // Scan the entire bytecode for non-zero bytes and copy them into the
     // memory buffer at RSI. Memory is zeroed by the _start stub.
     // In 32-bit mode, use 4-byte chunks because emit_mov_reg_imm64
@@ -850,7 +850,6 @@ void DISAToX86Compiler::emit_data_initialization(const std::vector<uint8_t>& byt
         // Include one trailing zero byte so null-terminated strings work
         if (run_end < bytecode.size()) run_end++;
         for (size_t chunk_start = run_start; chunk_start < run_end; chunk_start += chunk_size) {
-            size_t chunk_end = std::min(chunk_start + chunk_size, run_end);
             uint64_t val = 0;
             for (size_t i = 0; i < chunk_size && (chunk_start + i) < run_end; i++)
                 val |= static_cast<uint64_t>(bytecode[chunk_start + i]) << (i * 8);
@@ -1379,7 +1378,7 @@ void DISAToX86Compiler::translate_inl(uint8_t reg, uint8_t port) {
     encoder.emit_pop_reg(X86Register::RDI);
 }
 
-void DISAToX86Compiler::translate_instr(uint8_t reg, uint8_t port) {
+void DISAToX86Compiler::translate_instr([[maybe_unused]] uint8_t reg, [[maybe_unused]] uint8_t port) {
     // Complex string input - delegate to runtime
     emit_runtime_fallback("unimplemented_instr");
 }
@@ -2123,15 +2122,15 @@ X86Encoder::Label& DISAToX86Compiler::get_or_create_label(size_t bytecode_addres
 
 // --- Runtime helpers ---
 
-void DISAToX86Compiler::emit_runtime_fallback(const char* reason) {
+void DISAToX86Compiler::emit_runtime_fallback([[maybe_unused]] const char* reason) {
     encoder.emit_int3();
 }
 
-void DISAToX86Compiler::emit_runtime_call(const char* function_name) {
+void DISAToX86Compiler::emit_runtime_call([[maybe_unused]] const char* function_name) {
     encoder.emit_int3();
 }
 
-void DISAToX86Compiler::emit_device_io_call(uint16_t device_id, bool is_input) {
+void DISAToX86Compiler::emit_device_io_call([[maybe_unused]] uint16_t device_id, [[maybe_unused]] bool is_input) {
     encoder.emit_int3();
 }
 
@@ -2145,7 +2144,7 @@ void DISAToX86Compiler::setup_function_epilogue() {
     emit_function_epilogue();
 }
 
-void DISAToX86Compiler::emit_stack_frame_setup(size_t local_vars_size) {
+void DISAToX86Compiler::emit_stack_frame_setup([[maybe_unused]] size_t local_vars_size) {
 }
 
 void DISAToX86Compiler::emit_stack_frame_teardown() {

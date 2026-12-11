@@ -40,16 +40,14 @@ std::vector<uint8_t> make_elf32_executable(
     uint16_t shstrndx = r16(rel, 50);
     uint32_t strtab_off = r32(rel, shoff + shstrndx * 40 + 16);
 
-    uint32_t text_idx = 0, data_idx = 0, rodata_idx = 0, bss_idx = 0;
     uint32_t text_off = 0, text_sz = 0, data_off = 0, data_sz = 0;
-    uint32_t rodata_off = 0, rodata_sz = 0, bss_sz = 0;
+    uint32_t rodata_off = 0, rodata_sz = 0;
     uint32_t symtab_off = 0, symtab_sz = 0, strtab_ofs = 0, strtab_sz = 0;
     uint32_t reltext_off = 0, reltext_sz = 0;
 
     for (uint16_t i = 0; i < shnum; i++) {
         uint32_t base = shoff + i * 40;
         uint32_t name_off = r32(rel, base);
-        uint32_t sh_type = r32(rel, base + 4);
         uint32_t sh_sz = r32(rel, base + 20);
         uint32_t sh_off = r32(rel, base + 16);
 
@@ -57,10 +55,9 @@ std::vector<uint8_t> make_elf32_executable(
         for (size_t j = strtab_off + name_off; j < rel.size() && rel[j]; j++)
             name += (char)rel[j];
 
-        if (name == ".text") { text_idx = i; text_off = sh_off; text_sz = sh_sz; }
-        else if (name == ".data") { data_idx = i; data_off = sh_off; data_sz = sh_sz; }
-        else if (name == ".rodata") { rodata_idx = i; rodata_off = sh_off; rodata_sz = sh_sz; }
-        else if (name == ".bss") { bss_idx = i; bss_sz = sh_sz; }
+        if (name == ".text") { text_off = sh_off; text_sz = sh_sz; }
+        else if (name == ".data") { data_off = sh_off; data_sz = sh_sz; }
+        else if (name == ".rodata") { rodata_off = sh_off; rodata_sz = sh_sz; }
         else if (name == ".symtab") { symtab_off = sh_off; symtab_sz = sh_sz; }
         else if (name == ".strtab") { strtab_ofs = sh_off; strtab_sz = sh_sz; }
         else if (name == ".rel.text") { reltext_off = sh_off; reltext_sz = sh_sz; }
@@ -128,7 +125,6 @@ std::vector<uint8_t> make_elf32_executable(
     for (uint16_t i = 0; i < shnum; i++) {
         uint32_t base = shoff + i * 40;
         uint32_t name_off = r32(rel, base);
-        uint32_t sh_type = r32(rel, base + 4);
         uint32_t sh_sz = r32(rel, base + 20);
         uint32_t sh_off = r32(rel, base + 16);
 

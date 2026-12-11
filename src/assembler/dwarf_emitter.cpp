@@ -86,7 +86,6 @@ static std::vector<uint8_t> gen_debug_line(
 
     uint64_t current_addr = text_vaddr;
     uint32_t current_line = 1;
-    uint32_t current_file = 1;
 
     // Set initial file
     line_prog.push_back(0); // extended opcode

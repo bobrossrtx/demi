@@ -6,7 +6,7 @@
 
 using namespace DemiEngine_Registers;
 
-void handle_VCMPGT(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_VCMPGT(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     // VCMPGT uses fixed registers R0-R3 (dest) and R4-R7 (src) — no operands needed
     
     // Compare R0-R3 > R4-R7 element-wise

@@ -51,8 +51,8 @@ void handle_mul64(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     // Set flags based on the result
     bool zero = (result == 0);
     bool sign = (result < 0);
-    __int128 full_product = static_cast<__int128>(value1) * static_cast<__int128>(value2);
-    bool overflow = (full_product != static_cast<__int128>(result));
+    __extension__ __int128 full_product = static_cast<__int128>(value1) * static_cast<__int128>(value2);
+    __extension__ bool overflow = (full_product != static_cast<__int128>(result));
 
     uint32_t flags = cpu.get_flags();
     flags &= ~(FLAG_ZERO | FLAG_SIGN | FLAG_CARRY | FLAG_OVERFLOW);

@@ -455,7 +455,6 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
         uint32_t tramp_pad_off = static_cast<uint32_t>(code_.size());
         emit_u32(0);   // handler PC placeholder
         emit_opcode(OP_CALL);
-        uint32_t tramp_call_off = static_cast<uint32_t>(code_.size());
         emit_u32(0);   // main addr placeholder
         emit_opcode(0x42); emit_byte(0x02);   // TRY_POP (normal path)
         emit_opcode(OP_MOV); emit_byte(4); emit_byte(5);
@@ -1066,9 +1065,6 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
             // frame-relative slot addressing inside the handler is correct.
             // The catch variable's frame slot was reserved during the
             // pre-scan (collect_frame_locals) — the prologue size is final.
-            int saved_next = next_local_reg_;
-            int pad_id_reg = alloc_temp();
-            next_local_reg_ = saved_next;
             emit_opcode(0x42); emit_byte(0x01);
             uint32_t patch_off = static_cast<uint32_t>(code_.size());
             emit_u32(0);  // handler PC placeholder
@@ -2123,7 +2119,7 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                                 if (arg_regs[i] != static_cast<int>(i + arg_base)) {
                                     // 64-bit args move via MOV64: the plain
                                     // MOV truncates to 32 bits in 32-bit mode.
-                                    bool a64 = i + arg_base < static_cast<int>(expr.args.size()) &&
+                                    bool a64 = i + arg_base < static_cast<size_t>(expr.args.size()) &&
                                         expr.args[i + arg_base - arg_base] &&
                                         expr.args[i + arg_base - arg_base]->expr_type &&
                                         (expr.args[i + arg_base - arg_base]->expr_type->name == "i64" ||
@@ -2210,7 +2206,11 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             emit_load_imm(0, 208);
                             emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(sz_reg));
                             emit_opcode(0xCD); emit_byte(0x80);
-                            if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                            if (dest_reg != 0) {
+                                emit_opcode(OP_MOV);
+                            }
+                            emit_byte(static_cast<uint8_t>(dest_reg));
+                            emit_byte(0);
                             break;
                         }
                         if (obj == "array" && method == "get") {
@@ -2223,7 +2223,11 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                                 emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(arr_reg));
                                 emit_opcode(OP_MOV); emit_byte(1); emit_byte(static_cast<uint8_t>(idx_reg));
                                 emit_opcode(0xCD); emit_byte(0x80);
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                if (dest_reg != 0) {
+                                    emit_opcode(OP_MOV);
+                                }
+                                emit_byte(static_cast<uint8_t>(dest_reg));
+                                emit_byte(0);
                             }
                             break;
                         }
@@ -2239,7 +2243,11 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                                 emit_opcode(OP_MOV); emit_byte(1); emit_byte(static_cast<uint8_t>(idx_reg));
                                 emit_opcode(OP_MOV); emit_byte(2); emit_byte(static_cast<uint8_t>(val_reg));
                                 emit_opcode(0xCD); emit_byte(0x80);
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                if (dest_reg != 0) {
+                                    emit_opcode(OP_MOV);
+                                }
+                                emit_byte(static_cast<uint8_t>(dest_reg));
+                                emit_byte(0);
                             }
                             break;
                         }
@@ -2251,7 +2259,11 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                                 emit_load_imm(0, 216);
                                 emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(arr_reg));
                                 emit_opcode(0xCD); emit_byte(0x80);
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                if (dest_reg != 0) {
+                                    emit_opcode(OP_MOV);
+                                }
+                                emit_byte(static_cast<uint8_t>(dest_reg));
+                                emit_byte(0);
                             }
                             break;
                         }
@@ -2289,7 +2301,11 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                                 for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
                                     emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
                                 }
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                if (dest_reg != 0) {
+                                    emit_opcode(OP_MOV);
+                                }
+                                emit_byte(static_cast<uint8_t>(dest_reg));
+                                emit_byte(0);
                                 break;
                             }
                             // gfx.open(w, h) — SYS_GFX_OPEN(218).
@@ -2307,7 +2323,11 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(w_reg));
                             emit_opcode(OP_MOV); emit_byte(1); emit_byte(static_cast<uint8_t>(h_reg));
                             emit_opcode(0xCD); emit_byte(0x80);
-                            if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                            if (dest_reg != 0) {
+                                emit_opcode(OP_MOV);
+                            }
+                            emit_byte(static_cast<uint8_t>(dest_reg));
+                            emit_byte(0);
                             break;
                         }
                         if (obj == "gfx" && method == "present") {
@@ -2343,7 +2363,11 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                                 for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
                                     emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
                                 }
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                if (dest_reg != 0) {
+                                    emit_opcode(OP_MOV);
+                                }
+                                emit_byte(static_cast<uint8_t>(dest_reg));
+                                emit_byte(0);
                                 break;
                             }
                             // gfx.present(fb) — SYS_GFX_PRESENT(219)
@@ -2353,7 +2377,11 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             emit_load_imm(0, 219);
                             emit_opcode(OP_MOV); emit_byte(3); emit_byte(static_cast<uint8_t>(fb_reg));
                             emit_opcode(0xCD); emit_byte(0x80);
-                            if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                            if (dest_reg != 0) {
+                                emit_opcode(OP_MOV);
+                            }
+                            emit_byte(static_cast<uint8_t>(dest_reg));
+                            emit_byte(0);
                             break;
                         }
                         if (obj == "gfx" && method == "poll") {
@@ -2370,7 +2398,11 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                                 for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
                                     emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
                                 }
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                if (dest_reg != 0) {
+                                    emit_opcode(OP_MOV);
+                                }
+                                emit_byte(static_cast<uint8_t>(dest_reg));
+                                emit_byte(0);
                                 break;
                             }
                             // gfx.poll() or gfx.poll(state_vm) —
@@ -2384,7 +2416,11 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             }
                             emit_load_imm(0, 220);
                             emit_opcode(0xCD); emit_byte(0x80);
-                            if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                            if (dest_reg != 0) {
+                                emit_opcode(OP_MOV);
+                            }
+                            emit_byte(static_cast<uint8_t>(dest_reg));
+                            emit_byte(0);
                             break;
                         }
                         if (obj == "gfx" && method == "close") {
@@ -2401,13 +2437,21 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                                 for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
                                     emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
                                 }
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                if (dest_reg != 0) {
+                                    emit_opcode(OP_MOV);
+                                }
+                                emit_byte(static_cast<uint8_t>(dest_reg));
+                                emit_byte(0);
                                 break;
                             }
                             // gfx.close() — SYS_GFX_CLOSE(221)
                             emit_load_imm(0, 221);
                             emit_opcode(0xCD); emit_byte(0x80);
-                            if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                            if (dest_reg != 0) {
+                                emit_opcode(OP_MOV);
+                            }
+                            emit_byte(static_cast<uint8_t>(dest_reg));
+                            emit_byte(0);
                             break;
                         }
                         if (obj == "gfx" && (method == "width" || method == "height")) {
@@ -2430,7 +2474,11 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                                 for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
                                     emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
                                 }
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                if (dest_reg != 0) {
+                                    emit_opcode(OP_MOV);
+                                }
+                                emit_byte(static_cast<uint8_t>(dest_reg));
+                                emit_byte(0);
                                 break;
                             }
                             // VM mode: no engine query vector yet — -1
@@ -2455,7 +2503,11 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                                 for (auto rit = live_regs.rbegin(); rit != live_regs.rend(); ++rit) {
                                     emit_opcode(OP_POP); emit_byte(static_cast<uint8_t>(*rit));
                                 }
-                                if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                                if (dest_reg != 0) {
+                                    emit_opcode(OP_MOV);
+                                }
+                                emit_byte(static_cast<uint8_t>(dest_reg));
+                                emit_byte(0);
                                 break;
                             }
                             // VM mode: SYS_GFX_RESIZABLE(224) — the engine's
@@ -2466,7 +2518,11 @@ void IRGenerator::generate_expr(const DemiExpr& expr, int dest_reg) {
                             emit_load_imm(0, 224);
                             emit_opcode(OP_MOV); emit_byte(1); emit_byte(static_cast<uint8_t>(vm_lock_reg));
                             emit_opcode(0xCD); emit_byte(0x80);
-                            if (dest_reg != 0) emit_opcode(OP_MOV); emit_byte(static_cast<uint8_t>(dest_reg)); emit_byte(0);
+                            if (dest_reg != 0) {
+                                emit_opcode(OP_MOV);
+                            }
+                            emit_byte(static_cast<uint8_t>(dest_reg));
+                            emit_byte(0);
                             break;
                         }
                         // Dotted VM-function call. Two shapes:

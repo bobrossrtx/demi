@@ -21,7 +21,7 @@ void handle_mulex(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
 #if defined(__GNUC__) || defined(__clang__)
         #pragma GCC diagnostic push
         #pragma GCC diagnostic ignored "-Wpedantic"
-        unsigned __int128 result128 = static_cast<unsigned __int128>(value1) *
+        __extension__ unsigned __int128 result128 = static_cast<unsigned __int128>(value1) *
                                       static_cast<unsigned __int128>(value2);
         uint64_t result = static_cast<uint64_t>(result128);
         bool overflow = (result128 >> 64) != 0;
