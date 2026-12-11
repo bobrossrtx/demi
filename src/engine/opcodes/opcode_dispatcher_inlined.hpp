@@ -7,12 +7,29 @@ class CPU;
 
 // High-performance dispatcher with inlined handlers for common operations
 
-// Check if threaded code is supported
+// Check if computed goto support is available at compile time.
+// IMPORTANT: Disabled when AddressSanitizer is active (computed goto and
+// ASan are incompatible). This is the same detection block the old
+// threaded dispatcher used; it must stay in this header because
+// cpu.cpp includes it before X11 headers (Xlib.h defines __has_feature(x)
+// to 0, which would otherwise disable the computed-goto dispatcher).
 #ifndef USE_THREADED_CODE
-#ifdef __GNUC__
-#define USE_THREADED_CODE 1
+#if defined(__SANITIZE_ADDRESS__)
+    #define USE_THREADED_CODE 0  // AddressSanitizer detected (GCC) - use fallback
+#elif defined(__has_feature)
+    #if __has_feature(address_sanitizer)
+        #define USE_THREADED_CODE 0  // AddressSanitizer detected (Clang) - use fallback
+    #elif defined(__clang__)
+        #define USE_THREADED_CODE 1  // Clang with computed goto support
+    #else
+        #define USE_THREADED_CODE 0  // Fallback for unknown compiler
+    #endif
+#elif defined(__GNUC__) && (__GNUC__ > 2 || (__GNUC__ == 2 && __GNUC_MINOR__ >= 95))
+    #define USE_THREADED_CODE 1  // GCC with computed goto support
+#elif defined(__clang__)
+    #define USE_THREADED_CODE 1  // Clang also supports computed goto
 #else
-#define USE_THREADED_CODE 0
+    #define USE_THREADED_CODE 0  // Fallback to switch-case for other compilers
 #endif
 #endif
 

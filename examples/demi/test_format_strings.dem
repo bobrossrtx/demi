@@ -1,0 +1,22 @@
+// test_format_strings.dem — backtick format strings: `text !{expr}` with
+// string, integer, arithmetic, and boolean interpolations, plus {{ }}
+// literal-brace escapes. Requires the string stdlib (Str.concat /
+// Str.from_int do the building).
+//
+// Expected Output:
+//   Hello Demi, n=42 sum=45 flag=true
+//   braces: {literal} done
+
+#include Console = <stdlib.io>;
+#include Str = <stdlib.text>;
+
+pub fn main() -> i32 {
+    let name = "Demi";
+    let n = 42;
+    let pi = 3;
+    Console.print(`Hello !{name}, n=!{n} sum=!{n + pi} flag=!{n > 10}`);
+    Console.print_i32(10);
+    Console.print(`braces: {{literal}} done`);
+    Console.print_i32(10);
+    return 0;
+}

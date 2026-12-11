@@ -6,7 +6,7 @@ CXX := g++
 CXXFLAGS := -Wall -Wextra -std=c++17 -O2 -I../../../include -I../../../src -I../../../extern/fmt/include
 
 ifeq ($(BUILD_TYPE),debug)
-    CXXFLAGS += -DDEMI_DEBUG_BUILD -D_GLIBCXX_DEBUG -DDEMI_DEBUG_MODE
+    CXXFLAGS += -DDEMI_DEBUG_BUILD -DDEMI_DEBUG_MODE
     LIB_SUFFIX := -debug
 else
     LIB_SUFFIX := -release
@@ -21,7 +21,7 @@ all: $(TARGET)
 
 $(TARGET): main.cpp $(LIB_STATIC)
 	@echo "🔗 Linking $(TARGET) (mode: $(BUILD_TYPE)) with libdemi..."
-	$(CXX) $(CXXFLAGS) $< $(LIB_STATIC) -pthread -lstdc++fs -o $@
+	$(CXX) $(CXXFLAGS) $< $(LIB_STATIC) -pthread -lstdc++fs -lX11 -o $@
 	@echo "✅ Built $(TARGET) successfully"
 
 assemble: hello.hex

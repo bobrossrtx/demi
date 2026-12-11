@@ -1,0 +1,29 @@
+// alg_collatz.dem — Collatz chain lengths for n in 1..500, sum lengths
+// category: Demi Math
+// expect: done
+
+#include Console = <stdlib.io>;
+
+pub fn main() -> i32 {
+    let mut total = 0;
+    let mut n = 1;
+    while n <= 8000 {
+        let mut m = n;
+        let mut steps = 0;
+        while m != 1 {
+            if m % 2 == 0 {
+                m = m / 2;
+            } else {
+                m = 3 * m + 1;
+            }
+            steps = steps + 1;
+        }
+        total = total + steps;
+        n = n + 1;
+    }
+    Console.print_int(total);
+    Console.print_i32(10);
+    Console.print("done");
+    Console.print_i32(10);
+    return 0;
+}

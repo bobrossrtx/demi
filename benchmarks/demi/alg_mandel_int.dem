@@ -1,0 +1,44 @@
+// alg_mandel_int.dem — fixed-point escape-count iteration over a
+// positive region near the parabolic boundary (c_real 0.20-0.28,
+// c_imag 0-0.059 at 100x scale). All intermediates stay small and
+// non-negative, so the arithmetic is identical in 32-bit and 64-bit VM
+// modes (G2) and in the C baseline. Escaped = points that exceed |z| > 2.
+// category: Demi Math
+// expect: done
+
+#include Console = <stdlib.io>;
+
+pub fn main() -> i32 {
+    let mut escaped = 0;
+    let mut py = 0;
+    while py < 24 {
+        let ci = (py * 25) / 100;
+        let mut px = 0;
+        while px < 40 {
+            let cr = 20 + (px * 21) / 100;
+            let mut zr = 0;
+            let mut zi = 0;
+            let mut iter = 0;
+            while iter < 192 {
+                let zr2 = zr * zr / 100;
+                let zi2 = zi * zi / 100;
+                if zr2 + zi2 > 400 {
+                    escaped = escaped + 1;
+                    iter = 10000;
+                } else {
+                    let nzr = zr2 - zi2 + cr;
+                    zi = zr * zi / 50 + ci;
+                    zr = nzr;
+                    iter = iter + 1;
+                }
+            }
+            px = px + 1;
+        }
+        py = py + 1;
+    }
+    Console.print_int(escaped);
+    Console.print_i32(10);
+    Console.print("done");
+    Console.print_i32(10);
+    return 0;
+}

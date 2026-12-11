@@ -1,6 +1,6 @@
-# Embedding DemiEngine (`libdemi`)
+# Embedding Demi (`libdemi`)
 
-DemiEngine is designed to be a standalone, general-purpose Virtual Machine, but you can also safely host it inside parent applications to execute untrusted user code. A public Embedded API (`demi/engine.hpp`) is available for this purpose.
+Demi is designed to be a standalone, general-purpose Virtual Machine, but you can also safely host it inside parent applications to execute untrusted user code. A public Embedded API (`demi/engine.hpp`) is available for this purpose.
 
 ## Supported Languages and Bindings
 Currently, the core engine SDK exposes public headers under `include/demi/`:
@@ -24,7 +24,7 @@ All callbacks (hooks) execute synchronously on the calling thread, during the en
 
 ## Security Posture
 
-When hosting DemiEngine, it is highly recommended to instantiate the configuration with both Sandbox and Strict I/O enabled to prevent Remote Code Execution (RCE) and Denial of Service (DoS):
+When hosting Demi, it is highly recommended to instantiate the configuration with both Sandbox and Strict I/O enabled to prevent Remote Code Execution (RCE) and Denial of Service (DoS):
 
 ```cpp
 #include <demi/engine.hpp>
@@ -48,9 +48,24 @@ When `--sandbox` (or `enable_sandbox`) is enabled:
 - **Process and Network Syscalls**: Syscalls like `fork`, `execve`, or `socket` immediately return errors or halt the VM with a security fault.
 
 ### Watchdog Protection
-When allowing untrusted assembly code, infinite loops (e.g. `loop: JMP loop`) can tie up the host thread. `max_execution_ticks` creates a quota system; if the VM executes more instructions than allowed, it throws a `WATCHDOG_TIMEOUT` and shuts down cleanly.
+When allowing untrusted assembly code, infinite loops (e.g. `loop: JMP loop`) can tie up the host thread. `max_execution_ticks` creates a quota system; if the VM executes more instructions than allowed, `run()` returns with the completion reason `WATCHDOG_TIMEOUT` instead of running forever.
 
-The default value is **5,000,000 ticks** (5 million). This is enough for most real workloads while preventing unbounded execution. Set to `0` to disable the watchdog entirely (only do this for trusted code).
+### Bytecode Validation (load-time gate)
+`load_executable()` (and the C helper `demi_engine_load_executable()`) validates
+the program image before any byte reaches the dispatcher: every instruction
+reachable from the entry point must be complete, name a handler, use in-range
+register indexes, and jump only to in-image targets. Malformed images are
+rejected with `INVALID_BINARY` and a `PC 0x...: reason` message -- guest
+bytecode is treated as untrusted. The validation covers exactly what the CPU
+can execute; unreachable bytes (data sections) are never decoded. During the
+v0.1.0 transition window, setting `DEMI_BYTECODE_PERMISSIVE=1` in the
+environment downgrades the rejection to a warning on stderr.
+
+The C helper `demi_engine_default_config()` defaults to **5,000,000 ticks**
+(5 million); `demi_engine_sandboxed_config()` defaults to 100 million. The
+plain C++ `demi::Config` default constructor leaves the watchdog disabled
+(`max_execution_ticks = 0`), so set it explicitly when embedding. Set to `0`
+to disable the watchdog entirely (only do this for trusted code).
 
 You can configure this in `demi_config_t`:
 
@@ -75,7 +90,7 @@ demi::Engine vm(config);
 
 ## Virtual Memory & VRAM Hooking
 
-If you are embedding DummyEngine in a Game (e.g., Minecraft mod), you map memory regions manually and intercept writes to implement "VRAM" or Memory-Mapped I/O:
+If you are embedding Demi in a game (for example a Minecraft mod), you map memory regions manually and intercept writes to implement "VRAM" or memory-mapped I/O:
 
 ```cpp
 vm.set_memory_write_hook(0xA000, 0xB000, [](uint64_t addr, uint8_t value) {
@@ -146,12 +161,12 @@ static void on_stdout(int fd, const uint8_t* data, size_t size, void* user) {
 }
 
 int main(void) {
-    demi_config_t cfg = demi_engine_sandboxed_config(\"/safe/jail\");
+    demi_config_t cfg = demi_engine_sandboxed_config("/safe/jail");
     cfg.max_execution_ticks = 10 * 1000 * 1000;
 
     demi_engine_t vm = demi_engine_create(&cfg);
     if (!vm) {
-        fprintf(stderr, \"failed to create engine\\n\");
+        fprintf(stderr, "failed to create engine\n");
         return 1;
     }
 
@@ -204,16 +219,16 @@ If you need complete control over how an operating system is emulated within you
 
 ```cpp
 vm.set_syscall_hook([](uint32_t syscall_id, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4, uint32_t arg5, int32_t& result) -> bool {
-    if (syscall_id == 60) { // sys_exit
+    if (syscall_id == 1) { // sys_exit (i386 convention used by the VM)
         my_custom_exit_logger();
         result = 0;
-        return true; // Bypass default DemiEngine processing
+        return true; // Bypass default Demi processing
     }
-    return false; // Let DemiEngine handle it (Sandbox/VFS logic)
+    return false; // Let Demi handle it (Sandbox/VFS logic)
 });
 ```
 
-Using the API ensures the complexities of internal subsystems (`cpu.hpp`, 134-registers, memory mappings) are cleanly decoupled from the embedding host.
+Using the API ensures the complexities of internal subsystems (`cpu.hpp`, 138 registers, memory mappings) are cleanly decoupled from the embedding host.
 
 ### Program load base note
 When loading raw assembled blobs that use label addresses directly for syscalls (e.g. `LOAD_IMM RCX, msg`), those label values are offsets in the emitted blob. In that case, load at base `0` (or assemble with an explicit origin) so guest pointers line up with VM memory.

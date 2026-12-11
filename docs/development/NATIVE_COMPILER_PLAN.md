@@ -1,8 +1,22 @@
 # D-ISA to x86-64 Native Compiler Implementation Plan
 
+> **Historical document.** Written as a session/plan record; not maintained.
+> For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
+> `roadmap.md`.
+
+> Status note: this document started as the implementation plan for the native compiler.
+> The encoder, register allocator, ELF emitter, and `DISAToX86Compiler` are now implemented.
+> Native compilation currently covers core arithmetic, control flow, memory operations,
+> INT 0x80 bridging, and the x87 FPU showcase in
+> `examples/x86/features/fpu_showcase.asm`, including FINIT, FCLEX, FLD, FST,
+> FSTP, FILD, FIST, FISTP, FADD, FSUB, FMUL, FDIV, FSIN, FCOS, FTAN, FSQRT,
+> FABS, FCHS, FSTCW, FLDCW, FSTSW, FCOMPP, and FUCOMPP.
+> The remaining sections below are best read as historical planning notes and future
+> optimization ideas, not as a current checklist.
+
 ## 🎯 Overview
 
-Transform DemiEngine from a VM-based system to a true native code compiler that translates D-ISA bytecode directly to x86-64 machine code.
+Transform Demi from a VM-based system to a true native code compiler that translates D-ISA bytecode directly to x86-64 machine code.
 
 ## 📋 Implementation Phases
 
@@ -28,7 +42,7 @@ Transform DemiEngine from a VM-based system to a true native code compiler that 
   - [ ] Simple linear scan allocation
   - [ ] Basic spill/reload mechanism
   - [ ] Register lifetime tracking
-- [ ] Map DemiEngine's 134 registers to x86-64's 16 registers
+- [ ] Map Demi's 134 registers to x86-64's 16 registers
 - [ ] Stack frame management for spilled registers
 
 ### Phase 2: Core Translation (Weeks 3-4)
@@ -66,7 +80,7 @@ Transform DemiEngine from a VM-based system to a true native code compiler that 
 - [ ] LOAD instruction → MOV reg, [base+offset]
 - [ ] STORE instruction → MOV [base+offset], reg
 - [ ] Memory addressing mode translation
-- [ ] Handle DemiEngine's memory model vs x86-64 memory model
+- [ ] Handle Demi's memory model vs x86-64 memory model
 
 #### Week 6: Stack Operations
 
@@ -106,7 +120,7 @@ Transform DemiEngine from a VM-based system to a true native code compiler that 
 
 #### Week 10: Integration & Testing
 
-- [ ] Integrate compiler into main DemiEngine executable
+- [ ] Integrate compiler into main Demi executable
 - [ ] Add `--native-compile` flag to command line
 - [ ] Comprehensive test suite
 - [ ] Performance benchmarking vs VM execution
@@ -116,7 +130,7 @@ Transform DemiEngine from a VM-based system to a true native code compiler that 
 
 ### Challenge 1: Register Pressure
 
-**Problem**: DemiEngine has 134 registers, x86-64 has 16
+**Problem**: Demi has 134 registers, x86-64 has 16
 **Solution**:
 
 - Intelligent register allocation with spilling
@@ -125,16 +139,16 @@ Transform DemiEngine from a VM-based system to a true native code compiler that 
 
 ### Challenge 2: Memory Model Differences
 
-**Problem**: DemiEngine's memory addressing vs x86-64
+**Problem**: Demi's memory addressing vs x86-64
 **Solution**:
 
 - Abstract memory interface
 - Address translation layer
-- Efficient mapping of DemiEngine addressing modes
+- Efficient mapping of Demi addressing modes
 
 ### Challenge 3: Device I/O Translation
 
-**Problem**: DemiEngine's device model doesn't map to x86-64
+**Problem**: Demi's device model doesn't map to x86-64
 **Solution**:
 
 - Runtime library for device operations

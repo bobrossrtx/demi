@@ -93,7 +93,7 @@ docs/
 │
 └── archive/                           # Historical/Deprecated (6 files)
     ├── README.md
-    ├── RENAME_CHECKLIST.md           # VirtComp→DemiEngine
+    ├── RENAME_CHECKLIST.md           # VirtComp→Demi
     ├── TEST_FLAGS.md.old             # Old test flags doc
     ├── DOCUMENTATION_VERIFICATION_FINDINGS.md
     ├── DOCUMENTATION_CORRECTIONS_SUMMARY.md

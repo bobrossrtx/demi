@@ -3,6 +3,8 @@
 #include <sstream>
 #include <algorithm>
 #include <regex>
+#include <mutex>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 
@@ -37,6 +39,188 @@ std::string Preprocessor::preprocess(const std::string& source, const std::strin
     
     while (std::getline(stream, line)) {
         current_line++;
+        std::string trimmed_line = trim(line);
+        
+        // Handle .rept / .endr blocks
+        if (trimmed_line.substr(0, 5) == ".rept") {
+            if (!should_include_line()) {
+                // Skip lines until .endr
+                while (std::getline(stream, line)) {
+                    current_line++;
+                    if (trim(line) == ".endr") break;
+                }
+                continue;
+            }
+            std::string count_str = trim(trimmed_line.substr(5));
+            int count = 0;
+            try { count = std::stoi(count_str); }
+            catch (...) { add_error("Invalid .rept count: " + count_str); continue; }
+            if (count < 0) { add_error("Negative .rept count"); continue; }
+            
+            // Collect body lines until .endr
+            std::vector<std::string> body;
+            int endr_line = 0;
+            while (std::getline(stream, line)) {
+                current_line++;
+                std::string tl = trim(line);
+                if (tl == ".endr") { endr_line = current_line; break; }
+                body.push_back(line);
+            }
+            if (endr_line == 0) {
+                add_error(".rept without matching .endr at line " + std::to_string(current_line - (int)body.size()));
+                continue;
+            }
+            
+            // Output body count times
+            for (int i = 0; i < count; i++) {
+                for (const auto& body_line : body) {
+                    std::string processed = process_line(body_line, base_path);
+                    if (!processed.empty()) {
+                        result += processed + "\n";
+                    }
+                }
+            }
+            continue;
+        }
+        
+        if (trimmed_line == ".endr") {
+            add_error("Stray .endr without .rept/.irp at line " + std::to_string(current_line));
+            continue;
+        }
+
+        // Handle .irp / .irpc blocks (parameterized repeat)
+        if (trimmed_line.substr(0, 4) == ".irp" || trimmed_line.substr(0, 5) == ".irpc") {
+            bool is_irpc = (trimmed_line.size() >= 5 && trimmed_line.substr(0, 5) == ".irpc");
+            if (!should_include_line()) {
+                while (std::getline(stream, line)) {
+                    current_line++;
+                    if (trim(line) == ".endr") break;
+                }
+                continue;
+            }
+
+            // Parse: .irp param, val1, val2, ...  or  .irpc param, "string"
+            std::string rest = trim(trimmed_line.substr(is_irpc ? 5 : 4));
+            size_t comma = rest.find(',');
+            if (comma == std::string::npos) { add_error("Invalid .irp/.irpc syntax"); continue; }
+            std::string param = trim(rest.substr(0, comma));
+            std::string values_str = trim(rest.substr(comma + 1));
+
+            // Collect body until .endr
+            std::vector<std::string> body;
+            while (std::getline(stream, line)) {
+                current_line++;
+                std::string tl = trim(line);
+                if (tl == ".endr") break;
+                body.push_back(line);
+            }
+
+            // Generate values
+            std::vector<std::string> values;
+            if (is_irpc) {
+                // .irpc: iterate over characters in the string
+                // Remove quotes if present
+                if (values_str.size() >= 2 && values_str[0] == '"' && values_str.back() == '"')
+                    values_str = values_str.substr(1, values_str.size() - 2);
+                for (char c : values_str) {
+                    values.push_back(std::string(1, c));
+                }
+            } else {
+                // .irp: comma-separated values
+                std::istringstream vs(values_str);
+                std::string val;
+                while (std::getline(vs, val, ',')) {
+                    val = trim(val);
+                    if (!val.empty()) values.push_back(val);
+                }
+            }
+
+            // Expand the body for each value
+            for (const auto& val : values) {
+                for (const auto& bline : body) {
+                    std::string expanded = bline;
+                    std::string pattern = "\\" + param;
+                    size_t pos = 0;
+                    while ((pos = expanded.find(pattern, pos)) != std::string::npos) {
+                        expanded.replace(pos, pattern.length(), val);
+                        pos += val.length();
+                    }
+                    result += expanded + "\n";
+                }
+            }
+            continue;
+        }
+        
+        // Handle .macro / .endm blocks
+        if (trimmed_line.substr(0, 6) == ".macro") {
+            if (!should_include_line()) {
+                while (std::getline(stream, line)) {
+                    current_line++;
+                    if (trim(line) == ".endm") break;
+                }
+                continue;
+            }
+            std::string rest = trim(trimmed_line.substr(6));
+            std::istringstream rs(rest);
+            std::string macro_name;
+            rs >> macro_name;
+            if (macro_name.empty()) {
+                add_error(".macro without name");
+                continue;
+            }
+            std::vector<std::string> params;
+            std::string param;
+            while (rs >> param) {
+                if (!param.empty() && param.back() == ',') param.pop_back();
+                if (!param.empty()) params.push_back(param);
+            }
+            std::vector<std::string> body;
+            int endm_line = 0;
+            while (std::getline(stream, line)) {
+                current_line++;
+                if (trim(line) == ".endm") { endm_line = current_line; break; }
+                body.push_back(line);
+            }
+            if (endm_line == 0) {
+                add_error(".macro without matching .endm");
+                continue;
+            }
+            std::string body_str;
+            for (size_t i = 0; i < body.size(); i++) {
+                if (i > 0) body_str += "\n";
+                body_str += body[i];
+            }
+            macros[macro_name] = MacroDefinition(macro_name, params, body_str);
+            continue;
+        }
+        
+        if (trimmed_line == ".endm") {
+            add_error("Stray .endm without .macro at line " + std::to_string(current_line));
+            continue;
+        }
+        
+        // Check for macro invocation: first word matches a function macro
+        std::string first_word;
+        { std::istringstream ls(trimmed_line); ls >> first_word; }
+        if (!first_word.empty() && first_word[0] != '.') {
+            auto it = macros.find(first_word);
+            if (it != macros.end() && it->second.is_function_macro) {
+                std::string rest_of_line = trim(trimmed_line.substr(first_word.length()));
+                std::vector<std::string> args;
+                if (!rest_of_line.empty()) {
+                    std::istringstream as(rest_of_line);
+                    std::string arg;
+                    while (std::getline(as, arg, ',')) args.push_back(trim(arg));
+                }
+                std::string expanded = expand_function_macro(it->second, args);
+                if (!expanded.empty()) {
+                    // Re-preprocess to handle nested macros and .equ
+                    result += preprocess(expanded, base_path);
+                }
+                continue;
+            }
+        }
+        
         std::string processed_line = process_line(line, base_path);
         if (!processed_line.empty()) {
             result += processed_line + "\n";
@@ -110,6 +294,15 @@ std::string Preprocessor::process_line(const std::string& line, const std::strin
         state.in_else = false;
         conditional_stack.push(state);
         return "";
+    } else if (trimmed.substr(0, 3) == ".if" && trimmed.substr(0, 6) != ".ifdef" && trimmed.substr(0, 7) != ".ifndef") {
+        std::string expr = trim(trimmed.substr(3));
+        bool condition = evaluate_expression(expr);
+        ConditionalState state;
+        state.is_true = condition;
+        state.has_matched = condition;
+        state.in_else = false;
+        conditional_stack.push(state);
+        return "";
     } else if (trimmed.substr(0, 5) == ".elif") {
         if (conditional_stack.empty()) {
             add_error(".elif without matching .ifdef/.ifndef");
@@ -139,13 +332,30 @@ std::string Preprocessor::expand_macros(const std::string& text) {
     
     for (const auto& [name, macro] : macros) {
         if (macro.is_function_macro) {
-            auto& pattern = macro_regex_cache_[name];
-            if (pattern == nullptr) {
-                pattern = std::make_unique<std::regex>(name + R"(\s*\(([^)]*)\))");
+            // Fast path: skip the regex entirely when the macro name does
+            // not appear in the text. regex_search is the dominant cost of
+            // preprocessing (a bracket-expression scan per call); most
+            // lines reference no macros at all.
+            if (result.find(name) == std::string::npos) {
+                continue;
             }
+            // Function-macro patterns depend only on the macro name, so
+            // they are cached process-wide (compiling a std::regex costs
+            // ~100k instructions; the per-test cache rebuilt them for every
+            // assembled test — 37% of the whole suite in regex compilation).
+            static std::unordered_map<std::string, std::unique_ptr<std::regex>> shared_regex_cache;
+            static std::mutex regex_cache_mutex;
+            std::unique_ptr<std::regex>& pattern_ref = [&]() -> std::unique_ptr<std::regex>& {
+                std::lock_guard<std::mutex> lock(regex_cache_mutex);
+                return shared_regex_cache[name];
+            }();
+            if (pattern_ref == nullptr) {
+                pattern_ref = std::make_unique<std::regex>(name + R"(\s*\(([^)]*)\))");
+            }
+            const std::regex& pattern = *pattern_ref;
             std::smatch match;
             
-            while (std::regex_search(result, match, *pattern)) {
+            while (std::regex_search(result, match, pattern)) {
                 std::string args_str = match[1].str();
                 std::vector<std::string> args = parse_macro_args(args_str);
                 std::string expanded = expand_function_macro(macro, args);
@@ -347,7 +557,7 @@ void Preprocessor::handle_elif(const std::string& condition) {
         return;
     }
     
-    bool cond_result = evaluate_condition(condition);
+    bool cond_result = evaluate_expression(condition);
     state.is_true = !state.has_matched && cond_result;
     if (state.is_true) {
         state.has_matched = true;
@@ -379,18 +589,66 @@ void Preprocessor::handle_endif() {
     conditional_stack.pop();
 }
 
-bool Preprocessor::evaluate_condition(const std::string& condition) {
-    std::string trimmed = trim(condition);
-    
-    // Simple condition evaluation - just check if macro is defined
-    if (trimmed.length() >= 10 && trimmed.substr(0, 8) == "defined(" && trimmed.back() == ')') {
-        std::string macro_name = trimmed.substr(8, trimmed.length() - 9);
-        macro_name = trim(macro_name);
-        return is_defined(macro_name);
+bool Preprocessor::evaluate_expression(const std::string& expr) {
+    std::string s = trim(expr);
+
+    // Check for comparison operators
+    const char* ops[] = {"==", "!=", "<=", ">=", "<", ">"};
+    for (auto op : ops) {
+        size_t pos = s.find(op);
+        if (pos != std::string::npos) {
+            std::string left = trim(s.substr(0, pos));
+            std::string right = trim(s.substr(pos + strlen(op)));
+
+            int64_t l = resolve_value(left);
+            int64_t r = resolve_value(right);
+
+            if (strcmp(op, "==") == 0) return l == r;
+            if (strcmp(op, "!=") == 0) return l != r;
+            if (strcmp(op, "<") == 0)  return l < r;
+            if (strcmp(op, ">") == 0)  return l > r;
+            if (strcmp(op, "<=") == 0) return l <= r;
+            if (strcmp(op, ">=") == 0) return l >= r;
+            return false;
+        }
     }
-    
-    // Direct macro name check
-    return is_defined(trimmed);
+
+    // No operator — truthy check: non-zero value or defined macro
+    int64_t val = resolve_value(s);
+    return val != 0;
+}
+
+int64_t Preprocessor::resolve_value(const std::string& s) const {
+    // Inline trim to avoid non-const method call
+    auto trim_local = [](const std::string& str) -> std::string {
+        const char* ws = " \t\n\r\f\v";
+        size_t start = str.find_first_not_of(ws);
+        if (start == std::string::npos) return "";
+        size_t end = str.find_last_not_of(ws);
+        return str.substr(start, end - start + 1);
+    };
+    std::string t = trim_local(s);
+    if (t.empty()) return 0;
+
+    // Check if it's a hex literal
+    if (t.size() >= 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X')) {
+        try { return std::stoll(t.substr(2), nullptr, 16); }
+        catch (...) { return 0; }
+    }
+    // Check if it's a number
+    bool is_num = true;
+    for (char c : t) if (!isdigit(c) && c != '-') { is_num = false; break; }
+    if (is_num) {
+        try { return std::stoll(t); }
+        catch (...) { return 0; }
+    }
+    // Check if it's a defined macro
+    auto it = macros.find(t);
+    if (it != macros.end() && !it->second.is_function_macro) {
+        return resolve_value(it->second.body);
+    }
+    // Unknown — return 0
+    return 0;
 }
 
 std::string Preprocessor::read_file(const std::string& filepath) {

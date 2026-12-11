@@ -1,15 +1,9 @@
-# DemiEngine Testing Framework
+# Demi Testing Framework
 
 ## Summary
 
-
-
-Test coverage:
-
-- 78 unit tests pass
-- 68 assembly tests pass
-- 42 integration tests pass
-- 188 total tests pass
+Run the runners for live counts (415 unit + 588 assembly at the time of
+writing; the suite grows continuously):
 
 ## 🎯 Implementation Results
 
@@ -29,7 +23,7 @@ Test coverage:
 3. **✅ Memory Tests**: Load/store operations, bounds checking, stack operations
 4. **✅ Control Flow Tests**: Jump conditions, flags, conditional execution
 5. **✅ Device I/O Tests**: Console, device ports, input/output validation
-6. **✅ Extended Register Tests**: 134-register system, SIMD, FPU, MMX validation
+6. **✅ Extended Register Tests**: 138-register system, SIMD, FPU, MMX validation
 7. **✅ Assembler Tests**: DB directives, .org handling, label resolution
 8. **✅ Integration Tests**: Real-world program execution, multi-component scenarios
 
@@ -320,11 +314,11 @@ TEST_SUITE("Arithmetic Instructions") {
 
 ### Achieved Metrics
 
-1. **✅ Test Coverage**: 100% code coverage achieved (100/100 tests passing)
-2. **✅ Test Speed**: All tests run in ~2-3 seconds (exceeded target)
-3. **✅ Error Detection**: Successfully catches regressions and validates all functionality
-4. **✅ Maintainability**: Easy to add new tests for new features (proven by recent additions)
-5. **✅ Educational Value**: Clear, understandable test code with detailed comments
+1. **✅ Test Coverage**: All dispatchable opcodes exercised by the combined suite
+2. **✅ Test Speed**: Both suites run in well under a second
+3. **✅ Error Detection**: Catches regressions and validates functionality
+4. **✅ Maintainability**: Simple TEST_CASE / .test-block formats
+5. **✅ Educational Value**: Tests double as usage examples
 
 ### Results
 
@@ -335,7 +329,7 @@ TEST_SUITE("Arithmetic Instructions") {
 ### Key Technical Outcomes
 
 - DB directive system: assembler validation with hybrid format detection
-- Extended register support: 134-register system validation
+- Extended register support: 138-register system validation
 - Integration corrections: fixed register range and instruction encoding edge cases
 - Coverage of critical paths and edge cases
 

@@ -1,6 +1,190 @@
 # Changelog
 
-All notable changes to DemiEngine will be documented in this file.
+All notable changes to Demi will be documented in this file.
+
+## [0.1.0-alpha] — release gate, measured performance, debuggability
+
+### 🚀 Performance (all measured on the 8-kernel benchmark suite,
+### `benchmarks/results/`)
+<!-- perf:generated:start -->
+- **Native code within 6.03-97.42x of gcc -O2** and **1574-2999x faster than the VM** on the same kernels (floor-corrected, 6/8 kernels above the floor gate), with native/VM/C output verified identical. Generated from one results JSON by `benchmarks/stamp_results.py`; do not edit by hand.
+<!-- perf:generated:end -->
+- Fixed three native-codegen miscompiles: 64-bit IMUL on 32-bit ops
+  (unmasked products), sign-extending LOAD_IMM for imm32 >= 2^31, and
+  64-bit CMP (signed i32 comparisons inverted natively)
+- 32-bit opcode forms (ADD/SUB/AND/OR/XOR/IMUL r32, SHL/SHR r32, INC/DEC
+  r32) replace 64-bit-op-plus-truncate pairs
+- Compile-time divisor -> multiply-by-reciprocal for DIV/MOD by constants
+- The inlined computed-goto dispatcher is the only execute() path; the
+  predictive dispatcher, branch-prediction unit, and the consumer-less
+  OpcodeRegistry were removed (~1,300 lines). The VM itself runs ~30%
+  faster with the speculation work gone.
+- A dispatch step budget keeps .maxsteps, interrupts, and timer ticks
+  enforced inside the batched computed-goto loop
+
+### 🏗️ ISA
+- Single opcode table (`src/isa/opcodes.hpp`, namespace `demi::isa`) - the
+  engine, assembler, and IR generator now derive from one definition with
+  a compile-time duplicate-value guard
+- Versioned bytecode container (DBC1): persisted .hex artifacts carry
+  magic + version + size; the loader rejects stale or truncated images
+- Live opcode census: 222 of 256 opcodes dispatch (34 dead slots: AVX-packed
+  family, MMX family, ENTER/REP/MODEFLAG)
+
+### 🐞 Debuggability (native fault handler + symbols)
+- Register dump on native faults: the hand-assembled SA_SIGINFO handler
+  prints rip + the full integer-register set (r8-r15/rdi/rsi/rbp/rbx/rdx/
+  rax/rcx/rsp in ucontext gregs order); dumped rip symbolizes against the
+  debug companion (gdb: `demi_main + N`)
+- Per-function ELF symbols: `_start` (the runtime entry), `demi_main`,
+  and one FUNC symbol per function boundary in `.symtab`
+- DWARF line info for Demi-compiled natives: source listing, line
+  breakpoints and source-annotated backtraces in gdb
+- Fixed en route: the crash blob was never mapped (p_filesz covered only
+  stub+code, so the old handler silently exited 139 printing nothing)
+
+### 📚 Documentation + benchmarks
+- benchmarks/comparison.py: compiles kernels to native, times them against
+  C baselines (gcc -O2), validates output equality, writes JSON results
+- docs/reference/OPCODE_STATUS.md, QUICK_REFERENCE.md, README, and roadmap
+  rewritten against the live census and the one-dispatcher architecture
+- CI: weekly VM/native/C comparison job; output mismatches fail the run
+
+## [Unreleased] — Documentation accuracy pass + sandbox VirtualDisk fix
+
+### 🗑️ Removed
+- **ImGui GUI-debugger scaffolding (deprecated, never shipped)** — the
+  scrapped GUI debugger is no longer part of Demi. `make prereqs` no
+  longer clones imgui (the clone path was broken anyway: `IMGUI_DIR`
+  was never defined, so the target would have cloned into the repo
+  root) and no longer installs GLFW/GLEW/Mesa/Xorg system libraries,
+  which existed solely for the GUI. `make check-deps` no longer prints
+  an ImGui objects line. Remaining debugger is the CLI step debugger
+  (`--debug-step`).
+
+### 🐛 Engine fixes
+- **Sandbox VirtualDisk wired** — `--sandbox` now mounts the `.vfs` container
+  (`--vfs-container`, default `/tmp/demi_sandbox.vfs`) into the VFS, so
+  sandboxed `SYS_OPEN`/`SYS_READ`/`SYS_WRITE`/`SYS_CLOSE` route through the
+  persistent VirtualDisk with synthetic fds (1000+). Previously the disk was
+  never attached in the CLI or test-executor paths despite the syscall routing
+  existing, so `tests/vdisk_integration.test.asm` failed under `--sandbox`.
+  `tests/sandbox_e2e.test.asm`'s "missing file" case now returns `-ENOENT`
+  (POSIX-correct for `O_RDONLY` on a nonexistent file) instead of `-EACCES`.
+- **Embedding examples fixed** — the four C++ embedding example Makefiles
+  linked against `libdemi` with `_GLIBCXX_DEBUG` while the library was built
+  without it (undefined-reference link errors); example 07 also jumped to a
+  stale entry point (0x200 instead of the guest's 0x100).
+- **Opcode dispatch count corrected** — `--version` and `src/config.hpp` now
+  report 163 dispatchable opcodes (measured by executing every byte value),
+  not 249. The opcode registry registers 221 handlers, but the active
+  computed-goto dispatcher chain never reaches the AVX/MMX/string-op/SETcc/
+  BT-family/CMOV/MULEX-class handlers.
+
+### 🧪 Tests
+- `tests/structure.test.asm`: removed the stale FIXME workaround — the
+  interleaved-section load bug was fixed by the frame-model work, so the
+  assertion now expects the correct value (30). Assembly suite: 560 passed,
+  0 failed, 9 skipped (sandbox/vdisk tests skip without `--sandbox`).
+
+### 📚 Documentation
+- Alpha-release accuracy pass across README, docs/, stdlib, examples:
+  register count unified to 138, dispatchable opcode counts corrected,
+  OPCODE_STATUS rewritten against a runtime census, max memory corrected
+  to 4 GB, removed ImGui/GUI-debugger references, replaced fictional API
+  snippets (`DebugGUI`, `ExecutionProfiler`, `Logger::getInstance`,
+  `DemiEngineAssembler`, word/dword device I/O) with the real interfaces,
+  device docs updated to the actual port map and byte encoding, CLI flag
+  tables synced with `--help`, stdlib module tables matched to the shipped
+  `.demh` headers, stale session/status docs marked with Historical banners.
+
+## [Unreleased] — DASM x86/x64 Cross-Assembler
+
+### 🧪 Unified Test Output & Combined Suites
+- `-t -at` / `-at -t` now run **both** unit and assembly suites in one
+  process (previously the first flag ran and exited); exit status reflects
+  failures across both suites
+- Assembly test output now mirrors the unit-test format: category-grouped
+  `━━━ Category (passed/total) [time] ━━━` headers, aligned `✓/✗` lines
+  with per-test timing, one-line `Assembly Tests: N passed / M` summary,
+  and a Failures section with assertion details
+- Tests without a `.category` directive are grouped by source file name
+- `--test-filter fails|success` works in grouped assembly output
+- Fixed global-state leaks that corrupted combined runs: DemiAssembler's
+  architecture auto-detection no longer permanently mutates
+  `Config::architecture`; the executor applies the detected architecture
+  per test and restores it afterwards; unit tests restore the fusion
+  engine's default state on completion
+
+### ✨ Multi-Target Assembler Backend
+- Target-neutral assembler IR with lowering pass and pluggable backends
+- CLI: `--assembly-target demi-bytecode|x86-elf32|x86-elf64`
+- Demi bytecode path preserved unchanged (284 unit tests)
+
+### 🧠 Configurable VM Memory
+- New `--memory` / `-mem` flag: `1MB`, `16M`, `512KB`, `50%`, `auto`, `max`
+- `auto`/`max` size from host RAM via `SystemInfo` (previously dead code, now wired)
+- **64-bit addressing refactor**: all VM memory addresses are `uint64_t`
+  (memory API, heap allocator, syscall args, LOADR/STORER/OUTSTR handlers).
+  Syscall arguments are now read mode-aware — full 64-bit registers in
+  64-bit mode (previously truncated to 32 bits via `get_register_32`)
+- Memory cap raised **64 MB → 4 GB** (`DEMI_MAX_MEMORY_SIZE`, `.memory`
+  directive, `--memory`); verified: `--memory 4G` allocates, `5G` clamps
+- New `read_mem64`/`write_mem64` qword accessors; `last_accessed/modified`
+  addresses widened to 64-bit
+- Native backend: the `_start` stub's VM memory region now honors
+  `--memory` at compile time (was hardcoded 64 KB; the native mmap'd heap
+  arena remains independently 1 MB)
+- Standalone compiled executables honor the compile-time memory size
+- Removed dead `compute_valid_instruction_starts` (wrong instruction
+  lengths, never called)
+- Removed dead `DEMI_MAX_MEMORY_SIZE = 4 GB` constant mismatch — single
+  source of truth now lives in `config.hpp` and is consumed by `cpu.cpp`
+- `--version` reports the real cap and notes configurability
+- New unit tests: `memory_64bit_addressing`, `memory_size_clamps`
+
+### x86-32 Backend (23 instructions)
+- Data: MOV (reg/imm/mem/symbol/indexed)
+- Stack: PUSH, POP
+- Arithmetic: ADD, SUB, INC, DEC, NEG
+- Logic: AND, OR, XOR, NOT
+- Compare: CMP, TEST
+- Shift: SHL, SHR (imm8 and ECX/CL)
+- Address: LEA (base+disp, indexed, symbol)
+- Control: CALL, JMP, Jcc(12), RET (register-indirect CALL/JMP)
+- System: INT, NOP
+- Full operand coverage: reg-reg, reg-imm, [base+disp], [base+idx*scale+disp], [symbol], mem-reg, mem-imm
+
+### x86-64 Backend
+- Full instruction parity with x86-32, REX.W prefix throughout
+- Memory operations with REX.W for 64-bit operand size
+
+### ELF Output
+- ELF32 relocatable objects: .text, .data, .rodata, .bss, .rel.*, .symtab, .strtab
+- ELF64 relocatable objects with RELA relocations
+- R_386_32, R_386_PC32, R_X86_64_64, R_X86_64_PC32, R_X86_64_32
+
+### ABI-Aware Lowering
+- `.function` directive: auto prologue (PUSH EBP; MOV EBP,ESP) and epilogue (LEAVE)
+- Verified end-to-end: sum_to_n assembles → links → runs correctly
+
+### Preprocessor
+- `.rept`/`.endr` — block repetition
+- `.include`, `.define`, `.undef`, `.ifdef`/`.ifndef`/`.elif`/`.else`/`.endif`
+
+### New Data Directives
+- `.dq` (quad-word), `.asciz`, `.zero`, `.align`
+
+### Parser Fixes
+- Negative displacement sign handling in `[EBP-4]` memory operands
+- `.function` symbol merging (global + label → single GLOBAL defined symbol)
+- String directives no longer create spurious relocations
+
+### Tests
+- 18 built-in assembler tests, 284 unit tests, 0 warnings
+- hello world assembles → links → runs correctly
+
+## [1.0.0] - 2025-12-13
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -46,8 +230,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add ADDEX instruction for extended register operations (08f4385) - Owen Boreham
 - add test directive parsing and CPU exception handling (3f04b55) - Owen Boreham
 - Implement comprehensive FPU operations (0e47007) - Owen Boreham
-- Implement multi-provider AI system for auto growth scripts (dd342c1) - Owen Boreham
-- Complete automated community growth system with AI integration (ca2a8b9) - Owen Boreham
 - implement MOD instruction and fix assembly test issues (3cad9b4) - Owen Boreham
 - implement FINIT instruction and fix register synchronization (322e76d) - Owen Boreham
 - implement FLD, FST, and FSTP floating point instructions (9de18d3) - Owen Boreham
@@ -211,10 +393,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enhance Makefile structure and add dependency tracking (147476c) - Bobrossrtx
 - enhance test infrastructure with error handling (524c4ec) - Bobrossrtx
 
-### 👷 Continuous Integration
-
-- disable autogrowth workflow until properly configured (0c7ec34) - Owen Boreham
-
 ### 🔨 Chores
 
 - Refactor CPU header: Clean up formatting and maintain consistency & update terminal output with box-creation unicode (a981e8d) - Bobrossrtx
@@ -238,7 +416,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - remove obsolete hex test files (9ed13dc) - Owen Boreham
 - Clean up legacy test files and add comprehensive documentation (dc9d4d4) - Owen Boreham
 - Repository cleanup and maintenance (6d87ce0) - Owen Boreham
-- remove automated community growth scripts (c5c0ceb) - Owen Boreham
 - Update .gitignore with development artifacts (63daa09) - Owen Boreham
 
 ### 🔄 Other Changes
@@ -296,8 +473,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix assembly test metadata printing and completion message placement (3e226f0) - Owen Boreham
 - Exclude examples from default assembly test runs (67f2611) - Owen Boreham
 - Integrate 20 comprehensive features into development roadmap (5e254ce) - Owen Boreham
-- Fix GitHub Actions workflow for Gemini AI and Twitter-only mode (107f966) - Owen Boreham
-- Remove OpenAI dependency from daily post generator (18a8225) - Owen Boreham
 - Fix formatting and update test results in README (6dcab54) - Owen Boreham
 - Add packed byte manipulation instructions (3e653e1) - Owen Boreham
 - Add LOADR indirect addressing instruction (3eb1189) - Owen Boreham

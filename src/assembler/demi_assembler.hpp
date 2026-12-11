@@ -1,5 +1,6 @@
 #pragma once
 #include "assembler.hpp"
+#include "ir.hpp"
 #include "preprocessor.hpp"
 #include <string>
 #include <vector>
@@ -66,6 +67,14 @@ public:
      * @param symbol Entry point symbol name
      */
     void set_entry_point_symbol(const std::string& symbol) { entry_point_symbol = symbol; }
+    // Base address labels and absolute operands resolve against (defaults
+    // to 0); forwarded to the DemiBytecode assembler engine.
+    void set_base_address(uint32_t base) { base_address_ = base; }
+    void set_target(AssemblyTarget target) { target_ = target; }
+    AssemblyTarget get_target() const { return target_; }
+
+    // Get bytecode-to-source-line mapping (for DWARF debug info)
+    const std::vector<std::pair<size_t, uint32_t>>& get_line_map() const { return bytecode_line_map; }
     
     /**
      * Clear all errors and reset state
@@ -85,10 +94,13 @@ private:
     uint32_t entry_address = 0;
     size_t memory_size = 0; // Memory size set by .memory directive
     std::string entry_point_symbol = "_start"; // Entry point symbol name
+    uint32_t base_address_ = 0; // Base address for label resolution (ASM! splice)
+    AssemblyTarget target_ = AssemblyTarget::DemiBytecode;
+    std::vector<std::pair<size_t, uint32_t>> bytecode_line_map;
     
     void collect_errors(const std::vector<std::string>& errors);
     std::string read_file(const std::string& filename);
-    std::vector<uint8_t> assemble_internal(const std::string& source, const std::string& base_path);
+    std::vector<uint8_t> assemble_internal(const std::string& source, const std::string& base_path, const std::string& listing_name = "");
 };
 
 /**

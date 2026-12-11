@@ -1,0 +1,31 @@
+// fizzbuzz.dem — FizzBuzz 1..15
+// Prints FIZZ for multiples of 3, BUZZ for 5, FIZZBUZZ for 15, else the number
+
+#include Console = <stdlib.io>;
+
+fn fizzbuzz(n: i32) -> i32 {
+    if n % 15 == 0 { return 100; }  // FIZZBUZZ
+    if n % 3 == 0  { return 200; }  // FIZZ
+    if n % 5 == 0  { return 300; }  // BUZZ
+    return n;
+}
+
+pub fn main() -> i32 {
+    let mut i = 1;
+    while i <= 15 {
+        let r = fizzbuzz(i);
+        if r == 100 {
+            Console.print("FIZZBUZZ");
+        } else if r == 200 {
+            Console.print("FIZZ");
+        } else if r == 300 {
+            Console.print("BUZZ");
+        } else {
+            Console.print_int(r);
+        }
+        Console.print_i32(32);  // space
+        i = i + 1;
+    }
+    Console.print_i32(10);  // newline
+    return 0;
+}

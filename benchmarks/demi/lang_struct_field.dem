@@ -1,0 +1,49 @@
+// lang_struct_field.dem — hot field read/write on one struct instance
+// category: Demi Lang
+// expect: lang_struct_field ok
+
+#include Console = <stdlib.io>;
+
+struct Counter {
+    a: i32;
+    b: i32;
+    c: i32;
+}
+
+pub fn main() -> i32 {
+    let mut s = Counter { a: 0, b: 0, c: 0 };
+
+    // 10k iterations of field read-modify-write across three fields
+    let mut i = 0;
+    while i < 10000 {
+        s.a = s.a + 1;
+        s.b = s.b + s.a;
+        s.c = s.c + s.b;
+        i = i + 1;
+    }
+
+    // Cross-field dependency keeps the loads live
+    let mut j = 0;
+    let mut check = 0;
+    while j < 1000 {
+        check = check + s.a + s.b;
+        j = j + 1;
+    }
+
+    Console.print("a=");
+    Console.print_int(s.a);
+    Console.print_i32(32);
+    Console.print("b=");
+    Console.print_int(s.b);
+    Console.print_i32(32);
+    Console.print("c=");
+    Console.print_int(s.c);
+    Console.print_i32(32);
+    Console.print("ck=");
+    Console.print_int(check);
+    Console.print_i32(10);
+
+    Console.print("lang_struct_field ok");
+    Console.print_i32(10);
+    return 0;
+}

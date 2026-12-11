@@ -16,17 +16,22 @@ void handle_cmp64(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     uint8_t reg1_id = program[pc + 1];
     uint8_t reg2_id = program[pc + 2];
 
-    Logging::DebugHandler::instance().report(Logging::DebugCategory::CPU_EXECUTION,
-        fmt::format("[PC=0x{:04X}] [CMP64] Comparing 64-bit registers {} and {}", 
-        pc, reg1_id, reg2_id), Logging::DebugLevel::DETAIL);
+    const bool trace = Logging::DebugHandler::instance().debug_enabled();
+    if (trace) {
+        Logging::DebugHandler::instance().report(Logging::DebugCategory::CPU_EXECUTION,
+            fmt::format("[PC=0x{:04X}] [CMP64] Comparing 64-bit registers {} and {}",
+            pc, reg1_id, reg2_id), Logging::DebugLevel::DETAIL);
+    }
 
     // Get values directly from register array (consistent with other 64-bit instructions)
     uint64_t value1 = cpu.get_registers_64()[reg1_id];
     uint64_t value2 = cpu.get_registers_64()[reg2_id];
 
-    Logging::DebugHandler::instance().report(Logging::DebugCategory::CPU_EXECUTION,
-        fmt::format("[PC=0x{:04X}] [CMP64] Comparing {} with {}", 
-        pc, value1, value2), Logging::DebugLevel::DETAIL);
+    if (trace) {
+        Logging::DebugHandler::instance().report(Logging::DebugCategory::CPU_EXECUTION,
+            fmt::format("[PC=0x{:04X}] [CMP64] Comparing {} with {}",
+            pc, value1, value2), Logging::DebugLevel::DETAIL);
+    }
 
     // Perform 64-bit comparison using subtraction
     int64_t signed_val1 = static_cast<int64_t>(value1);
@@ -52,13 +57,15 @@ void handle_cmp64(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
 
     cpu.set_flags(flags);
 
-    Logging::DebugHandler::instance().report(Logging::DebugCategory::CPU_EXECUTION,
-        fmt::format("[PC=0x{:04X}] [CMP64] Compare 0x{:016X} vs 0x{:016X} (Flags: C={} O={} S={} Z={})",
-        pc, value1, value2,
-        (flags & FLAG_CARRY) ? 1 : 0,
-        (flags & FLAG_OVERFLOW) ? 1 : 0,
-        (flags & FLAG_SIGN) ? 1 : 0,
-        (flags & FLAG_ZERO) ? 1 : 0), Logging::DebugLevel::DETAIL);
+    if (trace) {
+        Logging::DebugHandler::instance().report(Logging::DebugCategory::CPU_EXECUTION,
+            fmt::format("[PC=0x{:04X}] [CMP64] Compare 0x{:016X} vs 0x{:016X} (Flags: C={} O={} S={} Z={})",
+            pc, value1, value2,
+            (flags & FLAG_CARRY) ? 1 : 0,
+            (flags & FLAG_OVERFLOW) ? 1 : 0,
+            (flags & FLAG_SIGN) ? 1 : 0,
+            (flags & FLAG_ZERO) ? 1 : 0), Logging::DebugLevel::DETAIL);
+    }
 
     // Move to next instruction
     cpu.set_pc(pc + 3);

@@ -1,8 +1,8 @@
-# DemiEngine Codebase Documentation
+# Demi Codebase Documentation
 
-**Complete technical documentation for DemiEngine virtual machine developers**
+**Complete technical documentation for Demi virtual machine developers**
 
-Welcome to the DemiEngine codebase documentation. This guide provides comprehensive technical information for developers working on DemiEngine itself, including architecture details, API references, and development guidelines.
+Welcome to the Demi codebase documentation. This guide provides comprehensive technical information for developers working on Demi itself, including architecture details, API references, and development guidelines.
 
 ## Quick Navigation
 
@@ -22,7 +22,7 @@ Welcome to the DemiEngine codebase documentation. This guide provides comprehens
 
 ## Module Documentation
 
-DemiEngine is organized into clearly defined modules, each with comprehensive documentation:
+Demi is organized into clearly defined modules, each with comprehensive documentation:
 
 ### [📱 Main Application (`main.cpp`)](modules/main.md)
 
@@ -30,16 +30,16 @@ DemiEngine is organized into clearly defined modules, each with comprehensive do
 
 - Entry point and system initialization
 - Command-line argument parsing with validation
-- Execution mode management (hex, assembly, testing, GUI)
+- Execution mode management (hex, assembly, testing; the REPL is unavailable in v0.1.0)
 - Integration of all subsystems
 
-### [🧠 CPU Core System (`vhardware/cpu.*`)](modules/cpu.md)
+### [🧠 CPU Core System (`engine/cpu.*`)](modules/cpu.md)
 
 **Virtual processor implementation and execution engine**
 
-- Complete instruction set architecture (50+ opcodes)
-- Extended register system (50 registers: R0-R49)
-- Memory management with 1MB virtual memory
+- Complete instruction set architecture (222 dispatchable opcodes of 256 defined)
+- Extended register system (138 registers including XMM and x87 stack)
+- Memory management with 1MB default memory
 - Flag system for conditional operations and status tracking
 
 ### [⚙️ Assembly Language System (`assembler/`)](modules/assembler.md)
@@ -51,7 +51,7 @@ DemiEngine is organized into clearly defined modules, each with comprehensive do
 - **Assembler**: Two-pass bytecode generation with symbol resolution
 - Full instruction set support with comprehensive error handling
 
-### [🔌 Device Management (`vhardware/device_manager.*`)](modules/device_manager.md)
+### [🔌 Device Management (`engine/device_manager.*`)](modules/device_manager.md)
 
 **Hardware abstraction and I/O coordination**
 
@@ -65,8 +65,7 @@ DemiEngine is organized into clearly defined modules, each with comprehensive do
 **Development tools and runtime analysis**
 
 - Structured logging framework with multiple severity levels
-- Real-time GUI debugging interface (ImGui-based)
-- Interactive breakpoint system and state inspection
+- Step-through CLI debugger (`--debug-step`) with breakpoint and state inspection
 - Performance monitoring and execution profiling
 
 ### [🧪 Test Framework (`test/`)](modules/testing.md)
@@ -80,7 +79,7 @@ DemiEngine is organized into clearly defined modules, each with comprehensive do
 
 ## Architecture Overview
 
-DemiEngine follows a modular, layered architecture with clear separation of concerns:
+Demi follows a modular, layered architecture with clear separation of concerns:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -159,23 +158,23 @@ make test
 make install
 ```
 
-### Running DemiEngine
+### Running Demi
 
 ```bash
 # Execute hex bytecode
-./bin/demi-engine -H program.hex
+./bin/demi-engine-debug -H program.hex
 
 # Assemble and run source code
-./bin/demi-engine -A program.asm
+./bin/demi-engine-debug -A program.asm
 
-# Launch with GUI debugger
-./bin/demi-engine -H program.hex --gui
+# Step-through debugging
+./bin/demi-engine-debug -A program.asm -ds
 
 # Run comprehensive test suite
-./bin/demi-engine -t
+./bin/demi-engine-debug -t
 
-# Compile to standalone executable
-./bin/demi-engine -H program.hex -o my_program
+# Compile a Demi program or assembly file to a standalone native executable
+./bin/demi-engine-debug -A program.asm -o my_program
 ```
 
 ### File Organization
@@ -183,6 +182,8 @@ make install
 ```
 src/                           # Source code
 ├── main.cpp                   # Application entry point
+├── repl.cpp                   # Demi language REPL
+├── step_debug.cpp             # Step-through debugger
 ├── config.hpp                 # Global configuration
 ├── assembler/                 # Assembly language system
 │   ├── lexer.hpp/cpp         # Token generation
@@ -190,22 +191,30 @@ src/                           # Source code
 │   ├── assembler.hpp/cpp     # Bytecode generation
 │   ├── ast.hpp               # Abstract syntax tree nodes
 │   ├── token.hpp             # Token type definitions
-│   └── opcodes.hpp           # Instruction mappings
-├── vhardware/                # Virtual hardware layer
+│   └── demi_assembler.hpp/cpp # Demi-language assembly bridge
+├── codegen/                   # DASM native code generation
+│   ├── disa_compiler.hpp/cpp # VM bytecode → x86/x64 translation
+│   ├── elf_emitter.hpp/cpp   # ELF object/executable output
+│   ├── x86_encoder.hpp/cpp   # x86 instruction encoding
+│   └── register_allocator.*  # Register allocation
+├── engine/                    # Virtual hardware layer
 │   ├── cpu.hpp/cpp           # CPU implementation
-│   ├── cpu_registers.hpp/cpp # Register architecture
-│   ├── cpu_flags.hpp         # Flag system definitions
+│   ├── cpu_registers.hpp     # Register architecture
 │   ├── device_manager.hpp/cpp# Device coordination
 │   ├── device_factory.hpp    # Device creation patterns
-│   ├── device.hpp            # Device interface
-│   └── opcodes/              # Instruction implementations
-├── debug/                    # Development and debugging tools
+│   ├── devices/              # Individual device implementations
+│   ├── opcodes/              # Instruction implementations
+│   └── syscalls.hpp          # INT 0x80 syscall mapping
+├── language/                  # Demi language frontend
+│   ├── lexer/ parser/ ast/ semantic/ # Frontend phases
+│   └── codegen/              # Demi → native code generation
+├── debug/                    # Logging and error handling
 │   ├── logger.hpp/cpp        # Logging framework
-│   └── gui.hpp/cpp           # Debug interface (ImGui)
+│   └── error_handler.*       # Structured error codes
 └── test/                     # Testing infrastructure
     ├── test_framework.hpp    # Test execution framework
     ├── test.hpp              # Test case definitions
-    └── unit_tests.cpp        # Comprehensive test suite
+    └── unit_tests.cpp        # Unit test suite
 
 docs/codebase/                # Technical documentation
 ├── README.md                 # This overview document
@@ -218,11 +227,12 @@ docs/codebase/                # Technical documentation
     ├── debug.md             # Debug and logging
     └── testing.md           # Test framework
 
-examples/                     # Working assembly programs
-├── hello_world.asm          # Basic output demonstration
-├── calculator.asm           # Arithmetic operations
-├── loops.asm               # Control flow examples
-└── README.md               # Example documentation
+examples/                     # Working example programs
+├── x64/                    # 64-bit assembly examples (syscalls, io, ...)
+├── x86/                    # 32-bit assembly examples (ground-up series, ...)
+├── demi/                   # Demi language programs (.dem)
+├── embedding/              # C/C++ embedding examples
+└── README.md               # Example index
 ```
 
 ## Code Style Guidelines
@@ -348,9 +358,7 @@ namespace TestPrograms {
 CXX = g++ (C++17 compatible)
 
 # Core Libraries
-fmt                    # String formatting
-ImGui                  # Debug GUI framework
-OpenGL/GLFW           # Graphics for debug interface
+fmt                    # String formatting (vendored in extern/fmt)
 
 # Build Tools
 make                  # Build system
@@ -360,12 +368,15 @@ git                   # Version control
 ### Build Targets
 
 ```bash
-make                  # Default build (optimized)
-make debug           # Debug build with symbols
-make test            # Build and run test suite
+make                  # Default build (debug binary with symbols)
+make debug           # Same as default
+make release         # Optimized build
+make test            # Run the unit test suite
+make test-assembler  # Built-in assembler tests
 make clean           # Remove build artifacts
-make install         # System installation
-make docs            # Generate documentation
+make install         # Install binary + headers + examples
+make stdlib          # Build the Demi standard library
+make lint            # cppcheck static analysis (if installed)
 ```
 
 ### Platform Support
@@ -376,49 +387,52 @@ make docs            # Generate documentation
 
 ## Debugging and Profiling
 
-### Debug GUI Features
+### Step Debugger
 
-```cpp
-// Launch debug interface
-./bin/demi-engine -H program.hex --gui --debug
+A GUI debugger is not built in this release. Use the interactive step
+debugger:
 
-// Available debug windows:
-// - CPU State: Real-time register and flag display
-// - Memory Viewer: Hex dump with navigation
-// - Disassembly: Instruction display with symbols
-// - Device Monitor: I/O activity tracking
-// - Console Output: Program output capture
-// - Control Panel: Execution control and settings
+```bash
+./bin/demi-engine-debug -A program.asm -ds
 ```
+
+At the `debug>` prompt: Enter steps one instruction, `r` prints registers,
+`c` runs to completion, `q` quits.
 
 ### Logging Framework
 
-```cpp
-// Logging levels and usage
-LOG_DEBUG("Detailed execution information");
-LOG_INFO("General program flow information");
-LOG_WARNING("Potential issues or deprecated usage");
-LOG_ERROR("Recoverable errors with context");
-LOG_SUCCESS("Positive completion notifications");
+The engine logs through `DebugHandler` (categories × levels) and reports
+failures through `ErrorHandler` (structured error codes):
 
-// Log configuration
-Logger::getInstance().set_log_level(LogLevel::DEBUG);
-Logger::getInstance().enable_file_logging("debug.log");
-Logger::getInstance().enable_colors(true);
+```cpp
+using namespace Logging;
+
+DebugHandler::instance().report(
+    DebugCategory::CPU_EXECUTION,
+    "Executing instruction",
+    DebugLevel::INFO);
+
+ErrorHandler::instance().report_runtime(
+    ErrorCode::CPU_INVALID_OPCODE,
+    "Invalid or unrecognized opcode encountered",
+    pc, context);
 ```
+
+Levels: `TRACE`, `DETAIL`, `INFO`, `IMPORTANT`, `CRITICAL`; select them at
+runtime with `--debug-level` (comma-separated values are accepted). See
+`docs/development/ERROR_HANDLING_IMPLEMENTATION.md` and
+`docs/codebase/modules/debug.md`.
 
 ### Performance Profiling
 
-```cpp
-// Built-in profiling support
-ExecutionProfiler profiler;
-profiler.start_profiling();
+An optional `OpcodeProfiler` records per-opcode execution counters with zero
+overhead when disabled (compiled out unless profiling is enabled at build
+time). Benchmarks run through the CLI:
 
-// Run program...
-
-auto stats = profiler.get_statistics();
-std::cout << "Instructions/sec: " << stats.instructions_per_second << std::endl;
-std::cout << "Memory hotspots: " << stats.memory_hotspots.size() << std::endl;
+```bash
+./bin/demi-engine-debug -b                    # .asm benchmarks
+./bin/demi-engine-debug -bd                   # .dem benchmarks
+./bin/demi-engine-debug -b --benchmark-measure instructions
 ```
 
 ## Integration Points
@@ -426,14 +440,9 @@ std::cout << "Memory hotspots: " << stats.memory_hotspots.size() << std::endl;
 ### External Libraries
 
 ```cpp
-// fmt: String formatting and output
+// fmt: String formatting and output (vendored in extern/fmt)
 #include <fmt/format.h>
 std::string message = fmt::format("Register R{}: 0x{:08X}", reg, value);
-
-// ImGui: Debug interface
-#include "imgui.h"
-ImGui::Text("CPU State");
-ImGui::InputInt("Register", &register_value);
 
 // Standard Library: Core functionality
 #include <vector>      // Dynamic arrays
@@ -453,8 +462,8 @@ git push origin feature/new-instruction
 # Create pull request...
 
 # Testing before merge
-./scripts/run_full_test_suite.sh
-make clean && make test
+make test && ./bin/demi-engine-debug -at
+./bin/test_assembler-debug
 ```
 
 ## Contributing Guidelines
@@ -512,7 +521,7 @@ make clean && make test
 
 ### Architecture Evolution
 
-The DemiEngine architecture is designed for extensibility and long-term growth:
+The Demi architecture is designed for extensibility and long-term growth:
 
 - **Modular Design**: New components integrate without core changes
 - **Interface Stability**: Public APIs maintain backward compatibility
@@ -523,7 +532,7 @@ The DemiEngine architecture is designed for extensibility and long-term growth:
 
 ## Getting Started
 
-Ready to contribute to DemiEngine? Start here:
+Ready to contribute to Demi? Start here:
 
 1. **Read the [API Reference](API_REFERENCE.md)** for complete technical details
 2. **Explore [Module Documentation](#module-documentation)** for specific components

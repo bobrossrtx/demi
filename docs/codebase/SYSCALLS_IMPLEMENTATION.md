@@ -2,7 +2,7 @@
 
 ## Summary
 
-DemiEngine now invokes **actual Linux kernel syscalls** instead of simulating them. When assembly code executes `INT 0x80`, the VM calls the real `syscall()` function from `<unistd.h>`, passing requests directly to the Linux kernel.
+Demi now invokes **actual Linux kernel syscalls** instead of simulating them. When assembly code executes `INT 0x80`, the VM calls the real `syscall()` function from `<unistd.h>`, passing requests directly to the Linux kernel.
 
 ## What Changed
 
@@ -148,12 +148,12 @@ When `--sandbox` is active:
 
 ## Test Files
 
-All in `tests/` directory:
+Assembly examples live in `examples/x64/syscalls/`:
 
-- `syscall_hello.test.asm` - Basic stdout write
-- `syscall_demo.test.asm` - Multiple syscall examples
-- Run with: `./bin/demi-engine-debug -A tests/syscall_demo.test.asm`
-- Verify with: `strace -e trace=write,read,open,close ./bin/demi-engine-debug -A <test>`
+- `hello_world.asm` - Basic stdout write via sys_write
+- `file_write.asm` / `file_read.asm` - Real file I/O via syscalls
+- Run with: `./bin/demi-engine-debug -A examples/x64/syscalls/file_write.asm`
+- Verify with: `strace -e trace=write,read,open,close ./bin/demi-engine-debug -A <example>`
 
 ## Future Enhancements
 

@@ -1,0 +1,103 @@
+// stdlib_showcase.dem — the expanded stdlib: strings, math, memory
+//
+// Expected Output:
+//   eq=1 0
+//   cmp=0 -1
+//   concat=hello world
+//   char_at=101
+//   to_int=123 -45
+//   from_int=-4096
+//   random_const=1010
+//   pow=1024 81
+//   parity=1001
+//   digits=1 2 3 5
+//   set=AAAA
+//   cmp_mem=0
+
+#include Console = <stdlib.io>;
+#include Str = <stdlib.text>;
+#include Math = <stdlib.math>;
+#include Mem = <stdlib.memory>;
+
+fn show_mem(buf: i32) {
+    Mem.block_set(buf, 65, 4);           // "AAAA"
+    let term = buf + 4;
+    Mem.block_set(term, 0, 1);           // NUL-terminate
+    Console.print("set=");
+    Console.print(buf);
+    Console.print_i32(10);
+
+    Console.print("cmp_mem=");
+    Console.print_int(Mem.block_compare(buf, buf, 4));
+    Console.print_i32(10);
+}
+
+fn show_digits() {
+    Console.print_int(Math.digit_count(0));
+    Console.print_i32(32);
+    Console.print_int(Math.digit_count(42));
+    Console.print_i32(32);
+    Console.print_int(Math.digit_count(999));
+    Console.print_i32(32);
+    Console.print_int(Math.digit_count(12345));
+    Console.print_i32(10);
+}
+
+pub fn main() -> i32 {
+    // --- text.str ---
+    Console.print("eq=");
+    Console.print_int(Str.eq("abc", "abc"));
+    Console.print_int(Str.eq("abc", "abd"));
+    Console.print_i32(10);
+
+    Console.print("cmp=");
+    Console.print_int(Str.cmp("abc", "abc"));
+    Console.print_int(Str.cmp("abc", "abd"));
+    Console.print_i32(10);
+
+    let buf = sys.alloc(64);
+    Str.copy(buf, "hello");
+    Str.concat(buf, buf, " world");
+    Console.print("concat=");
+    Console.print(buf);
+    Console.print_i32(10);
+
+    Console.print("char_at=");
+    Console.print_int(Str.char_at("hello", 1));
+    Console.print_i32(10);
+
+    Console.print("to_int=");
+    Console.print_int(Str.to_int("123"));
+    Console.print_int(Str.to_int("-45"));
+    Console.print_i32(10);
+
+    Str.from_int(-4096, buf);
+    Console.print("from_int=");
+    Console.print(buf);
+    Console.print_i32(10);
+
+    Math.random_range(10, 10);
+    Console.print("random_const=");
+    Console.print_int(Math.random_range(10, 10));
+    Console.print_int(Math.random_range(10, 10));
+    Console.print_i32(10);
+
+    // --- numeric.math ---
+    Console.print("pow=");
+    Console.print_int(Math.pow(2, 10));
+    Console.print_int(Math.pow(3, 4));
+    Console.print_i32(10);
+
+    Console.print("parity=");
+    Console.print_int(Math.is_even(4));
+    Console.print_int(Math.is_odd(4));
+    Console.print_int(Math.is_even(7));
+    Console.print_int(Math.is_odd(7));
+    Console.print_i32(10);
+
+    // --- memory.mem ---
+    show_mem(buf);
+
+    show_digits();
+    return 0;
+}

@@ -1,8 +1,11 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
+#include <cstring>
+#include <algorithm>
 #include <iomanip>
 #include <chrono>
 #include <thread>
+#include <cmath>
 #include <ctime>
 #include <sstream>
 #include <unordered_set>
@@ -22,6 +25,8 @@
 #include <errno.h>
 
 #include "cpu.hpp"
+#include "opcodes/opcode_dispatcher_inlined.hpp"  // pins USE_THREADED_CODE before X11: Xlib.h defines __has_feature(x) 0, which would disable the computed-goto dispatcher for this TU
+#include "devices/gfx_device.hpp"  // full type for the GFX syscall handlers (X11 — keep after the dispatcher include, see above)
 #include "syscalls.hpp"
 #include "cpu_flags.hpp"
 #include "../debug/debug_handler.hpp"
@@ -30,146 +35,39 @@
 #include <iomanip>
 
 #include "cpu_registers.hpp"
-#include "branch_prediction.hpp"
-// #include "speculative_execution.hpp"
 #include "../config.hpp"
 #include "opcodes/opcode_dispatcher.hpp"
-#include "opcodes/opcode_dispatcher_threaded.hpp"
-#include "opcodes/opcode_dispatcher_unified.hpp"
 #include "opcodes/opcode_dispatcher_inlined.hpp"
-#include "opcodes/opcode_dispatcher_predictive.hpp"
 #include "opcodes/instruction_fusion.hpp"
 
 using namespace DemiEngine_Registers;
 using namespace DemiEngine;
 
 constexpr size_t CPU_LEGACY_REGISTER_COUNT = 8;
-constexpr size_t CPU_DEFAULT_MEMORY_SIZE = 1024 * 1024;
 constexpr size_t CPU_TEST_MEMORY_SIZE = 256;
-constexpr size_t CPU_MIN_MEMORY_SIZE = 256;
-constexpr size_t CPU_MAX_MEMORY_SIZE = 64 * 1024 * 1024;
+// Memory limits come from config.hpp so the whole engine agrees
+constexpr size_t CPU_DEFAULT_MEMORY_SIZE = DEMI_DEFAULT_MEMORY_SIZE;
+constexpr size_t CPU_MIN_MEMORY_SIZE = DEMI_MIN_MEMORY_SIZE;
+constexpr size_t CPU_MAX_MEMORY_SIZE = DEMI_MAX_MEMORY_SIZE;
 const uint32_t INVALID_ADDR = static_cast<uint32_t>(-1);
-
-std::unordered_set<size_t> compute_valid_instruction_starts(const std::vector<uint8_t>& program) {
-    std::unordered_set<size_t> starts;
-    size_t pc = 0;
-    while (pc < program.size()) {
-        starts.insert(static_cast<size_t>(pc));
-        Opcode opcode = static_cast<Opcode>(program[pc]);
-        switch (opcode) {
-            case Opcode::LOAD_IMM:
-                pc += 6;  // opcode(1) + reg(1) + imm32(4) = 6 bytes (see handle_load_imm)
-                break;
-            case Opcode::ADD:
-            case Opcode::SUB:
-            case Opcode::MOV:
-            case Opcode::LOAD:
-            case Opcode::STORE:
-            case Opcode::CMP:
-            case Opcode::MUL:
-            case Opcode::DIV:
-            case Opcode::AND:
-            case Opcode::OR:
-            case Opcode::XOR:
-            case Opcode::SHL:
-            case Opcode::SHR:
-            case Opcode::IN:
-            case Opcode::OUT:
-            case Opcode::INB:
-            case Opcode::OUTB:
-            case Opcode::INW:
-            case Opcode::OUTW:
-            case Opcode::INL:
-            case Opcode::OUTL:
-            case Opcode::INSTR:
-            case Opcode::OUTSTR:
-            case Opcode::ADD64:
-            case Opcode::SUB64:
-            case Opcode::MOV64:
-            case Opcode::MUL64:
-            case Opcode::DIV64:
-            case Opcode::AND64:
-            case Opcode::OR64:
-            case Opcode::XOR64:
-            case Opcode::SHL64:
-            case Opcode::SHR64:
-            case Opcode::CMP64:
-            case Opcode::MOVEX:
-            case Opcode::ADDEX:
-            case Opcode::SUBEX:
-            case Opcode::MULEX:
-            case Opcode::DIVEX:
-            case Opcode::CMPEX:
-            case Opcode::LOADEX:
-            case Opcode::STOREX:
-            case Opcode::PUSHEX:
-            case Opcode::POPEX:
-                pc += 3;
-                break;
-            case Opcode::JMP:
-            case Opcode::JZ:
-            case Opcode::JNZ:
-            case Opcode::JS:
-            case Opcode::JNS:
-            case Opcode::JC:
-            case Opcode::JNC:
-            case Opcode::JO:
-            case Opcode::JNO:
-            case Opcode::JG:
-            case Opcode::JL:
-            case Opcode::JGE:
-            case Opcode::JLE:
-            case Opcode::CALL:
-                pc += 5;
-                break;
-            case Opcode::PUSH:
-            case Opcode::POP:
-            case Opcode::INC:
-            case Opcode::DEC:
-            case Opcode::NOT:
-            case Opcode::PUSH_ARG:
-            case Opcode::POP_ARG:
-                pc += 2;
-                break;
-            case Opcode::HALT:
-            case Opcode::NOP:
-            case Opcode::RET:
-            case Opcode::PUSH_FLAG:
-            case Opcode::POP_FLAG:
-            case Opcode::MODE32:
-            case Opcode::MODE64:
-                pc += 1;
-                break;
-            case Opcode::LOAD_IMM64:
-                pc += 10; // opcode + reg + 8-byte immediate
-                break;
-            case Opcode::MODECMP:
-                pc += 2; // opcode + mode value
-                break;
-            case Opcode::DB:
-                if (pc + 2 < program.size()) {
-                    uint8_t length = program[pc + 2];
-                    pc += 3 + length;
-                } else {
-                    pc += 1;
-                }
-                break;
-            default:
-                pc += 1;
-                break;
-        }
-    }
-    return starts;
-}
+// Cap for grow-on-null array writes ([] then a[i]=v): prevents a runaway
+// index from demanding the whole heap in one allocation.
+constexpr uint32_t MAX_GROW_SIZE = 1024 * 1024;
 
 CPU::CPU(size_t memory_size)
     : cpu_mode(CPUMode::MODE_32BIT),
       registers(TOTAL_REGISTERS, 0), legacy_registers(CPU_LEGACY_REGISTER_COUNT, 0) {
 
-    // Config::architecture is set at startup from CLI/env. Default is not X64;
-    // the user can opt into 64-bit mode. Intentional, not dead code.
-    if (Config::architecture == Architecture::X64) {
+    // G2 mode selection: explicit -x86/-x64 win, then the DBC1 container's
+    // mode flag, then the 64-bit default.
+    if (Config::architecture == Architecture::X86) {
+        cpu_mode = CPUMode::MODE_32BIT;
+    } else if (Config::architecture == Architecture::X64) {
         cpu_mode = CPUMode::MODE_64BIT;
+    } else if (Config::dbc1_mode == 0) {
+        cpu_mode = CPUMode::MODE_32BIT;  // container says 32-bit payload
+    } else {
+        cpu_mode = CPUMode::MODE_64BIT;  // VM default (also dbc1_mode == 1)
     }
 
     if (memory_size == 0) {
@@ -263,6 +161,34 @@ void CPU::sync_from_legacy_registers() {
     }
 }
 
+void CPU::prune_landing_pads(uint64_t chain_top) {
+    // A pad is stale once its frame is no longer on the R5 chain rooted at
+    // chain_top (the current frame pointer). Walk the chain, collect the
+    // live FPs, keep only pads whose frame is present. The chain is at most
+    // the call depth (bounded), and pads are few — linear scans are fine.
+    if (landing_pads_.empty()) return;
+    std::unordered_set<uint64_t> live_fps;
+    uint64_t fp = chain_top;
+    size_t guard = 0;
+    // Chain links are 4-byte values: CALL's oldFP push and the prologue's
+    // PUSH R5 both write mem32. Reading 64 bits mixes the link with the
+    // adjacent return address.
+    while (fp != 0 && guard++ < 65536) {
+        live_fps.insert(fp);
+        if (fp + 8 > memory.size()) break;
+        // Frame layout (handle_call pushes ret then oldFP, sets R5 = the
+        // ret slot; the prologue's PUSH R5 pushes that address again):
+        //   [R5]   = the caller's ret-slot address (prologue's saved value)
+        //   [R5+4] = the return address
+        //   [R5+8] = oldFP = the caller's R5 — the chain link.
+        fp = read_mem32(fp + 8);
+    }
+    landing_pads_.erase(
+        std::remove_if(landing_pads_.begin(), landing_pads_.end(),
+                       [&](const LandingPad& pad) { return !live_fps.count(pad.frame_fp); }),
+        landing_pads_.end());
+}
+
 CPU CPU::create_test_cpu() {
     return CPU(CPU_TEST_MEMORY_SIZE);
 }
@@ -308,13 +234,17 @@ void CPU::reset() {
     std::fill(legacy_registers.begin(), legacy_registers.end(), 0);
     std::fill(memory.begin(), memory.end(), 0); // Clear memory
 
-    // Reset CPU mode based on configuration - default to 32-bit for backward compatibility
-    // Config::architecture is set at startup from CLI/env. Default is not X64;
-    // the user can opt into 64-bit mode. Intentional, not dead code.
-    if (Config::architecture == Architecture::X64) {
+    // G2 mode selection (same rules as the constructor): explicit
+    // -x86/-x64 win, then the DBC1 container's mode flag, then the
+    // 64-bit default.
+    if (Config::architecture == Architecture::X86) {
+        cpu_mode = CPUMode::MODE_32BIT;
+    } else if (Config::architecture == Architecture::X64) {
         cpu_mode = CPUMode::MODE_64BIT;
+    } else if (Config::dbc1_mode == 0) {
+        cpu_mode = CPUMode::MODE_32BIT;  // container says 32-bit payload
     } else {
-        cpu_mode = CPUMode::MODE_32BIT; // Default to 32-bit (includes AUTO mode)
+        cpu_mode = CPUMode::MODE_64BIT;  // VM default (also dbc1_mode == 1)
     }
 
     // Reset special registers
@@ -330,6 +260,9 @@ void CPU::reset() {
 
     // Sync legacy registers
     sync_legacy_registers();
+
+    // Reset heap pointer
+    heap_ptr_ = 0x10000;
 }
 
 void CPU::print_state(const std::string& info) const {
@@ -394,13 +327,19 @@ uint64_t CPU::read_address_from_program(const std::vector<uint8_t>& program, uin
         throw CPUException("Program counter out of bounds reading address");
     }
 
-    size_t addr_size = get_address_size();
-    if (offset + addr_size > program.size()) {
+    // Memory addresses are encoded as little-endian imm32 in every
+    // instruction form the assembler emits (LOAD/STORE/SWAP/LEA, FPU
+    // memory forms): the 4 GB memory ceiling is the whole address space.
+    // 64-bit addressing has its own opcodes (LOADEX/STOREX, imm64). The
+    // width is mode-invariant so an image decodes identically in both
+    // modes (G2 mode coverage).
+    constexpr size_t kAddrBytes = 4;
+    if (offset + kAddrBytes > program.size()) {
         throw CPUException("Program counter out of bounds reading address bytes");
     }
 
     uint64_t addr = 0;
-    for (size_t i = 0; i < addr_size; ++i) {
+    for (size_t i = 0; i < kAddrBytes; ++i) {
         addr |= static_cast<uint64_t>(program[offset + i]) << (i * 8);
     }
     return addr;
@@ -408,11 +347,11 @@ uint64_t CPU::read_address_from_program(const std::vector<uint8_t>& program, uin
 
 // Memory access validation — always active.
 // Reports errors via ErrorHandler and returns false on bounds violation.
-bool CPU::validate_memory_read(uint32_t addr, size_t size) const {
+bool CPU::validate_memory_read(uint64_t addr, size_t size) const {
     if (addr + size > memory.size()) {
         Logging::ErrorHandler::instance().report_runtime(
             Logging::ErrorCode::CPU_MEMORY_OUT_OF_BOUNDS,
-            fmt::format("Memory read out of bounds at address=0x{:08X}, size={}, memory size={}", addr, size, memory.size()),
+            fmt::format("Memory read out of bounds at address=0x{:X}, size={}, memory size={}", addr, size, memory.size()),
             get_pc(),
             "Memory bounds violation (read)");
         return false;
@@ -420,11 +359,11 @@ bool CPU::validate_memory_read(uint32_t addr, size_t size) const {
     return true;
 }
 
-bool CPU::validate_memory_write(uint32_t addr, size_t size) const {
+bool CPU::validate_memory_write(uint64_t addr, size_t size) const {
     if (addr + size > memory.size()) {
         Logging::ErrorHandler::instance().report_runtime(
             Logging::ErrorCode::CPU_MEMORY_OUT_OF_BOUNDS,
-            fmt::format("Memory write out of bounds at address=0x{:08X}, size={}, memory size={}", addr, size, memory.size()),
+            fmt::format("Memory write out of bounds at address=0x{:X}, size={}, memory size={}", addr, size, memory.size()),
             get_pc(),
             "Memory bounds violation (write)");
         return false;
@@ -433,7 +372,7 @@ bool CPU::validate_memory_write(uint32_t addr, size_t size) const {
 }
 
 bool CPU::validate_stack_push(size_t bytes) const {
-    uint32_t sp = get_sp();
+    uint64_t sp = get_sp();
     if (sp < stack_limit_ + bytes) {
         Logging::ErrorHandler::instance().report_runtime(
             Logging::ErrorCode::CPU_STACK_OVERFLOW,
@@ -446,7 +385,7 @@ bool CPU::validate_stack_push(size_t bytes) const {
 }
 
 bool CPU::validate_stack_pop(size_t bytes) const {
-    uint32_t sp = get_sp();
+    uint64_t sp = get_sp();
     if (sp + bytes > memory.size()) {
         Logging::ErrorHandler::instance().report_runtime(
             Logging::ErrorCode::CPU_STACK_UNDERFLOW,
@@ -466,17 +405,7 @@ bool CPU::validate_stack_pop(size_t bytes) const {
     return true;
 }
 
-uint32_t CPU::read_mem32(uint32_t addr) const {
-    if (addr % 4 != 0) {
-#ifndef NDEBUG
-        Logging::ErrorHandler::instance().report_runtime(
-            Logging::ErrorCode::CPU_MEMORY_OUT_OF_BOUNDS,
-            fmt::format("Unaligned 32-bit read at address=0x{:08X}", addr),
-            get_pc(),
-            "Unaligned memory access (read)");
-#endif
-        return 0;
-    }
+uint32_t CPU::read_mem32(uint64_t addr) const {
     if (!validate_memory_read(addr, 4)) {
         return 0;
     }
@@ -487,17 +416,7 @@ uint32_t CPU::read_mem32(uint32_t addr) const {
            (static_cast<uint32_t>(memory[addr + 3]) << 24);
 }
 
-void CPU::write_mem32(uint32_t addr, uint32_t value) {
-    if (addr % 4 != 0) {
-#ifndef NDEBUG
-        Logging::ErrorHandler::instance().report_runtime(
-            Logging::ErrorCode::CPU_MEMORY_OUT_OF_BOUNDS,
-            fmt::format("Unaligned 32-bit write at address=0x{:08X}", addr),
-            get_pc(),
-            "Unaligned memory access (write)");
-#endif
-        return;
-    }
+void CPU::write_mem32(uint64_t addr, uint32_t value) {
     if (!validate_memory_write(addr, 4)) {
         return;
     }
@@ -506,6 +425,24 @@ void CPU::write_mem32(uint32_t addr, uint32_t value) {
     memory[addr + 1] = static_cast<uint8_t>(value >> 8 );
     memory[addr + 2] = static_cast<uint8_t>(value >> 16);
     memory[addr + 3] = static_cast<uint8_t>(value >> 24);
+}
+
+uint64_t CPU::read_mem64(uint64_t addr) const {
+    if (!validate_memory_read(addr, 8)) {
+        return 0;
+    }
+    last_accessed_addr = addr;
+    return static_cast<uint64_t>(read_mem32(addr)) |
+           (static_cast<uint64_t>(read_mem32(addr + 4)) << 32);
+}
+
+void CPU::write_mem64(uint64_t addr, uint64_t value) {
+    if (!validate_memory_write(addr, 8)) {
+        return;
+    }
+    last_modified_addr = addr;
+    write_mem32(addr, static_cast<uint32_t>(value));
+    write_mem32(addr + 4, static_cast<uint32_t>(value >> 32));
 }
 
 void CPU::execute(const std::vector<uint8_t>& program, uint32_t entry_address, size_t max_steps) {
@@ -527,39 +464,67 @@ void CPU::execute(const std::vector<uint8_t>& program, uint32_t entry_address, s
     registers[static_cast<size_t>(Register::RBP)] = get_sp();
     bool running = true;
     size_t step_count = 0;
+    executed_instructions_ = 0;
 
     while (get_pc() < program.size() && running) {
         DEBUG_DETAIL(Logging::DebugCategory::CPU_EXECUTION, "Execution loop iteration: running={}, step_count={}", running, step_count);
-        
+
         // Check step limit if provided (0 means unlimited)
         if (max_steps > 0 && step_count >= max_steps) {
             throw std::runtime_error("Test exceeded maximum execution steps (possible infinite loop)");
         }
-        
+
         // Handle pending interrupts before executing next instruction
         if (handle_pending_interrupts(program, running)) {
             DEBUG_INFO(Logging::DebugCategory::CPU_EXECUTION, "Interrupt handled, PC now at 0x{:04X}", get_pc());
         }
         if (!running) {
             DEBUG_INFO(Logging::DebugCategory::CPU_EXECUTION, "Execution stopped by interrupt handler{}", "");
+
+        // Tick the timer device (fires periodic interrupts)
+        if (has_timer_device()) {
+            timer_device_->tick();
+        }
             break;
         }
-        
+
         try {
             uint32_t dispatch_pc = get_pc();
             DEBUG_INFO(Logging::DebugCategory::CPU_DISPATCHER, "[PRE-DISPATCH] PC=0x{:04X} step_count={}", dispatch_pc, step_count);
             // Try instruction fusion first for performance
-            // If fusion doesn't apply, use branch-predictive dispatcher
+            // If fusion doesn't apply, use the optimized dispatcher. The
+            // computed-goto dispatcher runs many instructions per call, so
+            // arm it with the remaining step budget and enforce max_steps
+            // when it returns having consumed it (keeps the .maxsteps
+            // watchdog, interrupt checks and timer ticks live on the fast
+            // path while leaving the batched dispatch intact).
             if (!InstructionFusion::try_instruction_fusion(*this, program, running)) {
-                // Use branch-predictive dispatcher with speculative execution
-                dispatch_opcode_with_prediction(*this, program, running);
+                if (max_steps > 0) {
+                    clear_dispatch_budget_exhausted();
+                    set_dispatch_step_budget(max_steps - step_count);
+                } else {
+                    set_dispatch_step_budget(0);
+                }
+                dispatch_opcode_inlined_optimized(*this, program, running);
+                if (max_steps > 0) {
+                    // The dispatcher consumed budget 1:1 with dispatches;
+                    // resync the outer counter so the limit holds.
+                    step_count = max_steps - get_dispatch_step_budget();
+                    if (dispatch_budget_exhausted()) {
+                        if (step_count >= max_steps) {
+                            throw std::runtime_error(
+                                "Test exceeded maximum execution steps (possible infinite loop)");
+                        }
+                    }
+                }
             }
         } catch (const std::exception& e) {
             DEBUG_CRITICAL(Logging::DebugCategory::CPU_DISPATCHER, "[DISPATCH_ERROR] PC=0x{:04X} step_count={} error={}", get_pc(), step_count, e.what());
             throw;
         }
-        
+
         step_count++;
+        executed_instructions_++;
     }
 }
 
@@ -700,11 +665,21 @@ bool CPU::step(const std::vector<uint8_t>& program) {
 
     bool running = true;
     
+    // Check for pending interrupts before executing instruction
+    handle_pending_interrupts(program, running);
+    if (!running) return false;
+    
+    // Tick the timer device (fires periodic interrupts)
+    if (has_timer_device()) {
+        timer_device_->tick();
+    }
+    
     // Try instruction fusion first, fall back to optimized dispatch
     if (!InstructionFusion::try_instruction_fusion(*this, program, running)) {
         dispatch_opcode_inlined_optimized(*this, program, running);
     }
 
+    executed_instructions_++;
     return running;
 }
 
@@ -852,6 +827,12 @@ bool CPU::handle_pending_interrupts(const std::vector<uint8_t>& program, bool& r
         handle_syscall(running);
         return true;
     }
+
+    // Handle external stdlib calls (INT 0x81)
+    if (vector == 0x81) {
+        handle_extcall(running);
+        return true;
+    }
     
     // Read handler address from IVT in memory
     // IVT base address + (vector * 4) gives us the handler address location
@@ -923,7 +904,7 @@ void CPU::save_interrupt_state() {
     // 2. CS (we don't have segmentation, so we'll skip this or use 0)
     // 3. EIP/RIP (program counter)
     
-    uint32_t sp = get_sp();
+    uint64_t sp = get_sp();
 
     // Validate stack space for interrupt state save (4 bytes FLAGS + 4 CS + 4 PC + 16*8 registers)
     if (!validate_stack_push(4 + 4 + 4 + 16 * 8)) {
@@ -971,7 +952,22 @@ void CPU::save_interrupt_state() {
 }
 
 void CPU::restore_interrupt_state() {
-    uint32_t sp = get_sp();
+    // FZ-003: validate the interrupt context BEFORE popping anything. IRET
+    // from guest-controlled stack data previously restored all 16 registers
+    // from unauthenticated stack bytes (register-control primitive) and only
+    // then decremented the nesting counter. A guest can push a fake frame
+    // and execute IRET without a matching interrupt entry; the check must
+    // gate the pops, not follow them.
+    if (!interrupt_controller_.in_interrupt_context()) {
+        Logging::ErrorHandler::instance().report_runtime(
+            Logging::ErrorCode::CPU_INVALID_OPCODE,
+            fmt::format("IRET without matching interrupt entry at PC=0x{:08X} — registers not restored", get_pc()),
+            get_pc(),
+            "IRET outside interrupt context");
+        throw CPUException("IRET without matching interrupt entry");
+    }
+
+    uint64_t sp = get_sp();
 
     // Validate stack before restoring interrupt state
     if (!validate_stack_pop(4 + 4 + 4 + 16 * 8)) {
@@ -982,7 +978,7 @@ void CPU::restore_interrupt_state() {
             "Stack underflow (interrupt restore)");
         return;
     }
-    
+
     // Restore general-purpose registers (in reverse order)
     for (int i = 15; i >= 0; i--) {
         Register reg = static_cast<Register>(i);
@@ -1023,6 +1019,57 @@ void CPU::restore_interrupt_state() {
         Logging::DebugLevel::DETAIL);
 }
 
+// Invoke a stdlib function with the stdlib native ABI:
+//   rdi/rsi/rdx/rcx = args, r14 = ABI block, r15 = VM memory base, rax = ret
+// The register-asm locals pin r14/r15 to those exact registers; GCC must not
+// also allocate the free "r" constraint on fn to either of them, so [fn] is
+// loaded immediately before the asm and the asm vars are true hard-register
+// bindings (a register-asm variable used as an operand reserves its register
+// from general allocation in the same statement).
+static uint64_t call_extern_shim(void* fn, void* abi_block, void* mem_base,
+                                 uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
+    uint64_t ret;
+    register void* r14_in __asm__("r14") = abi_block;
+    register void* r15_in __asm__("r15") = mem_base;
+    __asm__ volatile(
+        "call *%[fn]"
+        : "=a"(ret)
+        : [fn] "r"(fn), "D"(a0), "S"(a1), "d"(a2), "c"(a3),
+          "r"(r14_in), "r"(r15_in)
+        : "r8", "r9", "r10", "r11", "memory");
+    return ret;
+}
+
+void CPU::handle_extcall(bool& running) {
+    // R6 (RSI) = extern function id; args in R0-R3.
+    uint64_t id = get_register_64(Register::RSI);
+    if (id >= extern_symbols_.size() || !extern_symbols_[id]) {
+        Logging::ErrorHandler::instance().report_runtime(
+            Logging::ErrorCode::CPU_GENERIC,
+            fmt::format("[EXTCALL] Unresolved extern function id {} ({} registered)",
+                id, extern_symbols_.size()),
+            get_pc(),
+            id >= extern_symbols_.size() ? "extern id out of range" : "extern symbol is null");
+        running = false;
+        set_register_64(Register::RAX, 0);
+        return;
+    }
+    void* fn = extern_symbols_[id];
+    uint64_t a0 = get_register_64(Register::RAX);
+    uint64_t a1 = get_register_64(Register::RCX);
+    uint64_t a2 = get_register_64(Register::RDX);
+    uint64_t a3 = get_register_64(Register::RBX);
+    uint64_t result = call_extern_shim(fn, abi_block_, memory.data(), a0, a1, a2, a3);
+    set_register_64(Register::RAX, result);
+}
+
+static inline void dword_write_helper(uint8_t* mem, uint64_t addr, uint32_t val) {
+    mem[addr]     = static_cast<uint8_t>(val);
+    mem[addr + 1] = static_cast<uint8_t>(val >> 8);
+    mem[addr + 2] = static_cast<uint8_t>(val >> 16);
+    mem[addr + 3] = static_cast<uint8_t>(val >> 24);
+}
+
 void CPU::handle_syscall(bool& running) {
     // Linux syscall conventions (INT 0x80):
     // EAX (RAX/R0) = syscall number
@@ -1033,12 +1080,15 @@ void CPU::handle_syscall(bool& running) {
     // EDI (RDI/R7) = arg5
     // Return value in EAX (RAX/R0)
     
-    uint32_t syscall_num = get_register_32(Register::RAX);
-    uint32_t arg1 = get_register_32(Register::RBX);
-    uint32_t arg2 = get_register_32(Register::RCX);
-    uint32_t arg3 = get_register_32(Register::RDX);
-    uint32_t arg4 = get_register_32(Register::RSI);  // arg4
-    uint32_t arg5 = get_register_32(Register::RDI);  // arg5
+    // Syscall args are read mode-aware: full 64-bit registers in 64-bit
+    // mode (addresses are 64-bit; see CPU addressing model in cpu.hpp),
+    // lower 32 bits in 32-bit mode.
+    uint32_t syscall_num = static_cast<uint32_t>(get_register_mode_aware(Register::RAX));
+    uint64_t arg1 = get_register_mode_aware(Register::RBX);
+    uint64_t arg2 = get_register_mode_aware(Register::RCX);
+    uint64_t arg3 = get_register_mode_aware(Register::RDX);
+    uint64_t arg4 = get_register_mode_aware(Register::RSI);  // arg4
+    uint64_t arg5 = get_register_mode_aware(Register::RDI);  // arg5
     
     Syscall sc = to_syscall(syscall_num);
     const char* sc_name = syscall_name(sc);
@@ -1087,7 +1137,7 @@ void CPU::handle_syscall(bool& running) {
             return;
             
         case Syscall::SYS_READ:
-            if (arg2 < memory.size() && static_cast<size_t>(arg2) + static_cast<size_t>(arg3) <= memory.size()) {
+            if (validate_buffer(arg2, arg3, memory.size())) {
                 if (stdin_hook_ && arg1 == 0) {
                     std::vector<uint8_t> data;
                     stdin_hook_(arg3, data);
@@ -1100,31 +1150,7 @@ void CPU::handle_syscall(bool& running) {
                     auto* vd = io_vfs_->get_virtual_disk();
                     int handle = virtual_fds_[arg1];
                     result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->read(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (arg1 <= 2 || is_vm_fd(arg1)) {
+                } else if (guest_fd_operation_allowed(classify_guest_fd(arg1), arg1, /*write=*/false)) {
                     // Line-buffered read: read byte by byte until newline or limit reached
                     // This makes sys_read work correctly with piped input
                     result = 0;
@@ -1147,11 +1173,15 @@ void CPU::handle_syscall(bool& running) {
                         }
                     }
                 } else {
-                    Logging::ErrorHandler::instance().report_runtime(
-                        Logging::ErrorCode::IO_GENERIC,
-                        fmt::format("[SECURITY] {}: fd={} not managed by VM", sc_name, arg1),
-                        get_pc(),
-                        "Sandbox fd bounds exceeded");
+                    // G5: engine-owned or unknown descriptor -- refused.
+                    // Matches SYS_CLOSE's SC-003 policy: a guest reading the
+                    // bytecode-file fd, the log fd, or a device fd would
+                    // read the engine's own state. There is no kernel
+                    // passthrough for descriptors the guest did not open.
+                    Logging::DebugHandler::instance().report(
+                        Logging::DebugCategory::CPU_EXECUTION,
+                        fmt::format("[SYSCALL] {}(fd={}) refused: engine-owned or unknown fd", sc_name, arg1),
+                        Logging::DebugLevel::INFO);
                     result = -EBADF;
                 }
                 Logging::DebugHandler::instance().report(
@@ -1172,7 +1202,7 @@ void CPU::handle_syscall(bool& running) {
             break;
             
         case Syscall::SYS_WRITE:
-            if (arg2 < memory.size() && static_cast<size_t>(arg2) + static_cast<size_t>(arg3) <= memory.size()) {
+            if (validate_buffer(arg2, arg3, memory.size())) {
                 if (stdout_hook_ && (arg1 == 1 || arg1 == 2)) {
                     std::vector<uint8_t> data(&memory[arg2], &memory[static_cast<size_t>(arg2) + static_cast<size_t>(arg3)]);
                     stdout_hook_(arg1, data);
@@ -1181,27 +1211,7 @@ void CPU::handle_syscall(bool& running) {
                     auto* vd = io_vfs_->get_virtual_disk();
                     int handle = virtual_fds_[arg1];
                     result = vd->write(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->write(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->write(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->write(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->write(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (is_virtual_fd(arg1)) {
-                    auto* vd = io_vfs_->get_virtual_disk();
-                    int handle = virtual_fds_[arg1];
-                    result = vd->write(handle, &memory[arg2], static_cast<int>(arg3));
-                } else if (arg1 <= 2 || is_vm_fd(arg1)) {
+                } else if (guest_fd_operation_allowed(classify_guest_fd(arg1), arg1, /*write=*/true)) {
 #ifdef _WIN32
                     result = ::_write(arg1, &memory[arg2], arg3);
                     if (result == -1) result = -errno;
@@ -1210,11 +1220,14 @@ void CPU::handle_syscall(bool& running) {
                     if (result == -1) result = -errno;
 #endif
                 } else {
-                    Logging::ErrorHandler::instance().report_runtime(
-                        Logging::ErrorCode::IO_GENERIC,
-                        fmt::format("[SECURITY] {}: fd={} not managed by VM", sc_name, arg1),
-                        get_pc(),
-                        "Sandbox fd bounds exceeded");
+                    // G5: engine-owned or unknown descriptor -- refused
+                    // (same policy as SYS_READ / SYS_CLOSE above). Writing
+                    // to an fd the guest did not open could corrupt the
+                    // engine's own files or devices.
+                    Logging::DebugHandler::instance().report(
+                        Logging::DebugCategory::CPU_EXECUTION,
+                        fmt::format("[SYSCALL] {}(fd={}) refused: engine-owned or unknown fd", sc_name, arg1),
+                        Logging::DebugLevel::INFO);
                     result = -EBADF;
                 }
                 Logging::DebugHandler::instance().report(
@@ -1242,6 +1255,31 @@ void CPU::handle_syscall(bool& running) {
                 
                 if (path_len < max_len) {
                     std::string final_path = pathname;
+
+                    // VirtualDisk-backed sandbox I/O: when a container is
+                    // attached it is the jail — all opens go through it
+                    // regardless of --allow-read/--allow-write (those flags
+                    // govern the *host* filesystem path below). Synthetic
+                    // fds (1000+) mark vdisk files for the is_virtual_fd()
+                    // dispatch in SYS_READ/WRITE/LSEEK/CLOSE.
+                    if (io_vfs_ && io_vfs_->has_virtual_disk()) {
+                        auto* vd = io_vfs_->get_virtual_disk();
+                        int handle = vd->open(std::string(pathname), static_cast<int>(arg2));
+                        if (handle >= 0) {
+                            int synth_fd = 1000 + static_cast<int>(virtual_fds_.size());
+                            virtual_fds_[synth_fd] = handle;
+                            result = synth_fd;
+                        } else {
+                            // VirtualDisk open failed: POSIX reports ENOENT for
+                            // O_RDONLY on a missing file (EACCES is for real
+                            // permission denials, which the policy layer
+                            // already handles).
+                            result = -ENOENT;
+                        }
+                        set_register_32(Register::RAX, static_cast<uint32_t>(result));
+                        return;
+                    }
+
                     if (io_vfs_ && sandbox_check == demi::sandbox::SyscallResult::HANDLED_INTERNALLY) {
                         auto safe_path = io_vfs_->resolve_safe_path(pathname);
                         if (!safe_path) {
@@ -1255,34 +1293,33 @@ void CPU::handle_syscall(bool& running) {
                             return;
                         }
                         final_path = safe_path->string();
-
-                    // io_vfs_ is always non-null when sandbox is active (this code path
-                    // is only reached with sandbox enabled). The check is defensive —
-                    // intentional, not always-true dead code.
-                    if (io_vfs_ && io_vfs_->has_virtual_disk() &&
-                        sandbox_check == demi::sandbox::SyscallResult::HANDLED_INTERNALLY) {
-                        auto* vd = io_vfs_->get_virtual_disk();
-                        int handle = vd->open(std::string(pathname), static_cast<int>(arg2));
-                        if (handle >= 0) {
-                            int synth_fd = 1000 + static_cast<int>(virtual_fds_.size());
-                            virtual_fds_[synth_fd] = handle;
-                            result = synth_fd;
-                        } else {
-                            result = -EACCES;
-                        }
-                        set_register_32(Register::RAX, static_cast<uint32_t>(result));
-                        return;
-                    }
                     }
 
 #ifdef _WIN32
                     result = ::_open(final_path.c_str(), arg2, arg3);
 #else
-                    {
-                        int sanitized_flags = arg2 & (O_RDONLY | O_WRONLY | O_RDWR);
-                        result = ::open(final_path.c_str(), sanitized_flags, arg3);
-                    if (result == -1) result = -errno;
+                    // SC-004: silent masking is the worst policy — guests pass
+                    // O_CREAT/O_TRUNC/O_APPEND expecting creation/truncation
+                    // and silently get read-only semantics on missing files.
+                    // Real-host opens reject anything beyond the access-mode
+                    // bits with -EINVAL so the discrepancy is visible. (The
+                    // sandboxed VirtualDisk path supports the full flag set —
+                    // see VirtualDisk::open.)
+                    constexpr int KNOWN_ACCESS_FLAGS = O_RDONLY | O_WRONLY | O_RDWR;
+                    if ((arg2 & ~KNOWN_ACCESS_FLAGS) != 0) {
+                        Logging::ErrorHandler::instance().report_runtime(
+                            Logging::ErrorCode::IO_GENERIC,
+                            fmt::format("[SC-004] sys_open flags 0x{:X} contain unsupported bits "
+                                        "(only O_RDONLY/O_WRONLY/O_RDWR supported) — use -EINVAL policy",
+                                        arg2),
+                            get_pc(),
+                            "Unsupported open flags rejected instead of silently masked");
+                        result = -EINVAL;
+                        set_register_32(Register::RAX, static_cast<uint32_t>(result));
+                        return;
                     }
+                    result = ::open(final_path.c_str(), static_cast<int>(arg2), arg3);
+                    if (result == -1) result = -errno;
 #endif
                     if (result >= 0) {
                         register_vm_fd(result);
@@ -1317,14 +1354,9 @@ void CPU::handle_syscall(bool& running) {
                     int handle = virtual_fds_[arg1];
                     result = vd->close(handle);
                     virtual_fds_.erase(arg1);
-                } else if (!is_vm_fd(arg1) && arg1 > 2) {
-                Logging::ErrorHandler::instance().report_runtime(
-                    Logging::ErrorCode::IO_GENERIC,
-                    fmt::format("[SECURITY] {}: fd={} not managed by VM", sc_name, arg1),
-                    get_pc(),
-                    "Sandbox fd bounds exceeded");
-                result = -EBADF;
-            } else {
+            } else if (is_vm_fd(arg1)) {
+                // Guest-opened fd (via sys_open) — tracked in vm_opened_fds_,
+                // safe to close and untrack.
 #ifdef _WIN32
                 result = ::_close(arg1);
 #else
@@ -1333,6 +1365,18 @@ void CPU::handle_syscall(bool& running) {
                 if (result == 0) {
                     vm_opened_fds_.erase(arg1);
                 }
+            } else {
+                // SC-003: reserved fds (0/1/2 = std streams, plus any fd the
+                // engine owns — bytecode file, log file, device fds) and
+                // unknown numbers are engine-owned. The guest may only close
+                // fds it opened itself. A guest closing stdout used to kill
+                // the host's output; a guest closing the bytecode-file fd
+                // could corrupt the engine's own reads.
+                Logging::DebugHandler::instance().report(
+                    Logging::DebugCategory::CPU_EXECUTION,
+                    fmt::format("[SYSCALL] close(fd={}) refused: reserved or unknown fd", arg1),
+                    Logging::DebugLevel::INFO);
+                result = -EBADF;
             }
             Logging::DebugHandler::instance().report(
                 Logging::DebugCategory::CPU_EXECUTION,
@@ -1358,8 +1402,19 @@ void CPU::handle_syscall(bool& running) {
             return;
         }
         case Syscall::SYS_GETDENTS: {
-            if (arg2 >= memory.size() || arg3 == 0 || arg2 + arg3 > memory.size()) {
+            if (arg3 == 0 || !validate_buffer(arg2, arg3, memory.size())) {
                 set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
+                return;
+            }
+            // G5 fd policy: directory reads only on std streams and
+            // guest-opened fds; engine-owned/unknown descriptors refused.
+            const auto gd_cls = classify_guest_fd(arg1);
+            if (gd_cls != GuestFdClass::GUEST_OPENED && gd_cls != GuestFdClass::STD_STREAM) {
+                Logging::DebugHandler::instance().report(
+                    Logging::DebugCategory::CPU_EXECUTION,
+                    fmt::format("[SYSCALL] {}(fd={}) refused: engine-owned, virtual, or unknown fd", sc_name, arg1),
+                    Logging::DebugLevel::INFO);
+                set_register_32(Register::RAX, static_cast<uint32_t>(-EBADF));
                 return;
             }
             long result_gd = syscall(SYS_getdents, static_cast<unsigned int>(arg1), &memory[arg2], static_cast<unsigned int>(arg3));
@@ -1391,16 +1446,82 @@ void CPU::handle_syscall(bool& running) {
             return;
         }
         case Syscall::SYS_FSTAT: {
-            long result_fstat = ::fstat(static_cast<int>(arg1), reinterpret_cast<struct stat*>(&memory[arg2]));
-            if (result_fstat == -1) result_fstat = -errno;
-            set_register_32(Register::RAX, static_cast<uint32_t>(result_fstat));
+            // G5 fd policy: stat only std streams and guest-opened fds.
+            // Metadata of engine-owned fds (bytecode file, log) is the
+            // engine's state; virtual-disk handles are not host descriptors.
+            const auto fstat_cls = classify_guest_fd(arg1);
+            if (fstat_cls == GuestFdClass::GUEST_OPENED ||
+                fstat_cls == GuestFdClass::STD_STREAM) {
+                long result_fstat = ::fstat(static_cast<int>(arg1), reinterpret_cast<struct stat*>(&memory[arg2]));
+                if (result_fstat == -1) result_fstat = -errno;
+                set_register_32(Register::RAX, static_cast<uint32_t>(result_fstat));
+            } else {
+                Logging::DebugHandler::instance().report(
+                    Logging::DebugCategory::CPU_EXECUTION,
+                    fmt::format("[SYSCALL] {}(fd={}) refused: engine-owned, virtual, or unknown fd", sc_name, arg1),
+                    Logging::DebugLevel::INFO);
+                set_register_32(Register::RAX, static_cast<uint32_t>(-EBADF));
+            }
             return;
         }
         case Syscall::SYS_UNLINK: {
-            long result_ul = unlink(reinterpret_cast<const char*>(&memory[arg1]));
-            if (result_ul == -1) result_ul = -errno;
-            set_register_32(Register::RAX, static_cast<uint32_t>(result_ul));
+            // Vdisk attached: route through the container (it is the jail —
+            // mutating it never touches the host FS). Host path otherwise.
+            if (io_vfs_ && io_vfs_->has_virtual_disk()) {
+                auto* vd = io_vfs_->get_virtual_disk();
+                if (arg1 >= memory.size()) {
+                    set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
+                    return;
+                }
+                const char* path = reinterpret_cast<const char*>(&memory[arg1]);
+                if (strnlen(path, memory.size() - arg1) == memory.size() - arg1) {
+                    set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
+                    return;
+                }
+                const int rc = vd->remove(std::string(path));
+                result = (rc == 0) ? 0 : -ENOENT;
+            } else {
+                long result_ul = unlink(reinterpret_cast<const char*>(&memory[arg1]));
+                if (result_ul == -1) result_ul = -errno;
+                result = result_ul;
+            }
+            set_register_32(Register::RAX, static_cast<uint32_t>(result));
             return;
+        }
+        case Syscall::SYS_MKDIR:
+        case Syscall::SYS_RMDIR: {
+            if (arg1 >= memory.size()) {
+                set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
+                return;
+            }
+            const char* path = reinterpret_cast<const char*>(&memory[arg1]);
+            if (strnlen(path, memory.size() - arg1) == memory.size() - arg1) {
+                // Unterminated path string — refuse rather than scan past memory
+                set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
+                return;
+            }
+            if (io_vfs_ && io_vfs_->has_virtual_disk()) {
+                // Vdisk present: directory ops always target the container.
+                // (Policy gates reach here in two states: HANDLED_INTERNALLY
+                // when write access is jailed, ALLOWED when --allow-write is
+                // set — either way the guest must not touch the host FS.)
+                auto* vd = io_vfs_->get_virtual_disk();
+                const bool ok = (syscall_num == static_cast<uint32_t>(Syscall::SYS_MKDIR))
+                    ? vd->mkdir(std::string(path))
+                    : vd->rmdir(std::string(path));
+                result = ok ? 0 : -ENOENT;
+            } else {
+                long r = (syscall_num == static_cast<uint32_t>(Syscall::SYS_MKDIR))
+                    ? ::mkdir(path, 0755)
+                    : ::rmdir(path);
+                if (r == -1) r = -errno;
+                result = r;
+            }
+            Logging::DebugHandler::instance().report(
+                Logging::DebugCategory::CPU_EXECUTION,
+                fmt::format("[SYSCALL] {}('{}') = {}", sc_name, path, result),
+                Logging::DebugLevel::INFO);
+            break;
         }
         case Syscall::SYS_READLINK: {
             if (arg1 >= memory.size() || arg2 >= memory.size() || arg3 == 0) {
@@ -1418,26 +1539,104 @@ void CPU::handle_syscall(bool& running) {
             return;
         }
         case Syscall::SYS_LSEEK: {
-            long result_lseek = lseek(arg1, static_cast<off_t>(arg2), static_cast<int>(arg3));
-            if (result_lseek == -1) result_lseek = -errno;
-            set_register_32(Register::RAX, static_cast<uint32_t>(result_lseek));
+            // Offset is mode-aware signed: 32-bit guests pass int32 in ECX
+            // (e.g. 0xFFFFFFFE = -2 for SEEK_CUR), 64-bit guests a full
+            // int64. Unsigned reinterpretation would turn -2 into ~4 GiB.
+            const int64_t offset = is_64bit_mode()
+                ? static_cast<int64_t>(arg2)
+                : static_cast<int64_t>(static_cast<int32_t>(static_cast<uint32_t>(arg2)));
+            if (is_virtual_fd(arg1)) {
+                auto* vd = io_vfs_->get_virtual_disk();
+                const int64_t pos = vd->lseek(virtual_fds_[arg1], offset,
+                    static_cast<int>(arg3));
+                result = (pos >= 0) ? pos : -EINVAL;
+            } else if (sandbox_check == demi::sandbox::SyscallResult::HANDLED_INTERNALLY) {
+                // Sandboxed without host access: a non-vdisk fd is either a
+                // std stream (position managed by the fd itself — re-seeking
+                // 0/1/2 is meaningless) or unknown. -EBADF for unknowns;
+                // streams report ESPIPE like a POSIX pipe would.
+                if (arg1 <= 2) {
+                    result = -ESPIPE;
+                } else {
+                    result = -EBADF;
+                }
+            } else {
+                // G5 fd policy: only guest-opened fds may be repositioned;
+                // std streams report ESPIPE, engine-owned/unknown fds are
+                // refused (an lseek on the bytecode-file or log fd would
+                // move the engine's own read position).
+                const auto cls = classify_guest_fd(arg1);
+                if (cls == GuestFdClass::GUEST_OPENED) {
+                    long result_lseek = lseek(arg1, static_cast<off_t>(offset), static_cast<int>(arg3));
+                    if (result_lseek == -1) result_lseek = -errno;
+                    result = result_lseek;
+                } else if (cls == GuestFdClass::STD_STREAM) {
+                    result = -ESPIPE;
+                } else {
+                    Logging::DebugHandler::instance().report(
+                        Logging::DebugCategory::CPU_EXECUTION,
+                        fmt::format("[SYSCALL] {}(fd={}) refused: engine-owned or unknown fd", sc_name, arg1),
+                        Logging::DebugLevel::INFO);
+                    result = -EBADF;
+                }
+            }
+            set_register_32(Register::RAX, static_cast<uint32_t>(result));
             return;
         }
-        case Syscall::SYS_IOCTL:
-            if (arg1 <= 2 || is_vm_fd(arg1)) {
+        case Syscall::SYS_IOCTL: {
+            // SC-005: raw ioctl reaches the kernel with VM-controlled request
+            // and argument — TIOCSTI is a documented host terminal-injection
+            // primitive. Two gates:
+            //   1. The request denylist is unconditional (dangerous family).
+            //   2. ioctl requires --allow-ioctl in ALL modes, not just sandbox.
+#ifndef TIOCSTI
+#define TIOCSTI 0x5412
+#endif
+#ifndef TIOCLINUX
+#define TIOCLINUX 0x541C
+#endif
+            const uint64_t request = arg2;
+            if (request == TIOCSTI || request == TIOCLINUX) {
+                Logging::ErrorHandler::instance().report_runtime(
+                    Logging::ErrorCode::CPU_GENERIC,
+                    fmt::format("Denied dangerous ioctl request 0x{:X} on fd {}", request, arg1),
+                    get_pc(),
+                    "SC-005: terminal-injection ioctl family denied unconditionally");
+                result = -EINVAL;
+                break;
+            }
+            if (!allow_ioctl_) {
+                Logging::ErrorHandler::instance().report_runtime(
+                    Logging::ErrorCode::CPU_GENERIC,
+                    fmt::format("ioctl(fd={}, request=0x{:X}) denied — requires --allow-ioctl", arg1, request),
+                    get_pc(),
+                    "SC-005: raw ioctl is gated in all modes");
+                result = -EPERM;
+                break;
+            }
+            // G5 fd policy: the guest may ioctl only std streams and fds it
+            // opened itself (SC-005's request denylist and --allow-ioctl
+            // gate still apply above). Virtual-disk handles are not host
+            // descriptors, and engine-owned/unknown numbers are refused --
+            // an ioctl on the bytecode-file or log fd could reposition or
+            // close the engine's own files.
+            const auto ioctl_cls = classify_guest_fd(arg1);
+            if (ioctl_cls == GuestFdClass::GUEST_OPENED ||
+                ioctl_cls == GuestFdClass::STD_STREAM) {
 #ifdef _WIN32
                 result = -ENOSYS;
 #else
                 result = syscall(SYS_ioctl, arg1, arg2, arg3);
 #endif
             } else {
-                Logging::ErrorHandler::instance().report_runtime(
-                    Logging::ErrorCode::IO_GENERIC,
-                    fmt::format("[SECURITY] {}: fd={} not managed by VM", sc_name, arg1),
-                    get_pc(),
-                    "Sandbox fd bounds exceeded");
+                Logging::DebugHandler::instance().report(
+                    Logging::DebugCategory::CPU_EXECUTION,
+                    fmt::format("[SYSCALL] {}(fd={}) refused: engine-owned, virtual, or unknown fd", sc_name, arg1),
+                    Logging::DebugLevel::INFO);
                 result = -EBADF;
             }
+            break;
+        }
             Logging::DebugHandler::instance().report(
                 Logging::DebugCategory::CPU_EXECUTION,
                 fmt::format("[SYSCALL] {}(fd={}, request={}, arg={}) = {}",
@@ -1490,6 +1689,384 @@ void CPU::handle_syscall(bool& running) {
                     (arg1 < memory.size() ? reinterpret_cast<const char*>(&memory[arg1]) : "?"), result),
                 Logging::DebugLevel::INFO);
             break;
+
+        case Syscall::SYS_ALLOC: {
+            // Bump allocate arg1 bytes from heap. Returns address or -1 if OOM.
+            // Addresses are 64-bit (see CPU addressing model in cpu.hpp).
+            // Overflow-safe: a guest-supplied size near 2^64 must not wrap the
+            // alignment computation into a tiny allocation (SC-002 class).
+            uint64_t size = arg1;
+            if (size > memory.size()) {
+                result = -1; // OOM (allocation larger than entire VM memory)
+                break;
+            }
+            uint64_t addr = heap_ptr_;
+            // Align to 4 bytes — safe: size <= mem_size (<= 4GB), no wrap.
+            uint64_t aligned_size = (size + 3) & ~3ULL;
+            if (validate_buffer(addr, aligned_size, memory.size())) {
+                heap_ptr_ = addr + aligned_size;
+                result = static_cast<long>(addr);
+            } else {
+                result = -1; // OOM
+            }
+            break;
+        }
+        case Syscall::SYS_FREE:
+            // No-op for bump allocator
+            result = 0;
+            break;
+
+        case Syscall::SYS_TIME_MS: {
+            // Return monotonic milliseconds since epoch
+            auto now = std::chrono::steady_clock::now().time_since_epoch();
+            result = static_cast<long>(std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+            break;
+        }
+        case Syscall::SYS_RANDOM: {
+            // Return pseudo-random u32 (LCG)
+            static uint32_t seed = 12345;
+            seed = seed * 1103515245 + 12345;
+            result = static_cast<long>(seed);
+            break;
+        }
+
+        case Syscall::SYS_MEMCPY: {
+            // mem.copy(dst=R3, src=R1, n=R2)
+            // Overflow-safe validation (SC-002): the old `dst + n <= size`
+            // check wrapped for VM-controlled pointers near 2^64/2^32 and
+            // passed the bounds check while memmove wrote outside the buffer.
+            if (validate_buffer(arg1, arg3, memory.size()) &&
+                validate_buffer(arg2, arg3, memory.size())) {
+                std::memmove(&memory[arg1], &memory[arg2], arg3);
+                result = static_cast<long>(arg1);
+            } else {
+                result = -EFAULT;
+            }
+            break;
+        }
+        case Syscall::SYS_MEMSET: {
+            // mem.set(addr=R3, val=R1, n=R2)
+            // Addresses are 64-bit (see CPU addressing model in cpu.hpp).
+            // Overflow-safe validation (SC-002 class).
+            if (validate_buffer(arg1, arg3, memory.size())) {
+                std::memset(&memory[arg1], static_cast<int>(arg2 & 0xFF), arg3);
+                result = static_cast<long>(arg1);
+            } else {
+                result = -EFAULT;
+            }
+            break;
+        }
+        case Syscall::SYS_STRLEN: {
+            // str.len(addr=R3) — count bytes until null
+            // Overflow-safe: bail out as soon as the scan reaches memory end.
+            uint64_t addr = arg1;
+            if (addr >= memory.size()) {
+                result = -EFAULT;
+                break;
+            }
+            uint64_t len = 0;
+            while (len < memory.size() - addr && memory[addr + len] != 0) {
+                len++;
+            }
+            result = static_cast<long>(len);
+            break;
+        }
+
+        case Syscall::SYS_PRINT_INT: {
+            // Print i32 as decimal ASCII digits to stdout (arg1 = value)
+            int32_t val = static_cast<int32_t>(arg1);
+            char buf[16];
+            int pos = 0;
+            if (val < 0) {
+                std::cout << '-';
+                val = -val;
+            }
+            if (val == 0) {
+                std::cout << '0';
+            } else {
+                while (val > 0 && pos < 15) {
+                    buf[pos++] = '0' + (val % 10);
+                    val /= 10;
+                }
+                // Reverse and output
+                for (int i = pos - 1; i >= 0; i--) {
+                    std::cout << buf[i];
+                }
+            }
+            result = 0;
+            break;
+        }
+
+        case Syscall::SYS_ARRAY_NEW: {
+            // Allocate (size+1)*4 bytes, store size at offset 0, return addr+4
+            // Addresses are 64-bit (see CPU addressing model in cpu.hpp).
+            uint64_t size = arg1;
+            uint64_t bytes = (size + 1) * 4;
+            uint64_t addr = heap_ptr_;
+            if (addr + bytes <= memory.size()) {
+                heap_ptr_ = addr + bytes;
+                // Store element count at offset 0
+                uint32_t* hdr = reinterpret_cast<uint32_t*>(&memory[addr]);
+                hdr[0] = size;
+                // Zero the element region — freshly bumped heap memory is
+                // otherwise uninitialized, and for-in/reads would see garbage
+                std::memset(&memory[addr + 4], 0, size * 4);
+                result = addr + 4; // return address of first element
+            } else {
+                result = -1;
+            }
+            break;
+        }
+        case Syscall::SYS_ARRAY_GET: {
+            // Get element i from array at arr (R3=arr, R1=i). arr points to data, header at arr-4.
+            // Bounds use subtraction (no unsigned wrap): arr may be -1 on error handles.
+            uint32_t arr = arg1, i = arg2;
+            if (arr >= 4 && arr <= memory.size() && i < MAX_GROW_SIZE &&
+                (i + 1) * 4 <= memory.size() - arr) {
+                uint32_t* hdr = reinterpret_cast<uint32_t*>(&memory[arr - 4]);
+                if (i < hdr[0]) {
+                    uint32_t* data = reinterpret_cast<uint32_t*>(&memory[arr]);
+                    result = static_cast<long>(data[i]);
+                } else {
+                    result = -1; // index out of bounds
+                }
+            } else {
+                result = -1;
+            }
+            break;
+        }
+        case Syscall::SYS_ARRAY_SET: {
+            // Set element i to val (R3=arr, R1=i, R2=val)
+            // Dynamic growth: writing at or past the end allocates (i+1)
+            // slots, copies the old elements, and returns the new data
+            // address in R0 (codegen writes it back to the variable). This
+            // makes `let a = []; a[0] = v; a[1] = v; ...` behave like appends.
+            // If the array is the last heap allocation it grows IN PLACE and
+            // returns 0 — no address change, no adoption needed (keeps the
+            // native backend, which lacks address writeback, correct too).
+            // In-bounds writes return 0; failures return -1.
+            uint32_t arr = arg1, i = arg2, val = arg3;
+            if (arr >= 4 && arr <= memory.size() && i < MAX_GROW_SIZE &&
+                (i + 1) * 4 <= memory.size() - arr) {
+                uint32_t* hdr = reinterpret_cast<uint32_t*>(&memory[arr - 4]);
+                if (i < hdr[0]) {
+                    uint32_t* data = reinterpret_cast<uint32_t*>(&memory[arr]);
+                    data[i] = val;
+                    result = 0;
+                } else if (arr + hdr[0] * 4 == heap_ptr_) {
+                    // Last allocation → extend in place
+                    uint32_t old_len = hdr[0];
+                    uint64_t bytes = static_cast<uint64_t>(i + 1 - old_len) * 4;
+                    if (heap_ptr_ + bytes <= memory.size()) {
+                        hdr[0] = i + 1;
+                        std::memset(&memory[heap_ptr_], 0, bytes);
+                        heap_ptr_ += bytes;
+                        uint32_t* data = reinterpret_cast<uint32_t*>(&memory[arr]);
+                        data[i] = val;
+                        result = 0;
+                    } else {
+                        result = -1; // OOM
+                    }
+                } else {
+                    // Grow: allocate (i+1) slots, copy old data, append val
+                    uint32_t old_len = hdr[0];
+                    uint64_t bytes = static_cast<uint64_t>(i + 1) * 4 + 4;
+                    uint64_t addr = heap_ptr_;
+                    if (addr + bytes <= memory.size() && addr + bytes > addr) {
+                        heap_ptr_ = addr + bytes;
+                        uint32_t* nh = reinterpret_cast<uint32_t*>(&memory[addr]);
+                        nh[0] = i + 1;
+                        if (old_len > 0) {
+                            std::memmove(&memory[addr + 4], &memory[arr], old_len * 4);
+                        }
+                        std::memset(&memory[addr + 4 + old_len * 4], 0, (i + 1 - old_len) * 4);
+                        uint32_t* nd = reinterpret_cast<uint32_t*>(&memory[addr + 4]);
+                        nd[i] = val;
+                        result = addr + 4; // caller must adopt the new address
+                    } else {
+                        result = -1; // OOM
+                    }
+                }
+            } else {
+                result = -1;
+            }
+            break;
+        }
+
+        case Syscall::SYS_FILE_OPEN: {
+            // file.open(path_addr, flags) → fd. path is null-terminated string in VM memory.
+            const char* path = reinterpret_cast<const char*>(&memory[arg1]);
+            int flags = static_cast<int>(arg2);
+            int fd = open(path, flags, 0644);
+            result = fd;
+            break;
+        }
+        case Syscall::SYS_FILE_READ: {
+            // file.read(fd, buf_addr, n) → bytes_read
+            // Overflow-safe validation (SC-002 class).
+            int fd = static_cast<int>(arg1);
+            if (validate_buffer(arg2, arg3, memory.size())) {
+                ssize_t n = read(fd, &memory[arg2], arg3);
+                result = static_cast<long>(n);
+            } else {
+                result = -1;
+            }
+            break;
+        }
+        case Syscall::SYS_FILE_WRITE: {
+            // file.write(fd, buf_addr, n) → bytes_written
+            // Overflow-safe validation (SC-002 class).
+            int fd = static_cast<int>(arg1);
+            if (validate_buffer(arg2, arg3, memory.size())) {
+                ssize_t n = write(fd, &memory[arg2], arg3);
+                result = static_cast<long>(n);
+            } else {
+                result = -1;
+            }
+            break;
+        }
+        case Syscall::SYS_FILE_CLOSE: {
+            int fd = static_cast<int>(arg1);
+            result = close(fd);
+            break;
+        }
+
+        case Syscall::SYS_SQRT_F: {
+            float fval; int32_t iv = static_cast<int32_t>(arg1);
+            std::memcpy(&fval, &iv, sizeof(fval));
+            float r = sqrtf(fval);
+            int32_t res; std::memcpy(&res, &r, sizeof(res));
+            result = static_cast<long>(res);
+            break;
+        }
+
+        case Syscall::SYS_ARRAY_LEN: {
+            // arr points at data; the length dword lives at [arr-4]
+            uint32_t arr = arg1;
+            if (arr >= 4 && arr <= memory.size()) {
+                uint32_t* hdr = reinterpret_cast<uint32_t*>(&memory[arr - 4]);
+                result = static_cast<long>(hdr[0]);
+            } else {
+                result = -1;
+            }
+            break;
+        }
+
+        case Syscall::SYS_FORMAT_F32: {
+            // arg1 = the f32 bit pattern; formats as decimal text (snprintf,
+            // %g — compact, up to 6 significant digits) into the buffer at
+            // arg2 (VM address). Returns the byte count written.
+            uint32_t bits = static_cast<uint32_t>(arg1);
+            float f;
+            std::memcpy(&f, &bits, sizeof f);
+            if (arg2 < memory.size()) {
+                int n = std::snprintf(reinterpret_cast<char*>(&memory[arg2]),
+                                      memory.size() - arg2, "%g",
+                                      static_cast<double>(f));
+                result = n > 0 ? n : -1;
+            } else {
+                result = -1;
+            }
+            break;
+        }
+
+        case Syscall::SYS_GFX_OPEN: {
+            // arg1 = width, arg2 = height → RAX = fb handle (1), or -1
+            // The framebuffer lives in VM memory: the device returns a
+            // handle and the caller allocates w*h*4 bytes from the heap.
+            if (!gfx_device_) { result = -1; break; }
+            const uint64_t handle = gfx_device_->open(
+                static_cast<uint32_t>(arg1), static_cast<uint32_t>(arg2));
+            result = handle != 0 ? static_cast<long>(handle) : -1L;
+            break;
+        }
+
+        case Syscall::SYS_GFX_PRESENT: {
+            // arg1 = framebuffer VM address; validate fully before the copy
+            const uint64_t fb = arg1;
+            if (!gfx_device_ || !gfx_device_->is_open()) { result = -1; break; }
+            const size_t fb_bytes = static_cast<size_t>(gfx_device_->width()) *
+                                    gfx_device_->height() * 4;
+            if (!validate_buffer(fb, fb_bytes, memory.size())) { result = -1; break; }
+            result = gfx_device_->present(
+                std::vector<uint8_t>(memory.begin() + fb, memory.begin() + fb + fb_bytes));
+            break;
+        }
+
+        case Syscall::SYS_GFX_POLL: {
+            // → event type: 0 none, 1 quit, 2 key, 3 mouse move,
+            //   4 mouse down, 5 mouse up.
+            // arg1 = state VM address (optional): when nonzero, the mouse
+            // position/buttons and last_key fields (state+44..56) are
+            // updated from the device after draining the event queue.
+            if (!gfx_device_) { result = 1L; break; }
+            int32_t mx = 0, my = 0;
+            uint32_t btns = 0, lkey = 0;
+            result = static_cast<long>(gfx_device_->poll_mouse(mx, my, btns, lkey));
+            if (arg1 != 0 && arg1 + 64 <= memory.size()) {
+                dword_write_helper(memory.data(), arg1 + 44, static_cast<uint32_t>(mx));
+                dword_write_helper(memory.data(), arg1 + 48, static_cast<uint32_t>(my));
+                dword_write_helper(memory.data(), arg1 + 52, btns);
+                dword_write_helper(memory.data(), arg1 + 56, lkey);
+            }
+            break;
+        }
+
+        case Syscall::SYS_GFX_CLOSE: {
+            result = gfx_device_ ? gfx_device_->close() : -1;
+            break;
+        }
+
+        case Syscall::SYS_GFX_RESIZABLE: {
+            // arg1 != 0 → lock the window at its current size
+            if (!gfx_device_) { result = -1; break; }
+            result = gfx_device_->set_resizable(arg1 != 0);
+            break;
+        }
+
+        case Syscall::SYS_ARGC: {
+            result = host_argc_;
+            break;
+        }
+
+        case Syscall::SYS_ARGV: {
+            // Copy the host argv strings into VM memory: one i32 pointer
+            // per argument at the block start (NUL-terminated list of
+            // pointers, last entry 0), strings packed after it. The block
+            // is bump-allocated from the VM heap each call.
+            // Layout: [ptr0][ptr1]..[ptrN=0][str0\0][str1\0]...
+            if (host_argc_ <= 0 || !host_argv_) {
+                result = 0;
+                break;
+            }
+            size_t total = 0;
+            for (int i = 0; i < host_argc_; ++i) {
+                total += std::strlen(host_argv_[i]) + 1;
+            }
+            size_t need = (static_cast<size_t>(host_argc_) + 1) * 4 + total;
+            // Bump-allocate from the VM heap (same discipline as SYS_ALLOC).
+            uint64_t block = heap_ptr_;
+            uint64_t aligned_need = (need + 3) & ~3ULL;
+            if (!validate_buffer(block, aligned_need, memory.size())) {
+                result = -1;        // OOM
+                break;
+            }
+            heap_ptr_ = block + aligned_need;
+            uint64_t ptr_area = block;
+            uint64_t str_area = block + (static_cast<size_t>(host_argc_) + 1) * 4;
+            uint64_t cursor = str_area;
+            for (int i = 0; i < host_argc_; ++i) {
+                size_t len = std::strlen(host_argv_[i]) + 1;
+                std::memcpy(&memory[static_cast<size_t>(cursor)], host_argv_[i], len);
+                uint32_t ptr = static_cast<uint32_t>(cursor);
+                std::memcpy(&memory[static_cast<size_t>(ptr_area) + static_cast<size_t>(i) * 4], &ptr, 4);
+                cursor += len;
+            }
+            uint32_t zero = 0;
+            std::memcpy(&memory[static_cast<size_t>(ptr_area) + static_cast<size_t>(host_argc_) * 4], &zero, 4);
+            result = static_cast<long>(block);
+            break;
+        }
 
         default:
             Logging::ErrorHandler::instance().report_runtime(

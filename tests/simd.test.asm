@@ -128,7 +128,7 @@
 
 .test "xmm addps (packed floats)" {
     .description "Test ADDPS on XMM registers by validating packed float bit patterns"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     .tag "xmm"
     .tag "addps"

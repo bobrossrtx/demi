@@ -1,11 +1,11 @@
 # Main Application Entry Point
 
 **File:** `src/main.cpp`
-**Purpose:** Application entry point, command line argument parsing, and orchestration of DemiEngine components
+**Purpose:** Application entry point, command line argument parsing, and orchestration of Demi components
 
 ## Overview
 
-The main.cpp file serves as the central orchestrator for the DemiEngine virtual machine. It handles command line argument parsing, initializes subsystems, and manages the execution flow between different modes (assembly, hex execution, testing, GUI debugging).
+The main.cpp file serves as the central orchestrator for the Demi virtual machine. It handles command line argument parsing, initializes subsystems, and manages the execution flow between different modes (assembly, hex execution, testing, GUI debugging).
 
 ## Key Components
 
@@ -65,7 +65,7 @@ The main.cpp file serves as the central orchestrator for the DemiEngine virtual 
 #### 1. Hex File Execution Mode
 
 ```bash
-./bin/demi-engine -H program.hex
+./bin/demi-engine-debug -H program.hex
 ```
 
 - Loads pre-assembled hex bytecode
@@ -75,7 +75,7 @@ The main.cpp file serves as the central orchestrator for the DemiEngine virtual 
 #### 2. Assembly Mode
 
 ```bash
-./bin/demi-engine -A program.asm
+./bin/demi-engine-debug -A program.asm
 ```
 
 - Invokes lexer → parser → assembler pipeline
@@ -85,7 +85,7 @@ The main.cpp file serves as the central orchestrator for the DemiEngine virtual 
 #### 3. Test Mode
 
 ```bash
-./bin/demi-engine -t
+./bin/demi-engine-debug -t
 ```
 
 - Runs comprehensive unit test suite
@@ -95,7 +95,7 @@ The main.cpp file serves as the central orchestrator for the DemiEngine virtual 
 #### 4. GUI Debug Mode
 
 ```bash
-./bin/demi-engine -H program.hex --gui
+# GUI is not built in this release; see the step debugger: ./bin/demi-engine-debug -A program.asm -ds
 ```
 
 - Launches graphical debugger interface
@@ -105,7 +105,7 @@ The main.cpp file serves as the central orchestrator for the DemiEngine virtual 
 #### 5. Compile Mode
 
 ```bash
-./bin/demi-engine -H program.hex -o [output_name]
+./bin/demi-engine-debug -H program.hex -o [output_name]
 ```
 
 - Generates standalone executable
@@ -143,25 +143,25 @@ The main application implements comprehensive error handling:
 
 ### Build Integration
 
-The main.cpp compiles to the primary `bin/demi-engine` executable and serves as the unified interface to all DemiEngine functionality.
+The main.cpp compiles to the primary `bin/demi-engine-debug` (debug) or `bin/demi-engine-release` (release) executable and serves as the unified interface to all Demi functionality.
 
 ### Usage Examples
 
 ```bash
-# Basic execution
-./bin/demi-engine -H examples/hello_world.hex
+# Basic execution (hex programs need -H)
+./bin/demi-engine-debug -H program.hex
 
 # Assembly compilation and execution
-./bin/demi-engine -A examples/calculator.asm
+./bin/demi-engine-debug -A examples/x64/basic/hello_world.asm
 
-# Debug with GUI
-./bin/demi-engine -H tests/complex_program.hex --gui --debug
+# Step-through debugging
+./bin/demi-engine-debug -A program.asm -ds
 
 # Run test suite
-./bin/demi-engine -t
+./bin/demi-engine-debug -t
 
-# Compile standalone executable
-./bin/demi-engine -H program.hex -o my_program
+# Compile a Demi program to a standalone native executable
+./bin/demi-engine-debug -A program.dem -o my_program
 ```
 
-This file represents the primary user interface to DemiEngine and orchestrates all major subsystems while maintaining clean separation of concerns.
+This file represents the primary user interface to Demi and orchestrates all major subsystems while maintaining clean separation of concerns.

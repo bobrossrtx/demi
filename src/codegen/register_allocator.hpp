@@ -12,12 +12,14 @@ namespace CodeGen {
 class RegisterAllocator {
 private:
     // Physical x86 registers available for allocation
+    // RSI is reserved as the VM memory base.
+    // RSP and RBP are reserved for native stack operations.
     static constexpr X86Register ALLOCATABLE_REGS[] = {
         X86Register::RAX, X86Register::RCX, X86Register::RDX, X86Register::RBX,
-        X86Register::RSI, X86Register::RDI, X86Register::R8,  X86Register::R9,
-        X86Register::R10, X86Register::R11, X86Register::R12, X86Register::R13,
-        X86Register::R14, X86Register::R15
-        // RSP and RBP reserved for stack operations
+        X86Register::RDI, X86Register::R8,  X86Register::R9,  X86Register::R10,
+        X86Register::R11, X86Register::R12, X86Register::R13, X86Register::R14,
+        X86Register::R15
+        // RSP, RBP, RSI reserved
     };
 
     // Current allocation state
@@ -66,12 +68,17 @@ public:
     void save_caller_saved_regs(X86Encoder& encoder);
     void restore_caller_saved_regs(X86Encoder& encoder);
 
+    // 32/64-bit mode
+    void set_64bit(bool v) { is_64bit_ = v; }
+    bool is_64bit() const { return is_64bit_; }
+
     // Debug and statistics
     void print_allocation_state() const;
     size_t get_spill_count() const { return spill_count; }
     size_t get_allocation_count() const { return allocation_count; }
 
 private:
+    bool is_64bit_ = true;
     std::optional<X86Register> find_free_register();
     int32_t allocate_spill_slot();
     void update_lru(uint8_t virt_reg);

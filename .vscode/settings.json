@@ -96,7 +96,7 @@
   "C_Cpp.intelliSenseEngine": "default",
   "C_Cpp.intelliSenseEngineFallback": "enabled",
   "cmake.sourceDirectory": "/mnt/e/VirtComp/extern/fmt",
-  "cSpell.words": ["glfw", "Iextern", "imgui", "opengl", "ramdisk"],
+  "cSpell.words": ["Iextern", "ramdisk"],
   "cmake.ignoreCMakeListsMissing": true,
   "makefile.launchConfigurations": [
     {

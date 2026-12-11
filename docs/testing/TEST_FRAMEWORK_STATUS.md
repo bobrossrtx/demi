@@ -2,7 +2,7 @@
 
 ## Overview
 
-The DemiEngine test framework supports:
+The Demi test framework supports:
 
 - Unit tests written in C++
 - In-assembly tests embedded in `.asm` files via `.test { ... }`
@@ -53,28 +53,31 @@ Negative tests are covered by the C++ unit test suite (category: `negative_tests
 ## Running Tests
 
 ```bash
-# Run all tests
-./bin/demi-engine --test
+# Run all tests (unit + assembly in one process)
+./bin/demi-engine-debug -t -at
 
 # Unit tests only
-./bin/demi-engine -ut
+./bin/demi-engine-debug -ut
 
 # In-assembly tests only
-./bin/demi-engine -at
+./bin/demi-engine-debug -at
 
 # Filter test output (filters output, not which tests execute)
-./bin/demi-engine -ut --test-filter fails
-./bin/demi-engine -ut --test-filter success   # alias: pass
+./bin/demi-engine-debug -ut --test-filter fails
+./bin/demi-engine-debug -ut --test-filter success
 
-./bin/demi-engine -at --test-filter fails
-./bin/demi-engine -at --test-filter success   # alias: pass
+./bin/demi-engine-debug -at --test-filter fails
+./bin/demi-engine-debug -at --test-filter success
 ```
 
 ## Current Test Status
 
-- Unit tests: 145 passed, 0 failed (145 total)
-- In-assembly tests: 371 passed, 3 skipped, 0 failed (374 total)
-- Total: 516 passed, 3 skipped, 0 failed (519 total)
+Run the runners for live counts:
+
+```bash
+./bin/demi-engine-debug -t     # unit tests
+./bin/demi-engine-debug -at    # assembly tests
+```
 
 ## Adding New Tests
 
@@ -83,10 +86,10 @@ Negative tests are covered by the C++ unit test suite (category: `negative_tests
 1. Open `src/test/unit_tests.cpp`
 2. Add your test using `TEST_CASE` or `TEST_CASE_EXPECT_ERROR`
 3. Rebuild: `make`
-4. Run: `./bin/demi-engine -ut`
+4. Run: `./bin/demi-engine-debug -ut`
 
 ### Adding an In-Assembly Test
 
 1. Create or edit a `.test.asm` file under `tests/`
 2. Add a `.test "name" { ... }` block
-3. Run: `./bin/demi-engine -at`
+3. Run: `./bin/demi-engine-debug -at`

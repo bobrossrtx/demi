@@ -1,0 +1,73 @@
+// pointers.dem — C-style pointers: &x, *p, int*, struct pointers,
+// pointer params (write-through), null, and the pp.field arrow sugar.
+//
+// Expected Output:
+//   8
+//   42
+//   43
+//   43
+//   7
+//   7
+//   33
+//   20
+//   null ok
+
+#include Console = <stdlib.io>;
+
+type Point {
+    x: <int>;
+    y: <int>;
+}
+
+// Write through a pointer parameter: the caller's variable changes.
+fn bump(p: int*) -> void {
+    *p = *p + 1;
+}
+
+// Copy a pointer: both names reach the same cell.
+fn read_alias(p: int*) -> i32 {
+    return *p;
+}
+
+pub fn main() -> i32 {
+    // &x / *p round-trip on a boxed local
+    let b: int = 8;
+    let c: int* = &b;
+    Console.print_int(*c);             // 8
+    Console.print("\n");
+    *c = 42;
+    Console.print_int(b);              // 42 — the cell write is visible in b
+    Console.print("\n");
+
+    // Pointer parameter: the callee writes through to the caller's var
+    bump(&b);
+    Console.print_int(b);              // 43
+    Console.print("\n");
+    Console.print_int(read_alias(&b)); // 43
+    Console.print("\n");
+
+    // Pointer copy and pointer-to-pointer
+    let d: int* = c;
+    let e: int** = &c;
+    *d = 7;
+    Console.print_int(b);              // 7 — d aliases c
+    Console.print("\n");
+    Console.print_int(**e);            // 7 — e → c → b
+    Console.print("\n");
+
+    // Struct pointer with the arrow sugar: pp.x means (*pp).x
+    let pt: Point = Point { x: 10, y: 20 };
+    let pp: Point* = &pt;
+    pp.x = 33;
+    Console.print_int(pp.x);           // 33
+    Console.print("\n");
+    Console.print_int(pp.y);           // 20
+    Console.print("\n");
+
+    // Null pointer
+    let n: int* = 0;
+    if n == 0 {
+        Console.print("null ok\n");
+    }
+    return 0;
+}

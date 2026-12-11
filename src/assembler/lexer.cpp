@@ -26,10 +26,21 @@ void Lexer::init_tables() {
     // .db directive removed - use DB instruction instead
     keywords[".dw"] = TokenType::DIRECTIVE;
     keywords[".dd"] = TokenType::DIRECTIVE;
+    keywords[".dq"] = TokenType::DIRECTIVE;
     keywords[".string"] = TokenType::DIRECTIVE;
+    keywords[".asciz"] = TokenType::DIRECTIVE;
     keywords[".align"] = TokenType::DIRECTIVE;
     keywords[".bss"] = TokenType::DIRECTIVE;
     keywords[".resb"] = TokenType::DIRECTIVE;
+    keywords[".zero"] = TokenType::DIRECTIVE;
+    keywords[".comm"] = TokenType::DIRECTIVE;
+    keywords[".type"] = TokenType::DIRECTIVE;
+    keywords[".size"] = TokenType::DIRECTIVE;
+    // GNU-style aliases
+    keywords[".byte"] = TokenType::DIRECTIVE;
+    keywords[".word"] = TokenType::DIRECTIVE;
+    keywords[".long"] = TokenType::DIRECTIVE;
+    keywords[".quad"] = TokenType::DIRECTIVE;
     keywords["RESB"] = TokenType::DIRECTIVE;
     keywords[".end"] = TokenType::DIRECTIVE;
     keywords[".memory"] = TokenType::DIRECTIVE;
@@ -39,6 +50,7 @@ void Lexer::init_tables() {
     keywords[".section"] = TokenType::SECTION;
     keywords["global"] = TokenType::GLOBAL;
     keywords[".global"] = TokenType::GLOBAL;
+    keywords[".function"] = TokenType::GLOBAL;  // reuse GLOBAL token type
     keywords["extern"] = TokenType::EXTERN;
     keywords[".extern"] = TokenType::EXTERN;
     
@@ -57,6 +69,22 @@ void Lexer::init_tables() {
     keywords[".maxcalldepth"] = TokenType::MAXCALLDEPTH;
     keywords[".timeout"] = TokenType::TIMEOUT;
     keywords[".skip"] = TokenType::SKIP;
+
+    // Level 4 directives
+    keywords[".space"] = TokenType::DIRECTIVE;
+    keywords[".fill"] = TokenType::DIRECTIVE;
+    keywords[".p2align"] = TokenType::DIRECTIVE;
+    keywords[".previous"] = TokenType::DIRECTIVE;
+    keywords[".struct"] = TokenType::DIRECTIVE;
+    keywords[".endstruct"] = TokenType::DIRECTIVE;
+    keywords[".irp"] = TokenType::DIRECTIVE;
+    keywords[".irpc"] = TokenType::DIRECTIVE;
+    // Repeat/macro block markers (expanded by the preprocessor; the lexer
+    // must accept them so files containing .irp/.rept/.macro blocks parse)
+    keywords[".rept"] = TokenType::DIRECTIVE;
+    keywords[".endr"] = TokenType::DIRECTIVE;
+    keywords[".macro"] = TokenType::DIRECTIVE;
+    keywords[".endm"] = TokenType::DIRECTIVE;
     
     // Benchmark directives
     keywords[".benchmark"] = TokenType::BENCHMARK;
@@ -111,6 +139,14 @@ void Lexer::init_tables() {
     mnemonics["JNS"] = TokenType::MNEMONIC;
     mnemonics["JC"] = TokenType::MNEMONIC;
     mnemonics["JNC"] = TokenType::MNEMONIC;
+    mnemonics["JB"] = TokenType::MNEMONIC;
+    mnemonics["JNAE"] = TokenType::MNEMONIC;
+    mnemonics["JAE"] = TokenType::MNEMONIC;
+    mnemonics["JNB"] = TokenType::MNEMONIC;
+    mnemonics["JBE"] = TokenType::MNEMONIC;
+    mnemonics["JNA"] = TokenType::MNEMONIC;
+    mnemonics["JA"] = TokenType::MNEMONIC;
+    mnemonics["JNBE"] = TokenType::MNEMONIC;
     mnemonics["JO"] = TokenType::MNEMONIC;
     mnemonics["JNO"] = TokenType::MNEMONIC;
     mnemonics["JG"] = TokenType::MNEMONIC;
@@ -118,14 +154,106 @@ void Lexer::init_tables() {
     mnemonics["JGE"] = TokenType::MNEMONIC;
     mnemonics["JLE"] = TokenType::MNEMONIC;
     mnemonics["MUL"] = TokenType::MNEMONIC;
+    mnemonics["IMUL"] = TokenType::MNEMONIC;
     mnemonics["DIV"] = TokenType::MNEMONIC;
     mnemonics["MOD"] = TokenType::MNEMONIC;
+    mnemonics["ADC"] = TokenType::MNEMONIC;
+    mnemonics["SBB"] = TokenType::MNEMONIC;
+    mnemonics["MOVSX"] = TokenType::MNEMONIC;
+    mnemonics["MOVZX"] = TokenType::MNEMONIC;
+    mnemonics["SETZ"] = TokenType::MNEMONIC;
+    mnemonics["SETNZ"] = TokenType::MNEMONIC;
+    mnemonics["SETG"] = TokenType::MNEMONIC;
+    mnemonics["SETGE"] = TokenType::MNEMONIC;
+    mnemonics["SETL"] = TokenType::MNEMONIC;
+    mnemonics["SETLE"] = TokenType::MNEMONIC;
+    mnemonics["SETC"] = TokenType::MNEMONIC;
+    mnemonics["SETNC"] = TokenType::MNEMONIC;
+    mnemonics["SETO"] = TokenType::MNEMONIC;
+    mnemonics["SETNO"] = TokenType::MNEMONIC;
+    mnemonics["SETS"] = TokenType::MNEMONIC;
+    mnemonics["SETNS"] = TokenType::MNEMONIC;
+    mnemonics["SAL"] = TokenType::MNEMONIC;
+    mnemonics["SAR"] = TokenType::MNEMONIC;
+    mnemonics["LOOP"] = TokenType::MNEMONIC;
+    mnemonics["LOOPE"] = TokenType::MNEMONIC;
+    mnemonics["LOOPNE"] = TokenType::MNEMONIC;
+    // Rotates
+    mnemonics["ROL"] = TokenType::MNEMONIC;
+    mnemonics["ROR"] = TokenType::MNEMONIC;
+    mnemonics["RCL"] = TokenType::MNEMONIC;
+    mnemonics["RCR"] = TokenType::MNEMONIC;
+    // sign extension
+    mnemonics["CBW"] = TokenType::MNEMONIC;
+    mnemonics["CWD"] = TokenType::MNEMONIC;
+    mnemonics["CWDE"] = TokenType::MNEMONIC;
+    mnemonics["CDQ"] = TokenType::MNEMONIC;
+    // exchange
+    mnemonics["XCHG"] = TokenType::MNEMONIC;
+    // flag ops
+    mnemonics["CLC"] = TokenType::MNEMONIC;
+    mnemonics["STC"] = TokenType::MNEMONIC;
+    mnemonics["CMC"] = TokenType::MNEMONIC;
+    mnemonics["CLD"] = TokenType::MNEMONIC;
+    mnemonics["STD"] = TokenType::MNEMONIC;
+    // signed divide
+    mnemonics["IDIV"] = TokenType::MNEMONIC;
+    // byte swap
+    mnemonics["BSWAP"] = TokenType::MNEMONIC;
+    // flag load/store
+    mnemonics["LAHF"] = TokenType::MNEMONIC;
+    mnemonics["SAHF"] = TokenType::MNEMONIC;
+    // enter/leave
+    mnemonics["ENTER"] = TokenType::MNEMONIC;
+    // conditional moves
+    mnemonics["CMOVZ"] = TokenType::MNEMONIC;
+    mnemonics["CMOVNZ"] = TokenType::MNEMONIC;
+    mnemonics["CMOVC"] = TokenType::MNEMONIC;
+    mnemonics["CMOVNC"] = TokenType::MNEMONIC;
+    mnemonics["CMOVO"] = TokenType::MNEMONIC;
+    mnemonics["CMOVNO"] = TokenType::MNEMONIC;
+    mnemonics["CMOVS"] = TokenType::MNEMONIC;
+    mnemonics["CMOVNS"] = TokenType::MNEMONIC;
+    mnemonics["CMOVG"] = TokenType::MNEMONIC;
+    mnemonics["CMOVGE"] = TokenType::MNEMONIC;
+    mnemonics["CMOVL"] = TokenType::MNEMONIC;
+    mnemonics["CMOVLE"] = TokenType::MNEMONIC;
+    mnemonics["CMOVA"] = TokenType::MNEMONIC;
+    mnemonics["CMOVAE"] = TokenType::MNEMONIC;
+    mnemonics["CMOVB"] = TokenType::MNEMONIC;
+    mnemonics["CMOVBE"] = TokenType::MNEMONIC;
+    // atomic / bit
+    mnemonics["CMPXCHG"] = TokenType::MNEMONIC;
+    mnemonics["XADD"] = TokenType::MNEMONIC;
+    mnemonics["BT"] = TokenType::MNEMONIC;
+    mnemonics["BTS"] = TokenType::MNEMONIC;
+    mnemonics["BTR"] = TokenType::MNEMONIC;
+    mnemonics["BTC"] = TokenType::MNEMONIC;
+    // string ops + REP
+    mnemonics["MOVSB"] = TokenType::MNEMONIC;
+    mnemonics["MOVSW"] = TokenType::MNEMONIC;
+    mnemonics["MOVSD"] = TokenType::MNEMONIC;
+    mnemonics["STOSB"] = TokenType::MNEMONIC;
+    mnemonics["STOSW"] = TokenType::MNEMONIC;
+    mnemonics["STOSD"] = TokenType::MNEMONIC;
+    mnemonics["LODSB"] = TokenType::MNEMONIC;
+    mnemonics["LODSW"] = TokenType::MNEMONIC;
+    mnemonics["LODSD"] = TokenType::MNEMONIC;
+    mnemonics["REP"] = TokenType::MNEMONIC;
+    // processor info
+    mnemonics["CPUID"] = TokenType::MNEMONIC;
+    mnemonics["RDTSC"] = TokenType::MNEMONIC;
+    // fast syscall
+    mnemonics["SYSCALL"] = TokenType::MNEMONIC;
+    mnemonics["SYSENTER"] = TokenType::MNEMONIC;
     mnemonics["INC"] = TokenType::MNEMONIC;
     mnemonics["DEC"] = TokenType::MNEMONIC;
     mnemonics["AND"] = TokenType::MNEMONIC;
     mnemonics["OR"] = TokenType::MNEMONIC;
     mnemonics["XOR"] = TokenType::MNEMONIC;
     mnemonics["NOT"] = TokenType::MNEMONIC;
+    mnemonics["NEG"] = TokenType::MNEMONIC;
+    mnemonics["TEST"] = TokenType::MNEMONIC;
     mnemonics["SHL"] = TokenType::MNEMONIC;
     mnemonics["SHR"] = TokenType::MNEMONIC;
     mnemonics["CALL"] = TokenType::MNEMONIC;
@@ -155,6 +283,26 @@ void Lexer::init_tables() {
     mnemonics["IRET"] = TokenType::MNEMONIC;
     mnemonics["CLI"] = TokenType::MNEMONIC;
     mnemonics["STI"] = TokenType::MNEMONIC;
+    mnemonics["HLT"] = TokenType::MNEMONIC;
+
+    // x86 system/privilege instructions (OS-dev bootstrap essentials)
+    mnemonics["PUSHF"] = TokenType::MNEMONIC;
+    mnemonics["PUSHFD"] = TokenType::MNEMONIC;
+    mnemonics["POPF"] = TokenType::MNEMONIC;
+    mnemonics["POPFD"] = TokenType::MNEMONIC;
+    mnemonics["PUSHA"] = TokenType::MNEMONIC;
+    mnemonics["PUSHAD"] = TokenType::MNEMONIC;
+    mnemonics["POPA"] = TokenType::MNEMONIC;
+    mnemonics["POPAD"] = TokenType::MNEMONIC;
+    mnemonics["LTR"] = TokenType::MNEMONIC;
+    mnemonics["LLDT"] = TokenType::MNEMONIC;
+    mnemonics["STR"] = TokenType::MNEMONIC;
+    mnemonics["VERR"] = TokenType::MNEMONIC;
+    mnemonics["VERW"] = TokenType::MNEMONIC;
+    mnemonics["JMPF"] = TokenType::MNEMONIC;   // far jump:  JMPF seg, offset
+    mnemonics["CALLF"] = TokenType::MNEMONIC;  // far call:  CALLF seg, offset
+    mnemonics["LGDT"] = TokenType::MNEMONIC;
+    mnemonics["LIDT"] = TokenType::MNEMONIC;
     
     mnemonics["HALT"] = TokenType::MNEMONIC;
     
@@ -281,6 +429,8 @@ void Lexer::init_tables() {
     for (int i = 8; i < 16; ++i) {
         registers["R" + std::to_string(i)] = TokenType::REGISTER;
         registers["R" + std::to_string(i) + "D"] = TokenType::REGISTER;
+        registers["R" + std::to_string(i) + "W"] = TokenType::REGISTER;
+        registers["R" + std::to_string(i) + "B"] = TokenType::REGISTER;
     }
     
     // Special registers
@@ -296,6 +446,26 @@ void Lexer::init_tables() {
     registers["EDI"] = TokenType::REGISTER;
     registers["ESP"] = TokenType::REGISTER;
     registers["EBP"] = TokenType::REGISTER;
+
+    // 16-bit register aliases
+    registers["AX"] = TokenType::REGISTER;
+    registers["BX"] = TokenType::REGISTER;
+    registers["CX"] = TokenType::REGISTER;
+    registers["DX"] = TokenType::REGISTER;
+
+    // 8-bit register aliases
+    registers["AL"] = TokenType::REGISTER;
+    registers["BL"] = TokenType::REGISTER;
+    registers["CL"] = TokenType::REGISTER;
+    registers["DL"] = TokenType::REGISTER;
+
+    // x86 segment registers (32-bit OS-dev: GDT segment loads, ring 3)
+    registers["ES"] = TokenType::REGISTER;
+    registers["CS"] = TokenType::REGISTER;
+    registers["SS"] = TokenType::REGISTER;
+    registers["DS"] = TokenType::REGISTER;
+    registers["FS"] = TokenType::REGISTER;
+    registers["GS"] = TokenType::REGISTER;
 
     // XMM registers (128-bit SIMD)
     for (int i = 0; i < 16; ++i) {
@@ -361,6 +531,23 @@ std::vector<Token> Lexer::tokenize() {
         }
         
         // Handle identifiers and mnemonics
+        if (c == '\\' && is_identifier_start(peek_char())) {
+            // Preprocessor parameter reference (e.g. \val inside .irp/.macro
+            // bodies). The preprocessor expands these before assembly; the
+            // file-level lexer just needs to accept the sequence instead of
+            // reporting "Unexpected character" (which aborted parsing of any
+            // test file containing an .irp block).
+            std::string text;
+            size_t start_line = line, start_column = column;
+            text += c;
+            advance();
+            while (pos < source.length() && is_identifier_part(current_char())) {
+                text += current_char();
+                advance();
+            }
+            tokens.emplace_back(TokenType::IDENTIFIER, text, start_line, start_column);
+            continue;
+        }
         if (is_identifier_start(c)) {
             tokens.push_back(parse_identifier());
             continue;
@@ -391,24 +578,6 @@ std::vector<Token> Lexer::tokenize() {
     return tokens;
 }
 
-char Lexer::current_char() const {
-    if (pos >= source.length()) return '\0';
-    return source[pos];
-}
-
-char Lexer::peek_char(size_t offset) const {
-    size_t peek_pos = pos + offset;
-    if (peek_pos >= source.length()) return '\0';
-    return source[peek_pos];
-}
-
-void Lexer::advance() {
-    if (pos < source.length()) {
-        pos++;
-        column++;
-    }
-}
-
 void Lexer::skip_whitespace() {
     while (pos < source.length() && std::isspace(current_char()) && current_char() != '\n') {
         advance();
@@ -426,34 +595,42 @@ Token Lexer::parse_identifier() {
     size_t start_line = line;
     size_t start_column = column;
     std::string text;
-    
-    while (pos < source.length() && is_identifier_part(current_char())) {
-        text += current_char();
+    text.reserve(8);
+
+    // Single pass: collect the raw text and build the upper/lower variants
+    // incrementally (two std::transform passes per identifier were a
+    // measurable share of lexing cost).
+    std::string upper_text, lower_text;
+    upper_text.reserve(8);
+    lower_text.reserve(8);
+    while (pos < source.length()) {
+        char c = current_char();
+        if (!is_identifier_part(c)) break;
+        text.push_back(c);
+        upper_text.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+        lower_text.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
         advance();
     }
-    
-    // Convert to uppercase for case-insensitive matching
-    std::string upper_text = text;
-    std::transform(upper_text.begin(), upper_text.end(), upper_text.begin(), ::toupper);
-    
-    // Check if it's a keyword (section, global, extern)
-    std::string lower_text = text;
-    std::transform(lower_text.begin(), lower_text.end(), lower_text.begin(), ::tolower);
+
+    if (lower_text == "byte" || lower_text == "word" || lower_text == "dword" || lower_text == "qword") {
+        return Token(TokenType::SIZE_SPECIFIER, lower_text, start_line, start_column);
+    }
+
     auto keyword_it = keywords.find(lower_text);
     if (keyword_it != keywords.end()) {
         return Token(keyword_it->second, lower_text, start_line, start_column);
     }
-    
+
     // Check if it's a mnemonic
     if (mnemonics.find(upper_text) != mnemonics.end()) {
         return Token(TokenType::MNEMONIC, upper_text, start_line, start_column);
     }
-    
+
     // Check if it's a register
     if (registers.find(upper_text) != registers.end()) {
         return Token(TokenType::REGISTER, upper_text, start_line, start_column);
     }
-    
+
     // Otherwise it's an identifier (label, symbol, etc.)
     return Token(TokenType::IDENTIFIER, text, start_line, start_column);
 }

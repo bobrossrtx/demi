@@ -1,0 +1,31 @@
+// stdlib.net — networking
+// Including <stdlib.net> exposes every net sub-namespace.
+
+namespace net.socket {
+    // Create a socket. domain: 2 = AF_INET; type: 1 = SOCK_STREAM,
+    // 2 = SOCK_DGRAM; protocol: 0 = default. Returns the fd or -1.
+    fn socket(domain: i32, type: i32, protocol: i32) -> i32;
+    // Bind fd to a sockaddr at addr_vm (16 bytes for AF_INET). Returns 0 or -1.
+    fn bind(fd: i32, addr_vm: i32, len: i32) -> i32;
+    // Listen for connections on a bound socket. backlog = pending queue.
+    fn listen(fd: i32, backlog: i32) -> i32;
+    // Accept a connection. Writes the peer address to addr_vm; returns the
+    // new fd or -1.
+    fn accept(fd: i32, addr_vm: i32, len_vm: i32) -> i32;
+    // Connect to a remote sockaddr at addr_vm. Returns 0 or -1.
+    fn connect(fd: i32, addr_vm: i32, len: i32) -> i32;
+    // Send n bytes from buf_vm over an established socket; returns the
+    // byte count or -1.
+    fn send(fd: i32, buf_vm: i32, n: i32) -> i32;
+    // Receive up to n bytes into buf_vm; returns the byte count or -1.
+    fn recv(fd: i32, buf_vm: i32, n: i32) -> i32;
+    // Close a socket fd.
+    fn close(fd: i32) -> i32;
+    // Build a 16-byte AF_INET sockaddr at buf_vm from a big-endian port
+    // and IPv4 address.
+    fn sockaddr_in(buf_vm: i32, port_be: i32, ip_be: i32) -> void;
+    // Byte-swap a host port into network order.
+    fn port_be(port: i32) -> i32;
+    // Pack four octets (a.b.c.d) into a big-endian IPv4 u32.
+    fn addr_be(a: i32, b: i32, c: i32, d: i32) -> i32;
+}

@@ -1,0 +1,11 @@
+// smoke.dem — minimal smoke-test fixture for the .dem benchmark runner
+// category: Demi
+// expect: smoke
+
+#include Console = <stdlib.io>;
+
+pub fn main() -> i32 {
+    Console.print("smoke");
+    Console.print_i32(10);
+    return 0;
+}

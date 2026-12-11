@@ -1,0 +1,20 @@
+// alg_fib_iter.dem — iterative Fibonacci to n=30 via a rolling pair
+// category: Demi Math
+// expect: done
+
+#include Console = <stdlib.io>;
+
+pub fn main() -> i32 {
+    let mut a = 0;
+    let mut b = 1;
+    let mut n = 0;
+    while n < 30 {
+        let t = a + b;
+        a = b;
+        b = t;
+        n = n + 1;
+    }
+    Console.print("done");
+    Console.print_i32(10);
+    return 0;
+}

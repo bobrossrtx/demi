@@ -4,7 +4,7 @@
 
 .test "MOV self - idempotent" {
     .description "Moving a register to itself should not change it"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM R0, 42
@@ -15,7 +15,7 @@
 
 .test "MOV EAX to EAX - x64 alias" {
     .description "Moving EAX to itself (register alias test)"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Core Instructions"
     
     LOAD_IMM EAX, 100
@@ -26,7 +26,7 @@
 
 .test "XOR self - zeroing idiom" {
     .description "XOR of register with itself is common zeroing pattern"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Logical Operations"
     
     LOAD_IMM R0, 0xFFFFFFFF
@@ -37,7 +37,7 @@
 
 .test "SUB self - zeroing" {
     .description "Subtracting register from itself always gives zero"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     LOAD_IMM R0, 12345
@@ -48,7 +48,7 @@
 
 .test "AND self - idempotent" {
     .description "AND of value with itself is idempotent (x & x = x)"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Logical Operations"
     
     LOAD_IMM R0, 0b10101010
@@ -59,7 +59,7 @@
 
 .test "OR self - idempotent" {
     .description "OR of value with itself is idempotent (x | x = x)"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Logical Operations"
     
     LOAD_IMM R0, 0b10101010
@@ -70,7 +70,7 @@
 
 .test "ADD zero - identity" {
     .description "Adding zero is the additive identity"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     LOAD_IMM R0, 99
@@ -82,7 +82,7 @@
 
 .test "SUB zero - identity" {
     .description "Subtracting zero leaves value unchanged"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     LOAD_IMM R0, 99
@@ -94,7 +94,7 @@
 
 .test "MUL one - identity" {
     .description "Multiplying by one is the multiplicative identity"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     LOAD_IMM R0, 77
@@ -106,7 +106,7 @@
 
 .test "DIV one - identity" {
     .description "Dividing by one leaves value unchanged"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     LOAD_IMM R0, 77
@@ -118,7 +118,7 @@
 
 .test "MUL zero - annihilator" {
     .description "Multiplying by zero is the multiplicative annihilator"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     LOAD_IMM R0, 999
@@ -130,7 +130,7 @@
 
 .test "AND zero - annihilator" {
     .description "AND with zero is the logical annihilator"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Logical Operations"
     
     LOAD_IMM R0, 0xFFFFFFFF
@@ -142,7 +142,7 @@
 
 .test "OR all-ones - saturation" {
     .description "OR with all ones saturates to all ones"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Logical Operations"
     
     LOAD_IMM R0, 0b10101010
@@ -154,7 +154,7 @@
 
 .test "AND all-ones - identity" {
     .description "AND with all ones is the logical identity"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Logical Operations"
     
     LOAD_IMM R0, 0b10101010
@@ -166,7 +166,7 @@
 
 .test "NOT NOT - double negation identity" {
     .description "Double negation returns to original value"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Logical Operations"
     
     LOAD_IMM R0, 0b10101010
@@ -178,7 +178,7 @@
 
 .test "INC then DEC - identity" {
     .description "Incrementing then decrementing returns to original"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     LOAD_IMM R0, 50
@@ -190,7 +190,7 @@
 
 .test "DEC then INC - identity" {
     .description "Decrementing then incrementing returns to original"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Arithmetic"
     
     LOAD_IMM R0, 50
@@ -202,7 +202,7 @@
 
 .test "CMP self - always equal" {
     .description "Comparing register with itself always shows equal"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Control Flow"
     
     LOAD_IMM R0, 42
@@ -217,7 +217,7 @@ equal_branch:
 
 .test "XORPS self - SSE zeroing idiom" {
     .description "XOR of XMM register with itself zeros it (common SSE idiom)"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     LOAD_IMM64 XMM0, 0xFFFFFFFFFFFFFFFF
@@ -230,7 +230,7 @@ equal_branch:
 
 .test "MOVAPS self - SSE idempotent" {
     .description "Moving XMM register to itself is idempotent"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "SIMD"
     
     LOAD_IMM64 XMM0, 0x123456789ABCDEF0

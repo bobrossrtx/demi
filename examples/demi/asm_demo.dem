@@ -1,0 +1,27 @@
+// asm_demo.dem — inline DASM through the ASM! keyword
+//
+// Expected Output:
+//   15
+//   18
+
+#include Console = <stdlib.io.console>;
+
+pub fn main() -> i32 {
+    let x = 5;
+    // x lives in R8 (locals allocate from R8 upward)
+    ASM!(
+        LOAD_IMM R1, 10
+        ADD R8, R1
+    )
+    Console.print_int(x);
+    Console.print_i32(10);
+
+    // A second block: x += 3 (x still lives in R8)
+    ASM!(
+        LOAD_IMM R1, 3
+        ADD R8, R1
+    )
+    Console.print_int(x);
+    Console.print_i32(10);
+    return 0;
+}

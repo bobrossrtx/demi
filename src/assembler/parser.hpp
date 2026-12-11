@@ -16,6 +16,12 @@ public:
     bool has_errors() const { return !errors.empty(); }
 
 private:
+    // RL-001/RL-002/ASM-002: expression chains build left-deep trees; the
+    // recursive destructor and lower_expression walk them recursively. Cap
+    // chain length at parse time (crash threshold measured at ~20k; this
+    // cap is 100x below it and far above any real program).
+    static constexpr size_t kMaxExpressionChain = 1000;
+    size_t expression_chain_depth_ = 0;
     const std::vector<Token>& tokens;
     size_t pos;
     std::vector<std::string> errors;
@@ -42,7 +48,9 @@ private:
     
     std::unique_ptr<Expression> parse_expression();
     std::unique_ptr<Expression> parse_primary_expression();
-    std::unique_ptr<Expression> parse_memory_reference();
+    std::unique_ptr<Expression> parse_memory_reference(uint8_t size_hint_bits = 0);
+    std::unique_ptr<Expression> parse_memory_term(bool allow_negative_immediate = false);
+    uint8_t parse_size_hint_bits(const Token& token) const;
     
     // Utility methods
     void skip_newlines();

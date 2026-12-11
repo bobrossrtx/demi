@@ -1,0 +1,29 @@
+// memory/block.demh — module stdlib.memory.block
+// Implemented in stdlib/src/memory/block.asm.
+
+namespace memory.block {
+    // Copy n bytes from src to dst; returns dst.
+    fn copy(dst: i32, src: i32, n: i32) -> i32;
+    // Fill n bytes at addr with 0.
+    fn zero(addr: i32, n: i32) -> void;
+    // Fill n bytes at addr with the low byte of val.
+    fn set(addr: i32, val: i32, n: i32) -> void;
+    // Compare n bytes: 0 equal, <0 when a<b, >0 when a>b (unsigned bytes).
+    fn compare(a: i32, b: i32, n: i32) -> i32;
+    // First index of byte in buf[0..n), or -1.
+    fn find_byte(buf: i32, n: i32, byte: i32) -> i32;
+    // Overlap-safe copy (backward when dst > src); returns dst.
+    fn move(dst: i32, src: i32, n: i32) -> i32;
+    // The 32-bit value stored at addr.
+    fn read_u32(addr: i32) -> i32;
+    // Store a 32-bit value at addr.
+    fn write_u32(addr: i32, val: i32) -> void;
+    // The 64-bit value at addr.
+    fn read_u64(addr: i32) -> i64;
+    // Store a 64-bit value at addr; returns addr.
+    fn write_u64(addr: i32, val: i64) -> i32;
+    // The byte at addr (zero-extended).
+    fn read_u8(addr: i32) -> i32;
+    // Store the low byte of val at addr.
+    fn write_u8(addr: i32, val: i32) -> void;
+}

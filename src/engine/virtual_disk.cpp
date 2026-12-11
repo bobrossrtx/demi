@@ -219,14 +219,18 @@ int VirtualDisk::open(const std::string& filename, int flags) {
     auto it = files_.find(resolved);
     if (it != files_.end() && (it->second.flags & kDirFlag)) return -1;
 
-    bool writing = (flags & 1) != 0;
+    // POSIX access mask: O_RDONLY=0, O_WRONLY=1, O_RDWR=2. "Writing" covers
+    // both write modes; O_RDONLY on a missing file must fail.
+    const int access_mode = flags & 3;
+    const bool writing = access_mode == 1 || access_mode == 2;
+    const bool truncate = (flags & 0x200) != 0;  // O_TRUNC
     if (!exists(resolved)) {
         if (!writing) return -1;
-        FileEntry fe;
-        files_[resolved] = fe;
-        } else if ((flags & 0x200) && writing) {
-            // O_TRUNC: truncate existing file
-            files_[resolved].data.clear();
+        files_[resolved] = FileEntry{};
+    } else if (truncate && writing) {
+        // O_TRUNC: truncate existing file. O_TRUNC without a write mode is
+        // ignored per POSIX (read-only opens keep their contents).
+        files_[resolved].data.clear();
     }
     int handle = next_handle_++;
     OpenFile of;
@@ -279,6 +283,35 @@ int VirtualDisk::close(int handle) {
     open_files_.erase(it);
     save();
     return 0;
+}
+
+int64_t VirtualDisk::lseek(int handle, int64_t offset, int whence) {
+    if (!mounted_) return -1;
+    auto it = open_files_.find(handle);
+    if (it == open_files_.end()) return -1;
+
+    auto fe_it = files_.find(it->second.filename);
+    const int64_t file_size = (fe_it != files_.end())
+        ? static_cast<int64_t>(fe_it->second.data.size()) : 0;
+
+    int64_t base = 0;
+    if (whence == 0) {          // SEEK_SET
+        base = 0;
+    } else if (whence == 1) {   // SEEK_CUR
+        base = static_cast<int64_t>(it->second.position);
+    } else if (whence == 2) {   // SEEK_END
+        base = file_size;
+    } else {
+        return -1;              // invalid whence (EINVAL is the caller's job)
+    }
+
+    const int64_t target = base + offset;
+    // Clamp to [0, file_size]: the VM's read() treats position >= size as
+    // EOF, so a clamped result behaves like POSIX without negative offsets.
+    if (target < 0) return -1;
+    const int64_t clamped = target > file_size ? file_size : target;
+    it->second.position = static_cast<size_t>(clamped);
+    return clamped;
 }
 
 int VirtualDisk::remove(const std::string& filename) {
@@ -411,13 +444,13 @@ void VirtualDisk::init_filesystem() {
     mkdir_p("/root");
 
     // /etc/hostname
-    std::string hostname = "hackercraft\n";
+    std::string hostname = "demi-vm\n";
     write_file("/etc/hostname", std::vector<uint8_t>(hostname.begin(), hostname.end()));
     auto it = files_.find("/etc/hostname");
     if (it != files_.end()) it->second.permissions = 0644;
 
     // /etc/motd
-    std::string motd = "Welcome to HackerCraft VFS!\n";
+    std::string motd = "Welcome to Demi VFS.\n";
     write_file("/etc/motd", std::vector<uint8_t>(motd.begin(), motd.end()));
     it = files_.find("/etc/motd");
     if (it != files_.end()) it->second.permissions = 0644;

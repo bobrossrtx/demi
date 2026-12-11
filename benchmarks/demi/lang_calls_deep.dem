@@ -1,0 +1,46 @@
+// lang_calls_deep.dem — nested calls: f calls g calls h, driven 1500 times
+// category: Demi Lang
+// expect: lang_calls_deep ok
+
+#include Console = <stdlib.io>;
+
+fn h(a: i32) -> i32 {
+    return a + 3;
+}
+
+fn g(a: i32) -> i32 {
+    return h(a) * 2;
+}
+
+fn f(a: i32) -> i32 {
+    return g(a) + 1;
+}
+
+pub fn main() -> i32 {
+    let mut acc = 0;
+    let mut i = 0;
+    while i < 1500 {
+        // f -> g -> h chain
+        acc = acc + f(2);
+        i = i + 1;
+    }
+
+    // Alternating chain depth to vary the call pattern
+    let mut acc2 = 0;
+    let mut j = 0;
+    while j < 500 {
+        acc2 = acc2 + g(1);
+        j = j + 1;
+    }
+
+    Console.print("acc=");
+    Console.print_int(acc);
+    Console.print_i32(32);
+    Console.print("acc2=");
+    Console.print_int(acc2);
+    Console.print_i32(10);
+
+    Console.print("lang_calls_deep ok");
+    Console.print_i32(10);
+    return 0;
+}

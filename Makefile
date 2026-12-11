@@ -81,6 +81,13 @@ endif
 # Common linker flags
 LDFLAGS += -lstdc++fs -pthread
 
+# X11 — required by the GfxDevice virtual display (pkg-config resolves the
+# link path on non-standard prefixes; -lX11 alone covers the default case).
+ifneq ($(PLATFORM),windows)
+    X11_LIBS := $(shell pkg-config --libs x11 2>/dev/null || echo -lX11)
+    LDFLAGS += $(X11_LIBS)
+endif
+
 ifneq ($(PLATFORM),windows)
     CXXFLAGS += -fPIC
 else
@@ -104,7 +111,7 @@ CXXFLAGS += -I$(INCLUDE_DIR)
 # =============================================================================
 
 # Find all source files (cached for performance)
-MAIN_SRCS := $(shell find $(SRC_DIR) -name '*.cpp' -not -name 'test_assembler.cpp')
+MAIN_SRCS := $(shell find $(SRC_DIR) -name '*.cpp' -not -name 'test_assembler.cpp' -not -name 'test_level2.cpp')
 TEST_SRCS := $(shell find $(SRC_DIR)/test -name 'test_assembler.cpp' -type f 2>/dev/null)
 ALL_SRCS := $(MAIN_SRCS) $(TEST_SRCS)
 
@@ -144,11 +151,16 @@ LIB_SHARED := $(BIN_DIR)/libdemi$(BUILD_SUFFIX)$(SHARED_EXT)
 .DEFAULT_GOAL := all
 .PHONY: all clean build install test unit-test integration-test benchmark
 .PHONY: debug release profile sanitize prereqs help version info
-.PHONY: test-all test-assembler force-rebuild check-deps lib-all
+.PHONY: test-all test-assembler force-rebuild check-deps lib-all stdlib
 .PHONY: benchmark-binaries docs lint format
 .PHONY: debug-symbols debug-dependencies debug-linking debug-undefined
 .PHONY: debug-undefined-detailed debug-problematic-objects debug-minimal-link
 .PHONY: debug-analysis debug-clean debug-recommendations
+.PHONY: codacy-install codacy-login codacy-add codacy-issues codacy-critical
+.PHONY: codacy-findings codacy-tools codacy-reanalyze codacy-local codacy-info
+.PHONY: sonar sonar-docker sonar-check-deps sonar-info
+.PHONY: coderabbit-info
+.PHONY: promote promote-check
 
 # =============================================================================
 # Main Build Targets
@@ -191,6 +203,15 @@ $(TEST_TARGET): $(LIB_OBJS) $(TEST_OBJS) $(FMT_OBJS) | $(BIN_DIR)
 # Assembler test (lightweight)
 $(ASSEMBLER_TEST_TARGET): $(filter $(BUILD_DIR)/assembler/%,$(LIB_OBJS)) \
                           $(filter $(BUILD_DIR)/debug/%,$(LIB_OBJS)) \
+                          $(filter $(BUILD_DIR)/engine/%,$(LIB_OBJS)) \
+                          $(BUILD_DIR)/codegen/disa_compiler.o \
+                          $(BUILD_DIR)/codegen/x86_encoder.o \
+                          $(BUILD_DIR)/codegen/register_allocator.o \
+                          $(BUILD_DIR)/language/diagnostics.o \
+                          $(filter $(BUILD_DIR)/engine/%,$(LIB_OBJS)) \
+                          $(BUILD_DIR)/codegen/disa_compiler.o \
+                          $(BUILD_DIR)/codegen/x86_encoder.o \
+                          $(BUILD_DIR)/codegen/register_allocator.o \
                           $(filter $(BUILD_DIR)/test/test_assembler%,$(TEST_OBJS)) \
                           $(FMT_OBJS) | $(BIN_DIR)
 	@echo "🔗 Linking assembler test..."
@@ -263,6 +284,55 @@ test-assembler: $(ASSEMBLER_TEST_TARGET)
 	@echo "🧪 Running assembler tests..."
 	@./$(ASSEMBLER_TEST_TARGET)
 
+# Regression tests for x64 examples
+test-examples:
+	@bash tests/regression_x64.sh
+
+# Regression tests for Demi language examples (VM + native)
+test-demi:
+	@bash tests/regression_demi.sh
+
+# Library system regression tests (#include directive + resolution)
+test-libraries:
+	@bash tests/regression_libraries.sh
+
+# [dynamic] / [override] regression tests
+test-dynamics:
+	@bash tests/regression_dynamics.sh
+
+# Build the DASM-implemented standard library into a shared object
+stdlib:
+	@mkdir -p stdlib/build
+	@./bin/demi-engine$(BUILD_SUFFIX) -A stdlib/src/stdlib.asm --assembly-target x86-elf64 --shared -o stdlib/build/libdemi_stdlib.so
+	@echo "✅ Standard library built: stdlib/build/libdemi_stdlib.so"
+
+# Install the stdlib into the user library directory so #include resolves
+# from anywhere: ~/.local/lib/demi/libraries/stdlib/
+install-stdlib: stdlib
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/io
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/fs
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/math
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/memory
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/text
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/net
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/crypto
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/gfx
+	@cp stdlib/library.conf $(HOME)/.local/lib/demi/libraries/stdlib/
+	@cp stdlib/*.demh $(HOME)/.local/lib/demi/libraries/stdlib/
+	@cp stdlib/io/console.demh $(HOME)/.local/lib/demi/libraries/stdlib/io/
+	@cp stdlib/io/file.demh $(HOME)/.local/lib/demi/libraries/stdlib/io/
+	@cp stdlib/fs/dir.demh $(HOME)/.local/lib/demi/libraries/stdlib/fs/
+	@cp stdlib/math/math.demh $(HOME)/.local/lib/demi/libraries/stdlib/math/
+	@cp stdlib/memory/block.demh $(HOME)/.local/lib/demi/libraries/stdlib/memory/
+	@cp stdlib/text/str.demh $(HOME)/.local/lib/demi/libraries/stdlib/text/
+	@cp stdlib/net/socket.demh $(HOME)/.local/lib/demi/libraries/stdlib/net/
+	@cp stdlib/crypto/hash.demh $(HOME)/.local/lib/demi/libraries/stdlib/crypto/
+	@cp stdlib/gfx/draw.demh $(HOME)/.local/lib/demi/libraries/stdlib/gfx/
+	@cp stdlib/build/libdemi_stdlib.so $(HOME)/.local/lib/demi/libraries/stdlib/
+	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/src
+	@cp stdlib/src/*.asm $(HOME)/.local/lib/demi/libraries/stdlib/src/
+	@echo "✅ stdlib installed to $(HOME)/.local/lib/demi/libraries/stdlib"
+
 # Simple test alias
 test: unit-test
 
@@ -286,10 +356,9 @@ force-rebuild:
 # Install system prerequisites
 prereqs:
 	@echo "📦 Checking system prerequisites..."
-	@if ! dpkg -s libglfw3-dev libglew-dev libgl1-mesa-dev xorg-dev >/dev/null 2>&1; then \
+	@if ! dpkg -s build-essential pkg-config >/dev/null 2>&1; then \
 		echo "🔧 Installing required system libraries..."; \
 		sudo apt-get -qq update && sudo apt-get -qq install -y \
-			libglfw3-dev libglew-dev libgl1-mesa-dev xorg-dev \
 			build-essential pkg-config; \
 	else \
 		echo "✅ All required system libraries are installed"; \
@@ -300,12 +369,6 @@ prereqs:
 	else \
 		echo "✅ FMT library present"; \
 	fi
-	@if [ ! -d $(IMGUI_DIR) ]; then \
-		echo "📥 Cloning ImGui library..."; \
-		git clone --depth=1 --branch=v1.89.9 https://github.com/ocornut/imgui.git $(IMGUI_DIR); \
-	else \
-		echo "✅ ImGui library present"; \
-	fi
 
 # Dependency check
 check-deps:
@@ -313,7 +376,6 @@ check-deps:
 	@echo "Source files: $(words $(ALL_SRCS))"
 	@echo "Object files: $(words $(ALL_OBJS))"
 	@echo "FMT objects: $(words $(FMT_OBJS))"
-	@echo "ImGui objects: $(words $(IMGUI_OBJS))"
 	@echo "Build type: $(BUILD_TYPE)"
 
 # =============================================================================
@@ -491,6 +553,10 @@ help:
 		echo "  make unit-test    - Run unit tests only"; \
 		echo "  make integration-test - Run integration tests"; \
 		echo "  make test-assembler   - Run assembler tests"; \
+		echo "  make test-examples    - Run x64 example regression tests"; \
+		echo "  make test-demi        - Run Demi language regression tests"; \
+		echo "  make test-libraries   - Run library system regression tests"; \
+		echo "  make test-dynamics    - Run dynamic/override regression tests"; \
 		echo ""; \
 		echo "📊 Performance:"; \
 		echo "  make benchmark    - Run performance benchmarks"; \
@@ -500,8 +566,23 @@ help:
 		echo "  make clean        - Remove build artifacts"; \
 		echo "  make prereqs      - Install system dependencies"; \
 		echo "  make force-rebuild - Force rebuild opcodes"; \
-		echo "  make format       - Format source code"; \
-		echo "  make lint         - Static analysis"; \
+		echo "  make format       - Format source code"; \\
+		echo "  make lint         - Static analysis"; \\
+		echo ""; \\
+		echo "📦 Installation:"; \\
+		echo "  make install      - Install binary + headers + examples"; \\
+		echo "  make install-bin  - Install binary only (demi)"; \\
+		echo "  make install-libs - Install shared/static libraries"; \\
+		echo "  make install-headers - Install development headers only"; \\
+		echo "  make install-examples - Install example programs"; \\
+		echo "  make uninstall    - Remove all installed files"; \\
+		echo "  PREFIX=/usr make install  - Install to custom prefix"; \\
+		echo ""; \\
+		echo "  make codacy-install  - Install Codacy Cloud CLI"; \\
+		echo "  make codacy-info     - Codacy setup instructions"; \
+		echo "  make sonar-info      - SonarCloud setup guide"; \
+		echo "  make promote        - Growth checklist & action plan"; \
+		echo "  make promote-check  - Community health audit"; \
 		echo ""; \
 		echo "🔍 Debugging:"; \
 		echo "  make debug-symbols         - Analyze symbol tables"; \
@@ -746,15 +827,87 @@ endif
 endif
 endif
 
+
 # =============================================================================
-# Special Targets and Rules
+# Installation
+# =============================================================================
+# Configurable paths — override with: make install PREFIX=/usr
+# DESTDIR is for staged installs (packaging): make install DESTDIR=/tmp/staging
 # =============================================================================
 
-# Install to system (optional)
-install: $(TARGET)
-	@echo "📦 Installing DEMI Engine..."
-	@sudo install -D $(TARGET) /usr/local/bin/demi-engine
-	@echo "✅ Installed to /usr/local/bin/demi-engine"
+PREFIX     ?= /usr/local
+BINDIR     ?= $(PREFIX)/bin
+LIBDIR     ?= $(PREFIX)/lib
+INCLUDEDIR ?= $(PREFIX)/include/demi
+DATADIR    ?= $(PREFIX)/share/demi
+MANDIR     ?= $(PREFIX)/share/man/man1
+
+.PHONY: install install-bin install-libs install-headers install-examples uninstall
+
+# ── Full install ────────────────────────────────────────────────────────────
+install: install-bin install-headers install-examples
+	@echo ""
+	@echo "═══════════════════════════════════════════"
+	@echo "  DEMI Engine installed successfully"
+	@echo "═══════════════════════════════════════════"
+	@echo "  binary  : $(BINDIR)/demi"
+	@echo "  examples: $(DATADIR)/examples/"
+	@echo "  headers : $(INCLUDEDIR)/"
+	@echo ""
+	@echo "  Run 'demi -h' for help."
+	@echo "  Uninstall with: make uninstall"
+	@echo "═══════════════════════════════════════════"
+
+# ── Main binary ─────────────────────────────────────────────────────────────
+install-bin: $(TARGET)
+	@echo "📦 Installing DEMI Engine binary..."
+	@install -d $(DESTDIR)$(BINDIR)
+	@install -m 755 $(TARGET) $(DESTDIR)$(BINDIR)/demi
+	@ln -sf demi $(DESTDIR)$(BINDIR)/demi-engine
+	@echo "   $(BINDIR)/demi"
+	@echo "   $(BINDIR)/demi-engine → demi"
+
+# ── Libraries (optional: make install-libs) ─────────────────────────────────
+install-libs: $(LIB_SHARED) $(LIB_STATIC)
+	@echo "📚 Installing DEMI Engine libraries..."
+	@install -d $(DESTDIR)$(LIBDIR)
+	@install -m 755 $(LIB_SHARED) $(DESTDIR)$(LIBDIR)/
+	@install -m 644 $(LIB_STATIC) $(DESTDIR)$(LIBDIR)/
+	@install -d $(DESTDIR)$(INCLUDEDIR)
+	@install -m 644 $(INCLUDE_DIR)/demi/engine.hpp $(DESTDIR)$(INCLUDEDIR)/
+	@install -m 644 $(INCLUDE_DIR)/demi/engine_c_api.h $(DESTDIR)$(INCLUDEDIR)/
+	@ldconfig $(DESTDIR)$(LIBDIR) 2>/dev/null || true
+	@echo "   $(LIBDIR)/libdemi*.so"
+	@echo "   $(LIBDIR)/libdemi*.a"
+	@echo "   $(INCLUDEDIR)/"
+
+# ── Headers only (dev setup) ────────────────────────────────────────────────
+install-headers:
+	@echo "📋 Installing DEMI Engine headers..."
+	@install -d $(DESTDIR)$(INCLUDEDIR)
+	@install -m 644 $(INCLUDE_DIR)/demi/engine.hpp $(DESTDIR)$(INCLUDEDIR)/
+	@install -m 644 $(INCLUDE_DIR)/demi/engine_c_api.h $(DESTDIR)$(INCLUDEDIR)/
+	@echo "   $(INCLUDEDIR)/"
+
+# ── Examples ────────────────────────────────────────────────────────────────
+install-examples:
+	@echo "📂 Installing example programs..."
+	@install -d $(DESTDIR)$(DATADIR)/examples/x86
+	@install -d $(DESTDIR)$(DATADIR)/examples/x64
+	@cp -r examples/x86 $(DESTDIR)$(DATADIR)/examples/ 2>/dev/null || true
+	@cp -r examples/x64 $(DESTDIR)$(DATADIR)/examples/ 2>/dev/null || true
+	@echo "   $(DATADIR)/examples/x86/"
+	@echo "   $(DATADIR)/examples/x64/"
+
+# ── Uninstall ───────────────────────────────────────────────────────────────
+uninstall:
+	@echo "🧹 Uninstalling DEMI Engine..."
+	@rm -f $(DESTDIR)$(BINDIR)/demi
+	@rm -f $(DESTDIR)$(BINDIR)/demi-engine
+	@rm -rf $(DESTDIR)$(DATADIR)
+	@rm -rf $(DESTDIR)$(INCLUDEDIR)
+	@rm -f $(DESTDIR)$(LIBDIR)/libdemi*
+	@echo "✅ Uninstall complete"
 
 # Generate compile_commands.json for clangd IntelliSense
 compile_commands.json: Makefile generate_compile_commands.py

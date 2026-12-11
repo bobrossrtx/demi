@@ -1,0 +1,20 @@
+// alg_fib_rec.dem — recursive Fibonacci, fib(26) = 121393
+// category: Demi Math
+// expect: done
+
+#include Console = <stdlib.io>;
+
+fn fib(n: i32) -> i32 {
+    if n <= 1 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+pub fn main() -> i32 {
+    Console.print_int(fib(26));
+    Console.print_i32(10);
+    Console.print("done");
+    Console.print_i32(10);
+    return 0;
+}

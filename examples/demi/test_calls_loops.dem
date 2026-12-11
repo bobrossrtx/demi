@@ -1,0 +1,44 @@
+// test_calls_loops.dem — regression for the session-0010 "two while loops +
+// later 2-arg call with let-variable args corrupts execution" engine bug
+// (TODO.md 1.2). Two while loops (the first containing struct literals),
+// then 2-arg calls whose arguments are let variables / struct fields.
+//
+// Expected Output:
+//   acc=1499500 acc2=124750
+//   test_calls_loops ok
+#include Console = <stdlib.io>;
+
+fn clamp3(v: i32, lim: i32) -> i32 {
+    if v > lim {
+        return lim;
+    }
+    return v;
+}
+
+struct P { x: i32; y: i32; }
+
+pub fn main() -> i32 {
+    let mut i = 0;
+    let mut acc = 0;
+    while i < 2000 {
+        let p = P { x: i, y: 1000 };
+        acc = acc + clamp3(p.x, p.y);   // was: clamp3(j, 1000) literal workaround
+        i = i + 1;
+    }
+    Console.print("acc=");
+    Console.print_int(acc);
+    Console.print_i32(32);
+
+    let mut acc2 = 0;
+    let mut j = 0;
+    while j < 500 {
+        acc2 = acc2 + clamp3(j, 750);   // let-arg inside second loop
+        j = j + 1;
+    }
+    Console.print("acc2=");
+    Console.print_int(acc2);
+    Console.print_i32(10);
+    Console.print("test_calls_loops ok");
+    Console.print_i32(10);
+    return 0;
+}

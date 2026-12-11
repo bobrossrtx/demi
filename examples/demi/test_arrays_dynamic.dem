@@ -1,0 +1,71 @@
+// test_arrays_dynamic.dem — regression for the native SYS_ARRAY_NEW bug:
+// the INT80 runtime returned the heap top AFTER the bump (old_top + bytes + 4)
+// instead of the data address (old_top + 4), so every natively-compiled array
+// carried a corrupt base. The VM was correct; only -o binaries diverged.
+// Exercises: two dynamic arrays (forces the moved-growth path), interleaved
+// writes, cross-array reads, and a checksum comparable to alg_matrix.
+//
+// Expected Output:
+//   a=17010003 b=31018005
+//   chk=11868
+//   test_arrays_dynamic ok
+
+#include Console = <stdlib.io>;
+
+pub fn main() -> i32 {
+    let mut a = [];
+    let mut b = [];
+    let mut i = 0;
+    while i < 3 {
+        a[i] = i * 7 + 3;
+        b[i] = i * 13 + 5;
+        i = i + 1;
+    }
+    let av = a[0] + a[1] * 1000 + a[2] * 1000000;
+    let bv = b[0] + b[1] * 1000 + b[2] * 1000000;
+    Console.print("a=");
+    Console.print_int(av);
+    Console.print_i32(32);
+    Console.print("b=");
+    Console.print_int(bv);
+    Console.print_i32(10);
+
+    // Matrix-checksum style: 16x16 flat multiply over a grown array.
+    let mut m = [];
+    let mut n = [];
+    i = 0;
+    while i < 256 {
+        m[i] = (i * 7 + 3) % 101;
+        n[i] = (i * 13 + 5) % 97;
+        i = i + 1;
+    }
+    let mut c = [];
+    i = 0;
+    while i < 16 {
+        let mut j = 0;
+        while j < 16 {
+            let mut s = 0;
+            let mut k = 0;
+            while k < 16 {
+                s = s + m[i * 16 + k] * n[k * 16 + j];
+                k = k + 1;
+            }
+            c[i * 16 + j] = s;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    let mut chk = 0;
+    i = 0;
+    while i < 256 {
+        chk = chk + c[i] % 97;
+        i = i + 1;
+    }
+    Console.print("chk=");
+    Console.print_int(chk);
+    Console.print_i32(10);
+
+    Console.print("test_arrays_dynamic ok");
+    Console.print_i32(10);
+    return 0;
+}

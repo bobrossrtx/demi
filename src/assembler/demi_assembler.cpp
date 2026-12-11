@@ -1,10 +1,14 @@
 #include "demi_assembler.hpp"
+#include "backend.hpp"
 #include "../config.hpp"
+#include "lowering.hpp"
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "preprocessor.hpp"
+#include "x86_backend.hpp"
 #include "../test/in_assembly_test_validator.hpp"
 #include "../debug/debug_handler.hpp"
+#include "../language/diagnostics.hpp"
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -26,10 +30,10 @@ std::vector<uint8_t> DemiAssembler::assemble_file(const std::string& filename) {
         return {};
     }
     std::string base_path = std::filesystem::path(filename).parent_path().string();
-    return assemble_internal(source, base_path);
+    return assemble_internal(source, base_path, filename);
 }
 
-std::vector<uint8_t> DemiAssembler::assemble_internal(const std::string& source, const std::string& base_path) {
+std::vector<uint8_t> DemiAssembler::assemble_internal(const std::string& source, const std::string& base_path, const std::string& listing_name) {
     clear_errors();
 
     // Preprocessing
@@ -61,28 +65,97 @@ std::vector<uint8_t> DemiAssembler::assemble_internal(const std::string& source,
 
     if (parser.has_errors()) {
         collect_errors(parser.get_errors());
+        // Continue to assembler to collect more errors (error recovery)
+    }
+
+    if (!program) {
+        return {};  // Fatal parser error, cannot continue
+    }
+
+    if (target_ == AssemblyTarget::DemiBytecode) {
+        // Code generation
+        AssemblerEngine assembler;
+        assembler.set_entry_point_symbol(entry_point_symbol);
+        assembler.set_base_address(base_address_);
+        // Architecture auto-detection temporarily mutates the global
+        // Config::architecture (the engine reads it when constructing the
+        // CPU). Restore it on scope exit so callers that assemble many
+        // files in one process (tests, REPL) don't inherit the last
+        // file's detected architecture.
+        struct ArchRestore {
+            Architecture saved;
+            bool restore;
+            ~ArchRestore() {
+                if (restore) Config::architecture = saved;
+            }
+        } arch_restore{Config::architecture, Config::architecture == Architecture::AUTO};
+        if (Config::architecture == Architecture::AUTO) {
+            Architecture detected = assembler.detect_architecture(*program);
+            Config::architecture = detected;
+        }
+        auto bytecode = assembler.assemble(*program);
+
+        if (assembler.has_errors()) {
+            collect_errors(assembler.get_errors());
+            return {};
+        }
+
+        symbols = assembler.get_symbols();
+        entry_address = assembler.get_entry_address();
+        memory_size = assembler.get_memory_size();
+        bytecode_line_map = assembler.get_line_map();
+
+        if (assembler.has_warnings()) {
+            assembler.print_warnings();
+        }
+
+        if (Config::listing) {
+            assembler.write_listing(source, listing_name.empty() ? "<stdin>" : listing_name);
+        }
+
+        return bytecode;
+    }
+
+    auto ir_program = lower_program(*program);
+    ir_program.target = (target_ == AssemblyTarget::X86Elf32) ? IRTarget::X86Elf32 : IRTarget::X86Elf64;
+    ir_program.entry_symbol = entry_point_symbol;
+
+    std::unique_ptr<AssemblerBackend> backend;
+    if (target_ == AssemblyTarget::X86Elf32) {
+        backend = std::make_unique<X86Backend>(X86BackendMode::X86_32);
+    } else {
+        backend = std::make_unique<X86Backend>(X86BackendMode::X86_64);
+    }
+
+    auto artifact = backend->emit(ir_program);
+    if (!artifact.ok()) {
+        collect_errors(artifact.errors);
         return {};
     }
 
-    // Code generation
-    AssemblerEngine assembler;
-    assembler.set_entry_point_symbol(entry_point_symbol);
-    if (Config::architecture == Architecture::AUTO) {
-        Architecture detected = assembler.detect_architecture(*program);
-        Config::architecture = detected;
+    // For executable output, convert .o to a linked binary. Shared-library
+    // output keeps the relocatable .o — main.cpp writes it to a temp file
+    // and invokes the platform linker (gcc -shared), which produces a
+    // correct ET_DYN image with proper dynamic tables.
+    if (Config::compile_only && !Config::shared_library) {
+        std::vector<uint8_t> final_binary;
+        if (auto* x86be = dynamic_cast<X86Backend*>(backend.get())) {
+            final_binary = x86be->emit_executable(ir_program).bytes;
+        }
+        if (!final_binary.empty()) {
+            artifact.bytes = std::move(final_binary);
+        }
     }
-    auto bytecode = assembler.assemble(*program);
 
-    if (assembler.has_errors()) {
-        collect_errors(assembler.get_errors());
-        return {};
+    // Print backend warnings
+    for (const auto& w : artifact.warnings) {
+        DemiLanguage::DiagnosticEngine::instance().warning(
+            DemiLanguage::DiagnosticCode::WARN_UNSIZED_MEMORY, w);
     }
 
-    symbols = assembler.get_symbols();
-    entry_address = assembler.get_entry_address();
-    memory_size = assembler.get_memory_size();
-
-    return bytecode;
+    entry_address = 0;
+    memory_size = 0;
+    return artifact.bytes;
 }
 
 void DemiAssembler::clear_errors() {

@@ -1,23 +1,31 @@
-# DemiEngine Instruction Set Quick Reference
+# Demi Instruction Set Quick Reference
 
 ## Overview
 
-**Currently Implemented**: 133 opcodes (fully functional)
+**Currently dispatchable**: 222 opcodes of 256 defined
+(measured at runtime; `--version` prints the same number; see
+[OPCODE_STATUS.md](OPCODE_STATUS.md) for the categorized table)
 
-- 47 Core opcodes (basic operations, arithmetic, memory, control flow, stack, bitwise, I/O)
-- 13 64-bit opcodes (extended precision operations)
-- 7 Extended register opcodes (R8-R15 operations)
-- 27 SSE opcodes (128-bit SIMD operations)
+- Core opcodes: arithmetic, memory, control flow, stack, bitwise, I/O
+- 16 64-bit opcodes (ADD64 through MOD64, all dispatch)
+- 10 extended register opcodes (MOVEX through POPEX)
+- 26 SSE opcodes (128-bit packed float operations)
 - 23 FPU opcodes (floating-point arithmetic and control)
-- 8 SIMD vector opcodes (custom vector operations)
-- 3 CPU mode control opcodes
-- 5 Misc/system opcodes
+- 8 custom SIMD vector opcodes
+- 3 CPU mode control opcodes (MODE32, MODE64, MODECMP)
+- SETcc family, CMOV family, BT/BTS/BTR/BTC, CMPXCHG, XADD, string ops
+  (MOVSB/W/D, STOS*, LODS*), MOVSX/MOVZX, XCHG, BSWAP
 
-**Reserved (Not Yet Implemented)**: 24 opcodes
-- 23 AVX opcodes (256-bit SIMD - planned for Phase 4)
-- 11 MMX opcodes (legacy 64-bit SIMD - planned for Phase 4)
-- 5 64-bit operations (OR64, XOR64, NOT64, SHL64, SHR64 - planned for Phase 3)
-- 5 Extended register operations (MULEX, DIVEX, CMPEX, PUSHEX, POPEX - planned for Phase 3)
+**Not dispatchable**: 34 opcodes — raising "Invalid opcode" when executed in
+the VM:
+
+- 20 AVX packed opcodes (VADDPS through VSQRTPD class, 0xC0-0xDD excluding
+  INT/IRET/custom SIMD) - no handler behind the dispatch slot
+- 11 MMX opcodes (MOVQ, PADDB..PCMPEQD, EMMS)
+- ENTER (0x2E), REP (0x2F), MODEFLAG (0x73)
+
+None are reachable from the Demi language, and native compilation (`-o`)
+emits real x86 for the corresponding mnemonics.
 
 **For comprehensive opcode status, see [OPCODE_STATUS.md](OPCODE_STATUS.md)**
 
@@ -25,7 +33,8 @@
 
 - Instructions are written in hexadecimal
 - Comments start with `#`
-- Registers: R0-R7 (basic), R0-R15 (extended), plus special/system registers
+- Registers: R0-R7 in legacy encodings (R0=EAX, R1=ECX, R2=EDX, R3=EBX,
+  R4=RSP, R5=RBP, R6=ESI, R7=EDI), extended registers through dedicated opcodes
 - LOAD_IMM uses a 6-byte format: opcode + register + immediate_value (32-bit little-endian)
 
 ## Implemented Instruction Categories
@@ -57,10 +66,16 @@ FF                    # HALT - Stop execution
 06 <dst> <addr32/64>  # LOAD - Load 1 byte from memory (zero-extend)
 07 <src> <addr32/64>  # STORE - Store low byte of register to memory
 20 <reg> <addr>       # LEA - Load Effective Address
-21 <reg> <addr>       # SWAP - Swap register with memory
+21 <reg> <addr>       # SWAP - Swap register with memory (6-byte form: opcode+reg+imm32)
 41 <dst> <addr_reg>   # LOADR - Load indirect (1 byte) via address register
 43 <addr_reg> <src>   # STORER - Store indirect (low byte) via address register
+DF (prefix)           # WIDE - next LOAD/STORE/SWAP accesses a 4-byte LE dword
 ```
+
+**STORER operand order**: address register FIRST, source register second —
+`STORER ESI, EAX` stores EAX's low byte at `[ESI]`. Writing it AT&T-style
+(`STORER EAX, ESI`) silently stores the wrong register at a wild address;
+large values fault (native) or hit the bounds checker (VM).
 
 ### Control Flow
 
@@ -107,17 +122,19 @@ FF                    # HALT - Stop execution
 
 ### I/O Operations
 
+All I/O instructions encode as `opcode, register, port` (3 bytes):
+
 ```hex
-30 <dst> <port>       # IN - Read from port
-31 <port> <src>       # OUT - Write to port
-32 <dst> <port>       # INB - Read byte from port
-33 <port> <src>       # OUTB - Write byte to port
-34 <dst> <port>       # INW - Read word from port
-35 <port> <src>       # OUTW - Write word to port
-36 <dst> <port>       # INL - Read long from port
-37 <port> <src>       # OUTL - Write long to port
-38 <dst> <port>       # INSTR - Read string from port
-39 <port> <src>       # OUTSTR - Write string to port
+30 <reg> <port>       # IN - Read from port
+31 <reg> <port>       # OUT - Write to port
+32 <reg> <port>       # INB - Read byte from port
+33 <reg> <port>       # OUTB - Write byte to port
+34 <reg> <port>       # INW - Read word from port
+35 <reg> <port>       # OUTW - Write word to port
+36 <reg> <port>       # INL - Read long from port
+37 <reg> <port>       # OUTL - Write long to port
+38 <reg> <port>       # INSTR - Read string from port
+39 <reg> <port>       # OUTSTR - Write string to port
 ```
 
 ### Data Definition
@@ -126,39 +143,57 @@ FF                    # HALT - Stop execution
 40 <byte>             # DB - Define byte in program
 ```
 
+**Assembler data directives** (all accept labels as values where noted):
+
+| Directive | Size | Label values | GNU alias |
+|-----------|------|--------------|-----------|
+| `DB` / `.byte` | 1 byte | no (byte range 0-255) | `.byte` |
+| `.dw` | 2 bytes | yes (forward refs resolved) | `.word` |
+| `.dd` | 4 bytes | yes (pointer relocations) | `.long` |
+| `.dq` | 8 bytes | yes (pointer relocations) | `.quad` |
+| `.string` / `.asciz` | len+1 | text only | — |
+
+**Constants**: `NAME EQU value`, `NAME .equ value` (identifier first), or the
+GNU form `.equ NAME, value`. Forward use is allowed — references resolve at
+link time. Pointer tables use sized directives with label values
+(`ptr: .dd table`); plain `DB label` is a byte-range error by design.
+
 ## Common Patterns
+
+All addresses and immediates are 32-bit little-endian, so encodings below are
+shown in full.
 
 ### Hello World
 
 ```hex
-01 00 10              # LOAD_IMM R0, 0x10 (string address)
-39 01 00              # OUTSTR port=1, R0
+01 00 0A 00 00 00     # LOAD_IMM R0, 0x0A (string address, after 10 instruction bytes)
+39 00 01              # OUTSTR R0, port 1
 FF                    # HALT
 
-# String data at 0x10
+# String data at 0x0A
 48 65 6C 6C 6F 00     # "Hello\0"
 ```
 
 ### Simple Loop
 
 ```hex
-01 00 0A              # LOAD_IMM R0, 10 (counter)
-01 01 00              # LOAD_IMM R1, 0 (comparison value)
-# Loop start (0x06):
+01 00 0A 00 00 00     # LOAD_IMM R0, 10 (counter)
+01 01 00 00 00 00     # LOAD_IMM R1, 0 (comparison value)
+# Loop start (0x0C):
 13 00                 # DEC R0
 0A 00 01              # CMP R0, R1
-0C 06                 # JNZ 0x06 (loop back)
+0C 0C 00 00 00        # JNZ 0x0C (loop back)
 FF                    # HALT
 ```
 
 ### Function Call
 
 ```hex
-01 00 05              # LOAD_IMM R0, 5
-1A 10                 # CALL 0x10 (function address)
+01 00 05 00 00 00     # LOAD_IMM R0, 5
+1A 20 00 00 00        # CALL 0x20 (function address)
 FF                    # HALT
 
-# Function at 0x10:
+# Function at 0x20 (pad with NOPs up to 0x20):
 12 00                 # INC R0 (increment parameter)
 1B                    # RET
 ```
@@ -166,10 +201,11 @@ FF                    # HALT
 ## Device Ports
 
 - **Port 1**: Console (text I/O)
-- **Port 2**: File device
-- **Port 3**: Counter device
-- **Port 4**: Serial port
-- **Ports 5-255**: Available for custom devices
+- **Port 2**: Counter device
+- **Port 3**: Serial port
+- **Port 4**: File device (disk-backed)
+- **Ports 5 and 6**: RAM disk (data and control)
+- **Port 8**: Timer device
 
 ## Register Usage Conventions
 
@@ -198,44 +234,45 @@ Low Memory  │  Code   │ ← PC starts here
 
 ## Common Gotchas
 
-1. **8-bit immediates**: LOAD_IMM only supports 8-bit values (0-255)
+1. **Immediates are 32-bit**: LOAD_IMM encodes `01 <reg> <imm32 LE>` (6 bytes total)
 2. **Stack direction**: Stack grows downward (SP decreases on push)
 3. **String termination**: Strings must be null-terminated for OUTSTR
-4. **Register encoding**: Registers are single bytes (0x00-0x07)
-5. **Address sizes**: Jump addresses are 8-bit (0-255 program space)
-6. **Carry flag**: Requires 32-bit overflow to trigger (use NOT + ADD technique)
+4. **Register encoding**: Legacy instructions use single-byte registers 0x00-0x07
+5. **Address sizes**: Jump and memory addresses are 32-bit (4 bytes), not 8-bit
+6. **I/O operand order**: All I/O opcodes encode as `opcode, register, port`
 
 ## Testing Quick Reference
 
 ### Run Tests
 
 ```bash
-./bin/demi-engine -ut                         # Unit tests (101)
-./bin/demi-engine -at                         # Assembly tests (118)
-# Total: 219 tests
+./bin/demi-engine-debug -ut                         # Built-in unit tests
+./bin/demi-engine-debug -at                         # All assembly tests
 ```
+
+Counts change as tests are added; the runner prints the current totals.
 
 ### Test Specific Files
 
 ```bash
-./bin/demi-engine -at tests/arithmetic.test.asm   # Test single file
-./bin/demi-engine -at tests/stack.test.asm        # Another example
+./bin/demi-engine-debug -at tests/arithmetic.test.asm   # Test single file
+./bin/demi-engine-debug -at tests/stack.test.asm        # Another example
 ```
 
 ### In-Assembly Test Format
 
 ```assembly
-.test test_name
-    .description What this test validates
-    .author Your Name
-    .category Test Category
-    .tag tag1, tag2
+.test "addition test" {
+    .description "Add two registers"
+    .author "Your Name"
+    .category "Arithmetic"
+    .tag "add"
 
     LOAD_IMM R0, 5
     LOAD_IMM R1, 10
     ADD R0, R1
-    .assert_eq R0, 15
-.endtest
+    .assert_reg R0, 15
+}
 ```
 
 ### Test Metadata Directives
@@ -248,6 +285,9 @@ Low Memory  │  Code   │ ← PC starts here
 - `.maxcalldepth` - Maximum call stack depth (default: 64 for tests, 256 for production)
 - `.timeout` - Maximum execution time in milliseconds (default: no timeout)
 - `.skip` - Skip this test (no value needed)
+- `.skip N[, fill]` - Data directive (inside test body): reserve N bytes,
+  each set to `fill` (default 0). The argument form is a data directive;
+  only the bare form skips the test.
 
 ### Benchmark Directives
 
@@ -258,12 +298,11 @@ Low Memory  │  Code   │ ← PC starts here
 
 ### Test Commands
 
-- `.assert_eq <reg>, <value>` - Assert register equals value
-- `.assert_ne <reg>, <value>` - Assert register not equals value
-- `.assert_lt <reg>, <value>` - Assert register less than value
-- `.assert_gt <reg>, <value>` - Assert register greater than value
+- `.assert_reg <reg>, <value>` - Assert register equals value
+- `.assert_mem <addr>, <value>` - Assert memory equals value
+- `.assert_output <text>` - Assert program output
 
-See [TEST_FLAGS.md](testing/TEST_FLAGS.md) and [tests/asm/README.md](../tests/asm/README.md) for complete documentation.
+See [TEST_FLAGS.md](../testing/TEST_FLAGS.md) and the tests directory for complete documentation.
 
 ---
 
@@ -321,77 +360,56 @@ DA <dst> <src>        # PACKB - Pack bytes with saturation
 DB <dst> <src>        # UNPACKB - Unpack bytes
 ```
 
-## Planned But Not Yet Implemented
+## Defined But Not Dispatchable
 
-The following instruction categories are **defined** in the opcode table but **not yet implemented**:
+The following instruction categories are **defined** and (for most) have
+registered handlers, but the VM dispatcher does not reach them — executing
+their bytecode raises "Invalid opcode". See
+[OPCODE_STATUS.md](OPCODE_STATUS.md) for the full list and rationale.
 
-### SIMD/SSE Operations (0x80-0x9F) - 26 opcodes ⚠️
-
-```
-MOVAPS, MOVUPS, ADDPS, SUBPS, MULPS, DIVPS, SQRTPS, MAXPS, MINPS,
-ANDPS, ORPS, XORPS, CMPPS,
-MOVAPD, MOVUPD, ADDPD, SUBPD, MULPD, DIVPD, SQRTPD, MAXPD, MINPD,
-ANDPD, ORPD, XORPD, CMPPD
-```
-
-**Status**: Opcodes defined, handlers not implemented
-**Use Case**: Vector operations for parallel processing (SSE/SSE2)
-
-### AVX Operations (0xC0-0xDF) - 20 opcodes ⚠️
+### AVX Operations ⚠️
 
 ```
 VADDPS, VSUBPS, VMULPS, VDIVPS, VSQRTPS, VMAXPS, VMINPS,
 VANDPS, VORPS, VXORPS,
 VADDPD, VSUBPD, VMULPD, VDIVPD, VSQRTPD, VMAXPD, VMINPD,
-VANDPD, VORPD, VXORPD
+VANDPD, VORPD, VXORPD (+ MOVQ and friends)
 ```
 
-**Status**: Opcodes defined, handlers not implemented
+**Status**: Handlers registered; not on the active dispatch path
 **Use Case**: 256-bit vector operations (AVX)
 
-### MMX Operations (0xE0-0xEF) - 11 opcodes ⚠️
+### MMX Operations ⚠️
 
 ```
-MOVQ, PADDB, PADDW, PADDD, PSUBB, PSUBW, PSUBD,
-PCMPEQB, PCMPEQW, PCMPEQD, EMMS
+MMX_ADD, MMX_SUB, MMX_MUL, MMX_AND, MMX_OR, MMX_XOR (0xE0-0xE5),
+PSUBD, PCMPEQB, PCMPEQW, PCMPEQD, EMMS (0xE6-0xEA, no handlers)
 ```
 
-**Status**: Opcodes defined, handlers not implemented
+**Status**: None dispatch
 **Use Case**: Multimedia/integer SIMD operations
 
-### Additional 64-bit Operations - 18 opcodes ⚠️
+### Extended Register Operations - 5 opcodes ⚠️
 
 ```
-MUL64, DIV64, AND64, OR64, XOR64, SHL64, SHR64, CMP64,
-NOT64, INC64, DEC64,
-MULEX, DIVEX, CMPEX, LOADEX, STOREX, PUSHEX, POPEX, MODEFLAG
+MULEX, DIVEX, CMPEX, PUSHEX, POPEX
 ```
 
-**Status**: Partially implemented (ADD64, SUB64, MOV64, LOAD_IMM64 work)
-**Use Case**: Extended 64-bit register operations
+**Status**: All 10 dispatch (MOVEX through POPEX)
 
----
+### AVX packed + MMX ⚠️
 
-## Implementation Status Summary
-
-| Category              | Defined | Implemented | Status  |
-| --------------------- | ------- | ----------- | ------- |
-| **Core Operations**   | 48      | 48          | ✅ 100% |
-| **Extended 64-bit**   | 22      | 4           | ⚠️ 18%  |
-| **FPU**               | 23      | 23          | ✅ 100% |
-| **SIMD (Foundation)** | 8       | 8           | ✅ 100% |
-| **SIMD/SSE**          | 26      | 0           | ❌ 0%   |
-| **AVX**               | 20      | 0           | ❌ 0%   |
-| **MMX**               | 11      | 0           | ❌ 0%   |
-| **Mode Control**      | 1       | 1           | ✅ 100% |
-| **TOTAL**             | **159** | **94**      | **59%** |
-
-**Note**: Attempting to use unimplemented opcodes will result in an "Unknown opcode" error.
+The AVX packed family (VADDPS through VSQRTPD class) and the MMX family
+(MOVQ, PADDB..PCMPEQD, EMMS) have dispatch slots but no handler behind
+them - they raise "Invalid opcode" in VM mode. Native compilation (`-o`)
+emits real x86 for the corresponding mnemonics. The assembler rejects
+most of these mnemonics outright; the only way to reach them is raw
+`.byte` emission.
 
 ---
 
 ## See Also
 
 - [README.md](../README.md) - Main project documentation
-- [roadmap.md](../roadmap.md) - Future development plans
-- [TROUBLESHOOTING.md](TROUBLESHOOTING.md) - Common issues and solutions
+- [roadmap.md](../../roadmap.md) - Future development plans
+- [TROUBLESHOOTING.md](../usage/TROUBLESHOOTING.md) - Common issues and solutions

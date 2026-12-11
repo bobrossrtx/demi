@@ -1,0 +1,69 @@
+// gfx_v2_test — state block v2: clip rect, px_get, get_clip
+#include Gfx = <stdlib.gfx>;
+#include Console = <stdlib.io>;
+#include Mem = <stdlib.memory>;
+
+pub fn main() -> i32 {
+    // 80-byte state block + 32x32 fb
+    let st = sys.alloc(80 + 32 * 32 * 4);
+    let fb = st + 80;
+    Gfx.state_init(st, fb, 32, 32);
+
+    // magic check: 'GSB2' = 0x32425347 = 843207495
+    let magic = Mem.block_read_u32(st);
+    Console.print("magic ok=");
+    Console.print_int(magic == 843207495);
+    Console.println("");
+
+    // size fields
+    Console.print("w ok=");
+    Console.print_int(Gfx.get_w(st) == 32);
+    Console.println("");
+    Console.print("h ok=");
+    Console.print_int(Gfx.get_h(st) == 32);
+    Console.println("");
+
+    // default clip = full surface
+    Console.print("get_fb ok=");
+    Console.print_int(Gfx.get_fb(st) == fb);
+    Console.println("");
+
+    // px + px_get round trip
+    Gfx.px(st, 5, 7, 0x00FF00);
+    Console.print("px roundtrip=");
+    Console.print_int(Gfx.px_get(st, 5, 7) == 0x00FF00);
+    Console.println("");
+
+    // clip: restrict to x < 4 and try to draw at x=10
+    Gfx.set_clip(st, 0, 0, 4);
+    Gfx.set_clip_h(st, 32);
+    let clipped = Gfx.px(st, 10, 3, 0xFF0000);
+    Console.print("clip rejects=");
+    Console.print_int(clipped == -1);
+    Console.println("");
+    Console.print("clip keeps bg=");
+    Console.print_int(Gfx.px_get(st, 10, 3) == 0);
+    Console.println("");
+
+    // inside the clip still works
+    let inside = Gfx.px(st, 2, 3, 0x0000FF);
+    Console.print("clip allows=");
+    Console.print_int(inside == 0 && Gfx.px_get(st, 2, 3) == 0x0000FF);
+    Console.println("");
+
+    // reset clip
+    Gfx.reset_clip(st);
+    let after = Gfx.px(st, 10, 3, 0xFFFF00);
+    Console.print("reset works=");
+    Console.print_int(after == 0 && Gfx.px_get(st, 10, 3) == 0xFFFF00);
+    Console.println("");
+
+    // get_clip round trip via a 16-byte buffer
+    let cbuf = st + 80 + 32 * 32 * 4;
+    Gfx.reset_clip(st);
+    Gfx.get_clip(st, cbuf);
+    Console.print("get_clip w=");
+    Console.print_int(Mem.block_read_u32(cbuf + 8) == 32);
+    Console.println("");
+    return 0;
+}

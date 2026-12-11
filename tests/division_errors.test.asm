@@ -1,6 +1,6 @@
 ; Division by Zero Error Test Suite
 ; Comprehensive tests for division and modulo by zero error handling
-; Author: copilot
+; Author: DemiEngine Team
 ; Category: Error Handling
 ; Phase: 3
 
@@ -10,7 +10,7 @@
 
 .test "DIV by zero - basic" {
     .description "Test DIV with zero divisor triggers error"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "division"
     .tag "error"
@@ -23,7 +23,7 @@
 
 .test "DIV by zero - large dividend" {
     .description "Test DIV by zero with maximum value dividend"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "division"
     .tag "error"
@@ -37,7 +37,7 @@
 
 .test "DIV by zero - zero dividend" {
     .description "Test DIV by zero where dividend is also zero"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "division"
     .tag "error"
@@ -50,7 +50,7 @@
 
 .test "DIV by zero - after valid operation" {
     .description "Test DIV by zero after successful division"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "division"
     .tag "error"
@@ -69,7 +69,7 @@
 
 .test "MOD by zero - basic" {
     .description "Test MOD with zero divisor triggers error"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "modulo"
     .tag "error"
@@ -82,7 +82,7 @@
 
 .test "MOD by zero - large dividend" {
     .description "Test MOD by zero with maximum value"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "modulo"
     .tag "error"
@@ -96,7 +96,7 @@
 
 .test "MOD by zero - zero dividend" {
     .description "Test MOD by zero where dividend is also zero"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "modulo"
     .tag "error"
@@ -109,7 +109,7 @@
 
 .test "MOD by zero - after valid operation" {
     .description "Test MOD by zero after successful modulo"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "modulo"
     .tag "error"
@@ -128,7 +128,7 @@
 
 .test "DIV64 by zero - basic" {
     .description "Test 64-bit division by zero"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "division"
     .tag "64-bit"
@@ -143,7 +143,7 @@
 
 .test "DIV64 by zero - maximum value" {
     .description "Test 64-bit division by zero with max value"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "division"
     .tag "64-bit"
@@ -162,7 +162,7 @@
 
 .test "MOD64 by zero - basic" {
     .description "Test 64-bit modulo by zero"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "modulo"
     .tag "64-bit"
@@ -177,7 +177,7 @@
 
 .test "MOD64 by zero - maximum value" {
     .description "Test 64-bit modulo by zero with max value"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "modulo"
     .tag "64-bit"
@@ -196,7 +196,7 @@
 
 .test "DIV self by zero" {
     .description "Test dividing register by itself when it's zero"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "division"
     .tag "error"
@@ -208,7 +208,7 @@
 
 .test "MOD self by zero" {
     .description "Test modulo register by itself when it's zero"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "modulo"
     .tag "error"
@@ -224,7 +224,7 @@
 
 .test "chain operations ending in DIV by zero" {
     .description "Test multiple operations before division by zero"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "division"
     .tag "error"
@@ -241,7 +241,7 @@
 
 .test "loop until DIV by zero" {
     .description "Test decrementing divisor to zero in loop"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "division"
     .tag "error"

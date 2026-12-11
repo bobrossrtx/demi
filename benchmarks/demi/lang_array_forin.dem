@@ -1,0 +1,42 @@
+// lang_array_forin.dem — for-in iteration cost: 40 full scans of a 256-element array
+// category: Demi Lang
+// expect: lang_array_forin ok
+
+#include Console = <stdlib.io>;
+
+pub fn main() -> i32 {
+    Console.print("lang_array_forin ok");
+    Console.print_i32(10);
+
+    let mut a = [];
+    let mut i = 0;
+    while i < 256 {
+        a[i] = i % 5;
+        i = i + 1;
+    }
+
+    // 40 complete for-in scans, accumulating the running total
+    let mut total = 0;
+    let mut scan = 0;
+    while scan < 40 {
+        for let v in a {
+            total = total + v;
+        }
+        scan = scan + 1;
+    }
+
+    // One scan of a pre-filled literal array too (for-in over literals)
+    let b = [1, 2, 3, 4, 5, 6, 7, 8];
+    let mut bsum = 0;
+    for let v in b {
+        bsum = bsum + v;
+    }
+
+    Console.print("total=");
+    Console.print_int(total);
+    Console.print_i32(32);
+    Console.print("bsum=");
+    Console.print_int(bsum);
+    Console.print_i32(10);
+    return 0;
+}

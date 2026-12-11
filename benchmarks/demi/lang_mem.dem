@@ -1,0 +1,59 @@
+// lang_mem.dem — sys.alloc + Mem.zero + Mem.copy + Str.len over small buffers
+// category: Demi Lang
+// expect: lang_mem ok
+
+
+
+
+
+#include Console = <stdlib.io>;
+#include Mem = <stdlib.memory>;
+#include Str = <stdlib.text>;
+
+pub fn main() -> i32 {
+    // Warm allocation so the bump pointer is past the string heap
+    let warm = sys.alloc(64);
+
+    // 500 rounds: alloc two 32-byte buffers, zero both, copy, strlen
+    let mut acc = 0;
+    let mut i = 0;
+    while i < 500 {
+        let dst = sys.alloc(32);
+        let src = sys.alloc(32);
+        Mem.block_zero(dst, 32);
+        Mem.block_zero(src, 32);
+
+        // Copy the first 16 bytes dst -> src, then zero 8 bytes of dst again
+        let r1 = Mem.block_copy(src, dst, 16);
+        Mem.block_zero(dst, 8);
+
+        // Zeroed buffers are all NUL bytes: strlen == 0; warm (untouched
+        // bump memory, zero-initialized by SYS_ARRAY_NEW only for arrays)
+        // is scanned as-is.
+        acc = acc + Str.len(dst) + Str.len(src);
+
+        // Keep the returned copy address in the mix (dst on success)
+        if r1 > 0 {
+            acc = acc + 1;
+        }
+        i = i + 1;
+    }
+
+    // Str.len over a zeroed array's element storage (first byte NUL -> len 0)
+    let arr = array.new(4);
+    let al = Str.len(arr);
+
+    Console.print("warm=");
+    Console.print_int(warm > 0);
+    Console.print_i32(32);
+    Console.print("acc=");
+    Console.print_int(acc);
+    Console.print_i32(32);
+    Console.print("al=");
+    Console.print_int(al);
+    Console.print_i32(10);
+
+    Console.print("lang_mem ok");
+    Console.print_i32(10);
+    return 0;
+}

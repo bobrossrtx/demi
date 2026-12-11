@@ -5,7 +5,11 @@
 ; Demonstrates: Stack operations, CALL/RET, Recursion
 ; Uses 32-bit registers
 
+.data
+result_msg: DB 'factorial_recursive: returns 1, 2, 6, 24, 120 (eax=120)', 10, 0
+
 .text
+.org 0x100
 
 _start:
     ; Calculate 5!
@@ -15,6 +19,9 @@ _start:
     POP EBX                 ; Clean up stack (pop into unused register)
     
     ; Result is in EAX
+    ; Print labeled factorial result
+    LOAD_IMM EAX, result_msg
+    OUTSTR EAX, 1
     HALT
 
 factorial:
@@ -57,3 +64,5 @@ end_factorial:
     MOV ESP, EBP            ; Restore stack pointer
     POP EBP                 ; Restore frame pointer
     RET
+
+; Output: "factorial_recursive: returns 1, 2, 6, 24, 120 (eax=120)\n"

@@ -1,0 +1,21 @@
+// hello.dem — Demi language hello world
+// Uses print_i32 to output ASCII characters
+
+
+#include Console = <stdlib.io>;
+
+pub fn main() -> i32 {
+    // print "Hello\n" using ASCII codes
+    Console.print_i32(72);   // H
+    Console.print_i32(101);  // e
+    Console.print_i32(108);  // l
+    Console.print_i32(108);  // l
+    Console.print_i32(111);  // o
+    Console.print_i32(10);   // newline
+
+    // print "Hello Demi\n" using a string
+    let s = "Hello Demi\n";
+    Console.print(s);
+    
+    return 0;
+}

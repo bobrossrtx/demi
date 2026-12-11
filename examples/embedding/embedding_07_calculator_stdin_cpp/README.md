@@ -11,6 +11,13 @@ The guest accepts one expression per line:
 
 Type `q` and press Enter to exit.
 
+**Note on output:** this guest prints through the console device
+(`OUTSTR` to port 1). The embedded engine registers no devices by default, so
+those writes are dropped — run with `--debug` to see the hook-level I/O, or
+register a console device via the engine if you need the prompt/result
+visible. For guests that print through `sys_write` (INT 0x80), the
+`set_stdout_hook` captures output directly (see example 05).
+
 ## Run
 
 From WSL:
@@ -24,4 +31,3 @@ For verbose hook/debug output:
 ```bash
 ./embedding_07_calculator_stdin_cpp line_calculator.hex --debug
 ```
-

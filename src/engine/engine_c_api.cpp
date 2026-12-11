@@ -142,6 +142,10 @@ void demi_engine_destroy(demi_engine_t engine) {
     delete ctx;
 }
 
+bool demi_engine_is_valid(demi_engine_t engine) {
+    return validate_engine(engine) != nullptr;
+}
+
 const char* demi_engine_last_error(demi_engine_t engine) {
     auto* ctx = validate_engine(engine);
     if (!ctx) {

@@ -2,7 +2,7 @@
 
 ## Overview
 
-DemiEngine provides foundational SIMD capabilities for parallel data processing. SIMD operations allow you to perform the same operation on multiple data elements simultaneously, significantly improving performance for data-parallel workloads.
+Demi provides foundational SIMD capabilities for parallel data processing. SIMD operations allow you to perform the same operation on multiple data elements simultaneously, significantly improving performance for data-parallel workloads.
 
 ## SIMD Register Architecture
 
@@ -37,29 +37,36 @@ Register Ranges (Internal Enumeration):
 
 ## SIMD Instruction Set
 
+All eight vector instructions take **no operands**. They operate on the
+general-purpose register banks: VADD, VMUL, VDOT, VMAX, VCMPGT, PACKB and
+UNPACKB read R0-R3 and R4-R7 and write R0-R3 (VDOT and VMAX write R0);
+VBROADCAST copies R0 to R4-R7. The assembler rejects operand forms such as
+`VADD XMM0, XMM1`.
+
 ### Vector Arithmetic
 
 #### VADD - Vector Addition
 
 ```assembly
-VADD                        ; element-wise addition (implicit XMM regs)
+VADD                        ; element-wise addition (implicit registers)
 ```
 
-**Description**: Adds corresponding elements from two XMM registers.
+**Description**: Adds corresponding elements from R0-R3 and R4-R7, storing
+the result in R0-R3.
 
 **Format**:
 
 - Opcode: `0xD4`
-- Format: `VADD` (no operands — uses XMM0/R0-R3 and XMM1/R4-R7)
+- Format: `VADD` (no operands — uses R0-R3 and R4-R7)
 
 **Example**:
 
 ```assembly
-; Add two vectors of floats
-; XMM0 = [1.0, 2.0, 3.0, 4.0]
-; XMM1 = [5.0, 6.0, 7.0, 8.0]
-VADD XMM0, XMM1
-; Result: XMM0 = [6.0, 8.0, 10.0, 12.0]
+; Add two vectors of 32-bit integers
+; R0-R3 = [1, 2, 3, 4]
+; R4-R7 = [5, 6, 7, 8]
+VADD
+; Result: R0-R3 = [6, 8, 10, 12]
 ```
 
 **Assembly Test Example**:
@@ -67,54 +74,55 @@ VADD XMM0, XMM1
 ```assembly
 .test "vector addition" {
     .description "Test parallel addition of vector elements using VADD"
-    .author "DemiEngine Team"
+    .author "Demi Team"
     .category "SIMD"
     .tag "vector", "addition"
 
-    ; Set up first vector in XMM0: [1.0, 2.0, 3.0, 4.0]
-    LOAD_IMM XMM0_0, 1    ; XMM0 component 0 = 1.0
-    LOAD_IMM XMM0_1, 2    ; XMM0 component 1 = 2.0
-    LOAD_IMM XMM0_2, 3    ; XMM0 component 2 = 3.0
-    LOAD_IMM XMM0_3, 4    ; XMM0 component 3 = 4.0
+    ; Set up first vector in R0-R3: [1, 2, 3, 4]
+    LOAD_IMM R0, 1
+    LOAD_IMM R1, 2
+    LOAD_IMM R2, 3
+    LOAD_IMM R3, 4
 
-    ; Set up second vector in XMM1: [5.0, 6.0, 7.0, 8.0]
-    LOAD_IMM XMM1_0, 5
-    LOAD_IMM XMM1_1, 6
-    LOAD_IMM XMM1_2, 7
-    LOAD_IMM XMM1_3, 8
+    ; Set up second vector in R4-R7: [5, 6, 7, 8]
+    LOAD_IMM R4, 5
+    LOAD_IMM R5, 6
+    LOAD_IMM R6, 7
+    LOAD_IMM R7, 8
 
     ; Perform vector addition
-    VADD XMM0, XMM1
+    VADD
 
-    ; Verify results: XMM0 should be [6.0, 8.0, 10.0, 12.0]
-    .assert_reg XMM0_0, 6
-    .assert_reg XMM0_1, 8
-    .assert_reg XMM0_2, 10
-    .assert_reg XMM0_3, 12
+    ; Verify results: R0-R3 should be [6, 8, 10, 12]
+    .assert_reg R0, 6
+    .assert_reg R1, 8
+    .assert_reg R2, 10
+    .assert_reg R3, 12
 }
 ```
 
 #### VMUL - Vector Multiplication
 
 ```assembly
-VMUL                        ; element-wise multiplication (implicit XMM regs)
+VMUL                        ; element-wise multiplication (implicit registers)
 ```
 
-**Description**: Multiplies corresponding elements from two XMM registers.
+**Description**: Multiplies corresponding elements from R0-R3 and R4-R7,
+storing the result in R0-R3.
 
 **Format**:
 
 - Opcode: `0xD5`
-- Format: `VMUL` (no operands — uses XMM0/R0-R3 and XMM1/R4-R7)
+- Format: `VMUL` (no operands — uses R0-R3 and R4-R7)
 
 **Example**:
 
 ```assembly
 ; Multiply two vectors
-; XMM0 = [2.0, 3.0, 4.0, 5.0]
-; XMM1 = [10.0, 10.0, 10.0, 10.0]
-VMUL XMM0, XMM1
-; Result: XMM0 = [20.0, 30.0, 40.0, 50.0]
+; R0-R3 = [2, 3, 4, 5]
+; R4-R7 = [10, 10, 10, 10]
+VMUL
+; Result: R0-R3 = [20, 30, 40, 50]
 ```
 
 **Assembly Test Example**:
@@ -122,39 +130,40 @@ VMUL XMM0, XMM1
 ```assembly
 .test "vector multiplication" {
     .description "Test parallel multiplication of vector elements using VMUL"
-    .author "DemiEngine Team"
+    .author "Demi Team"
     .category "SIMD"
     .tag "vector", "multiplication"
 
-    ; XMM0 = [2.0, 3.0, 4.0, 5.0]
-    LOAD_IMM XMM0_0, 2
-    LOAD_IMM XMM0_1, 3
-    LOAD_IMM XMM0_2, 4
-    LOAD_IMM XMM0_3, 5
+    ; R0-R3 = [2, 3, 4, 5]
+    LOAD_IMM R0, 2
+    LOAD_IMM R1, 3
+    LOAD_IMM R2, 4
+    LOAD_IMM R3, 5
 
-    ; XMM1 = [10.0, 10.0, 10.0, 10.0]
-    LOAD_IMM XMM1_0, 10
-    LOAD_IMM XMM1_1, 10
-    LOAD_IMM XMM1_2, 10
-    LOAD_IMM XMM1_3, 10
+    ; R4-R7 = [10, 10, 10, 10]
+    LOAD_IMM R4, 10
+    LOAD_IMM R5, 10
+    LOAD_IMM R6, 10
+    LOAD_IMM R7, 10
 
-    VMUL XMM0, XMM1
+    VMUL
 
-    ; Verify: [20.0, 30.0, 40.0, 50.0]
-    .assert_reg XMM0_0, 20
-    .assert_reg XMM0_1, 30
-    .assert_reg XMM0_2, 40
-    .assert_reg XMM0_3, 50
+    ; Verify: [20, 30, 40, 50]
+    .assert_reg R0, 20
+    .assert_reg R1, 30
+    .assert_reg R2, 40
+    .assert_reg R3, 50
 }
 ```
 
 #### VDOT - Vector Dot Product
 
 ```assembly
-VDOT                        ; dot product (implicit XMM regs)
+VDOT                        ; dot product (implicit registers)
 ```
 
-**Description**: Computes the dot product of two vectors and stores result in first component.
+**Description**: Computes the dot product of R0-R3 and R4-R7 and stores the
+result in R0.
 
 **Format**:
 
@@ -165,10 +174,10 @@ VDOT                        ; dot product (implicit XMM regs)
 
 ```assembly
 ; Compute dot product
-; XMM0 = [1.0, 2.0, 3.0, 4.0]
-; XMM1 = [5.0, 6.0, 7.0, 8.0]
-VDOT XMM0, XMM1
-; Result: XMM0[0] = 1*5 + 2*6 + 3*7 + 4*8 = 70.0
+; R0-R3 = [1, 2, 3, 4]
+; R4-R7 = [5, 6, 7, 8]
+VDOT
+; Result: R0 = 1*5 + 2*6 + 3*7 + 4*8 = 70
 ```
 
 **Assembly Test Example**:
@@ -176,26 +185,26 @@ VDOT XMM0, XMM1
 ```assembly
 .test "vector dot product" {
     .description "Test dot product of two vectors using VDOT"
-    .author "DemiEngine Team"
+    .author "Demi Team"
     .category "SIMD"
     .tag "vector", "dot-product"
 
-    ; XMM0 = [1.0, 2.0, 3.0, 4.0]
-    LOAD_IMM XMM0_0, 1
-    LOAD_IMM XMM0_1, 2
-    LOAD_IMM XMM0_2, 3
-    LOAD_IMM XMM0_3, 4
+    ; R0-R3 = [1, 2, 3, 4]
+    LOAD_IMM R0, 1
+    LOAD_IMM R1, 2
+    LOAD_IMM R2, 3
+    LOAD_IMM R3, 4
 
-    ; XMM1 = [5.0, 6.0, 7.0, 8.0]
-    LOAD_IMM XMM1_0, 5
-    LOAD_IMM XMM1_1, 6
-    LOAD_IMM XMM1_2, 7
-    LOAD_IMM XMM1_3, 8
+    ; R4-R7 = [5, 6, 7, 8]
+    LOAD_IMM R4, 5
+    LOAD_IMM R5, 6
+    LOAD_IMM R6, 7
+    LOAD_IMM R7, 8
 
-    VDOT XMM0, XMM1
+    VDOT
 
     ; Verify: 1*5 + 2*6 + 3*7 + 4*8 = 70
-    .assert_reg XMM0_0, 70
+    .assert_reg R0, 70
 }
 ```
 
@@ -204,10 +213,11 @@ VDOT XMM0, XMM1
 #### VCMPGT - Vector Compare Greater Than
 
 ```assembly
-VCMPGT                      ; elem-wise greater-than (implicit XMM regs)
+VCMPGT                      ; elem-wise greater-than (implicit registers)
 ```
 
-**Description**: Compares elements and sets result to all 1s (true) or all 0s (false).
+**Description**: Compares elements of R0-R3 against R4-R7 and sets each
+result element to all 1s (true) or all 0s (false) in R0-R3.
 
 **Format**:
 
@@ -218,10 +228,10 @@ VCMPGT                      ; elem-wise greater-than (implicit XMM regs)
 
 ```assembly
 ; Compare vectors
-; XMM0 = [5.0, 3.0, 8.0, 2.0]
-; XMM1 = [4.0, 6.0, 7.0, 2.0]
-VCMPGT XMM0, XMM1
-; Result: XMM0 = [-1, 0, -1, 0] (true, false, true, false)
+; R0-R3 = [5, 3, 8, 2]
+; R4-R7 = [4, 6, 7, 2]
+VCMPGT
+; Result: R0-R3 = [-1, 0, -1, 0] (true, false, true, false)
 ```
 
 ### Vector Operations
@@ -229,10 +239,12 @@ VCMPGT XMM0, XMM1
 #### VMAX - Vector Maximum
 
 ```assembly
-VMAX                        ; elem-wise maximum (implicit XMM regs)
+VMAX                        ; maximum of a vector (implicit registers)
 ```
 
-**Description**: Stores the maximum of each pair of corresponding elements.
+**Description**: Finds the maximum element within R0-R3 and stores it in R0.
+Note: this is a horizontal reduction (single result), unlike the element-wise
+behavior of VADD/VMUL.
 
 **Format**:
 
@@ -242,11 +254,10 @@ VMAX                        ; elem-wise maximum (implicit XMM regs)
 **Example**:
 
 ```assembly
-; Find element-wise maximum
-; XMM0 = [1.0, 8.0, 3.0, 7.0]
-; XMM1 = [5.0, 2.0, 9.0, 6.0]
-VMAX XMM0, XMM1
-; Result: XMM0 = [5.0, 8.0, 9.0, 7.0]
+; Find the maximum element
+; R0-R3 = [1, 8, 3, 7]
+VMAX
+; Result: R0 = 8
 ```
 
 **Assembly Test Example**:
@@ -254,39 +265,30 @@ VMAX XMM0, XMM1
 ```assembly
 .test "vector max" {
     .description "Test finding maximum element in vector using VMAX"
-    .author "DemiEngine Team"
+    .author "Demi Team"
     .category "SIMD"
     .tag "vector", "max"
 
-    ; XMM0 = [1.0, 8.0, 3.0, 7.0]
-    LOAD_IMM XMM0_0, 1
-    LOAD_IMM XMM0_1, 8
-    LOAD_IMM XMM0_2, 3
-    LOAD_IMM XMM0_3, 7
+    ; R0-R3 = [1, 8, 3, 7]
+    LOAD_IMM R0, 1
+    LOAD_IMM R1, 8
+    LOAD_IMM R2, 3
+    LOAD_IMM R3, 7
 
-    ; XMM1 = [5.0, 2.0, 9.0, 6.0]
-    LOAD_IMM XMM1_0, 5
-    LOAD_IMM XMM1_1, 2
-    LOAD_IMM XMM1_2, 9
-    LOAD_IMM XMM1_3, 6
+    VMAX
 
-    VMAX XMM0, XMM1
-
-    ; Verify: [5.0, 8.0, 9.0, 7.0]
-    .assert_reg XMM0_0, 5
-    .assert_reg XMM0_1, 8
-    .assert_reg XMM0_2, 9
-    .assert_reg XMM0_3, 7
+    ; Verify: max(1, 8, 3, 7) = 8
+    .assert_reg R0, 8
 }
 ```
 
 #### VBROADCAST - Vector Broadcast
 
 ```assembly
-VBROADCAST <dest_xmm>, <src_reg>  ; Broadcast scalar to all elements
+VBROADCAST                  ; broadcast R0 to all elements (implicit registers)
 ```
 
-**Description**: Copies a single value to all elements of the destination vector.
+**Description**: Copies the value in R0 to all of R4-R7.
 
 **Format**:
 
@@ -298,8 +300,8 @@ VBROADCAST <dest_xmm>, <src_reg>  ; Broadcast scalar to all elements
 ```assembly
 ; Broadcast value 42 to all elements
 LOAD_IMM R0, 42
-VBROADCAST XMM0, R0
-; Result: XMM0 = [42, 42, 42, 42]
+VBROADCAST
+; Result: R4-R7 = [42, 42, 42, 42]
 ```
 
 **Assembly Test Example**:
@@ -307,21 +309,21 @@ VBROADCAST XMM0, R0
 ```assembly
 .test "vector broadcast" {
     .description "Test broadcasting scalar to vector using VBROADCAST"
-    .author "DemiEngine Team"
+    .author "Demi Team"
     .category "SIMD"
     .tag "vector", "broadcast"
 
     ; Load scalar value
     LOAD_IMM R0, 42
 
-    ; Broadcast to all XMM0 components
-    VBROADCAST XMM0, R0
+    ; Broadcast to R4-R7
+    VBROADCAST
 
     ; Verify all components are 42
-    .assert_reg XMM0_0, 42
-    .assert_reg XMM0_1, 42
-    .assert_reg XMM0_2, 42
-    .assert_reg XMM0_3, 42
+    .assert_reg R4, 42
+    .assert_reg R5, 42
+    .assert_reg R6, 42
+    .assert_reg R7, 42
 }
 ```
 
@@ -333,7 +335,7 @@ VBROADCAST XMM0, R0
 PACKB                       ; pack bytes with saturation
 ```
 
-**Description**: Packs bytes from source and destination into destination with saturation.
+**Description**: Packs bytes from R0-R3 into R4 with saturation.
 
 **Format**:
 
@@ -344,7 +346,7 @@ PACKB                       ; pack bytes with saturation
 
 ```assembly
 ; Pack bytes
-PACKB XMM0, XMM1
+PACKB
 ```
 
 **Assembly Test Example**:
@@ -352,22 +354,27 @@ PACKB XMM0, XMM1
 ```assembly
 .test "packed byte operations" {
     .description "Test packing and unpacking bytes using PACKB and UNPACKB"
-    .author "DemiEngine Team"
+    .author "Demi Team"
     .category "SIMD"
     .tag "packed", "bytes"
 
-    ; Set up source data
-    LOAD_IMM XMM0_0, 0x12345678
-    LOAD_IMM XMM1_0, 0x9ABCDEF0
+    ; Set up source data (low byte of each register)
+    LOAD_IMM R0, 0x12
+    LOAD_IMM R1, 0x34
+    LOAD_IMM R2, 0x56
+    LOAD_IMM R3, 0x78
 
-    ; Pack bytes
-    PACKB XMM0, XMM1
+    ; Pack the four low bytes into R4
+    PACKB
 
-    ; Unpack bytes
-    UNPACKB XMM2, XMM0
+    ; Unpack them back into R0-R3
+    UNPACKB
 
-    ; Verify operation
-    .assert_reg XMM2_0, 0x12345678
+    ; Verify round-trip
+    .assert_reg R0, 0x12
+    .assert_reg R1, 0x34
+    .assert_reg R2, 0x56
+    .assert_reg R3, 0x78
 }
 ```
 
@@ -377,7 +384,7 @@ PACKB XMM0, XMM1
 UNPACKB                     ; unpack bytes
 ```
 
-**Description**: Unpacks bytes from source register.
+**Description**: Unpacks bytes from R4 into R0-R3.
 
 **Format**:
 
@@ -388,7 +395,7 @@ UNPACKB                     ; unpack bytes
 
 ```assembly
 ; Unpack bytes
-UNPACKB XMM2, XMM0
+UNPACKB
 ```
 
 ## Complete SIMD Opcode List
@@ -400,7 +407,7 @@ UNPACKB XMM2, XMM0
 | 0xD4   | VADD       | Vector addition (element-wise)       |
 | 0xD5   | VMUL       | Vector multiplication (element-wise) |
 | 0xD6   | VDOT       | Vector dot product                   |
-| 0xD7   | VMAX       | Vector maximum (element-wise)        |
+| 0xD7   | VMAX       | Vector maximum (max of R0-R3 into R0) |
 | 0xD8   | VBROADCAST | Broadcast scalar to vector           |
 | 0xD9   | VCMPGT     | Vector compare greater than          |
 | 0xDA   | PACKB      | Pack bytes with saturation           |
@@ -411,21 +418,22 @@ UNPACKB XMM2, XMM0
 ### Direct Component Access
 
 ```assembly
-; Access individual XMM components
-LOAD_IMM XMM0_0, 10    ; XMM0 component 0
-LOAD_IMM XMM0_1, 20    ; XMM0 component 1
-LOAD_IMM XMM0_2, 30    ; XMM0 component 2
-LOAD_IMM XMM0_3, 40    ; XMM0 component 3
+; XMM registers are exposed as low/high 64-bit halves
+LOAD_IMM64 XMM0,      0x400000003F800000   ; XMM0 low half
+LOAD_IMM64 XMM0_HIGH, 0x4080000040400000   ; XMM0 high half
+ADDPS XMM0, XMM1                           ; SSE packed float add
 ```
+
+The custom vector instructions (VADD and friends) do not use XMM registers;
+they operate on the general-purpose R0-R7 banks as described above.
 
 ### Register Index Mapping
 
 ```
-XMM0: R96-R99     (components 0-3)
-XMM1: R100-R103   (components 0-3)
-XMM2: R104-R107   (components 0-3)
+XMM0:  50 (low half), 51 (high half)
+XMM1:  52 (low half), 53 (high half)
 ...
-XMM15: R156-R159  (components 0-3)
+XMM15: 80 (low half), 81 (high half)
 ```
 
 ## Programming Examples
@@ -436,19 +444,21 @@ XMM15: R156-R159  (components 0-3)
 ; Scale a vector by a constant
 ; vector = [1, 2, 3, 4] * 10
 
-; Load vector
-LOAD_IMM XMM0_0, 1
-LOAD_IMM XMM0_1, 2
-LOAD_IMM XMM0_2, 3
-LOAD_IMM XMM0_3, 4
+; Load vector into R0-R3
+LOAD_IMM R0, 1
+LOAD_IMM R1, 2
+LOAD_IMM R2, 3
+LOAD_IMM R3, 4
 
-; Create scaling vector
-LOAD_IMM R0, 10
-VBROADCAST XMM1, R0
+; Create scaling vector in R4-R7
+LOAD_IMM R4, 10
+LOAD_IMM R5, 10
+LOAD_IMM R6, 10
+LOAD_IMM R7, 10
 
 ; Multiply
-VMUL XMM0, XMM1
-; Result: XMM0 = [10, 20, 30, 40]
+VMUL
+; Result: R0-R3 = [10, 20, 30, 40]
 ```
 
 ### Vector Normalization (Simplified)
@@ -460,55 +470,23 @@ VMUL XMM0, XMM1
 ; 3. Broadcast reciprocal
 ; 4. Multiply vector by reciprocal
 
-; Load vector [3, 4, 0, 0]
-LOAD_IMM XMM0_0, 3
-LOAD_IMM XMM0_1, 4
-LOAD_IMM XMM0_2, 0
-LOAD_IMM XMM0_3, 0
+; Load vector [3, 4, 0, 0] into R0-R3
+LOAD_IMM R0, 3
+LOAD_IMM R1, 4
+LOAD_IMM R2, 0
+LOAD_IMM R3, 0
 
-; Copy for dot product
-MOV XMM1_0, XMM0_0
-MOV XMM1_1, XMM0_1
-MOV XMM1_2, XMM0_2
-MOV XMM1_3, XMM0_3
+; Copy into R4-R7
+LOAD_IMM R4, 3
+LOAD_IMM R5, 4
+LOAD_IMM R6, 0
+LOAD_IMM R7, 0
 
 ; Compute magnitude squared
-VDOT XMM0, XMM1
-; Result: XMM0[0] = 9 + 16 = 25
+VDOT
+; Result: R0 = 9 + 16 = 25
 
 ; (Normalization would continue with FPU sqrt and division)
-```
-
-### Matrix-Vector Multiplication (4x4 × 4)
-
-```assembly
-; Multiply 4x4 matrix by 4D vector
-; result[i] = dot(matrix_row[i], vector)
-
-; Load vector into XMM0
-LOAD_IMM XMM0_0, 1
-LOAD_IMM XMM0_1, 2
-LOAD_IMM XMM0_2, 3
-LOAD_IMM XMM0_3, 4
-
-; Process each row
-; Row 0
-LOAD_IMM XMM1_0, m00
-LOAD_IMM XMM1_1, m01
-LOAD_IMM XMM1_2, m02
-LOAD_IMM XMM1_3, m03
-VDOT XMM1, XMM0
-; XMM1[0] now contains result[0]
-
-; Row 1
-LOAD_IMM XMM2_0, m10
-LOAD_IMM XMM2_1, m11
-LOAD_IMM XMM2_2, m12
-LOAD_IMM XMM2_3, m13
-VDOT XMM2, XMM0
-; XMM2[0] now contains result[1]
-
-; (Continue for rows 2 and 3)
 ```
 
 ### Parallel Comparison
@@ -516,19 +494,21 @@ VDOT XMM2, XMM0
 ```assembly
 ; Find which elements are greater than threshold
 
-; Load data
-LOAD_IMM XMM0_0, 5
-LOAD_IMM XMM0_1, 3
-LOAD_IMM XMM0_2, 8
-LOAD_IMM XMM0_3, 2
+; Load data into R0-R3
+LOAD_IMM R0, 5
+LOAD_IMM R1, 3
+LOAD_IMM R2, 8
+LOAD_IMM R3, 2
 
-; Load threshold
-LOAD_IMM R0, 4
-VBROADCAST XMM1, R0
+; Load threshold into R4-R7
+LOAD_IMM R4, 4
+LOAD_IMM R5, 4
+LOAD_IMM R6, 4
+LOAD_IMM R7, 4
 
 ; Compare
-VCMPGT XMM0, XMM1
-; Result: XMM0 = [-1, 0, -1, 0]
+VCMPGT
+; Result: R0-R3 = [-1, 0, -1, 0]
 ; (true for elements > 4)
 ```
 
@@ -559,44 +539,46 @@ VCMPGT XMM0, XMM1
 
 ## Test Coverage
 
-DemiEngine includes comprehensive SIMD testing:
+Demi includes comprehensive SIMD testing:
 
-- 6 SIMD tests in `tests/simd.test.asm`
+- 7 SIMD tests in `tests/simd.test.asm`
+  (`./bin/demi-engine-debug -at tests/simd.test.asm`)
 - All vector operations tested
-- Component-wise operations verified
 - Dot product validated
 - Broadcasting tested
 - Packing/unpacking verified
-- 100% SIMD instruction coverage
+- SSE packed-float operations tested with bit patterns
 
 See `tests/simd.test.asm` for complete examples and test cases.
 
 ## Integration with FPU
 
-SIMD operations can be combined with FPU operations for advanced computations:
+Vector and FPU operations can be combined: compute a dot product with VDOT,
+move the result through memory, and use the FPU for further math.
 
 ```assembly
-; Compute vector magnitude using SIMD + FPU
-; magnitude = sqrt(x² + y² + z² + w²)
+; magnitude² = x² + y² = 25, then sqrt via FPU
 
-; Vector in XMM0
-LOAD_IMM XMM0_0, 3
-LOAD_IMM XMM0_1, 4
-LOAD_IMM XMM0_2, 0
-LOAD_IMM XMM0_3, 0
+; Vector in R0-R3
+LOAD_IMM R0, 3
+LOAD_IMM R1, 4
+LOAD_IMM R2, 0
+LOAD_IMM R3, 0
+
+; Copy into R4-R7
+LOAD_IMM R4, 3
+LOAD_IMM R5, 4
+LOAD_IMM R6, 0
+LOAD_IMM R7, 0
 
 ; Dot product with itself
-MOV XMM1_0, XMM0_0
-MOV XMM1_1, XMM0_1
-MOV XMM1_2, XMM0_2
-MOV XMM1_3, XMM0_3
-VDOT XMM0, XMM1
+VDOT                     ; R0 = 25
 
 ; Transfer to FPU for sqrt
-STORE XMM0_0, temp_addr
-FLD 0x01 temp_addr
+STORE R0, temp_addr
+FLD temp_addr
 FSQRT
-FST 0x01 result_addr
+FST result_addr
 ```
 
 ## Future SIMD Extensions

@@ -1,0 +1,37 @@
+// test_typed_literals.dem — accurate integer literal typing: the declared
+// annotation drives the literal's type (i64 values emit LOAD_IMM64 and
+// survive 64-bit registers), out-of-range literals are compile errors, and
+// i64 values print correctly via print_i64.
+//
+// Expected Output:
+//   a=10 b=7 c=4000000000
+//   big=3000000000
+//   big_check=7
+
+#include Console = <stdlib.io>;
+
+pub fn main() -> i32 {
+    let a: i64 = 10;
+    let b: i8 = 7;
+    let c: u32 = 4000000000;
+    let big: i64 = 3000000000;
+    Console.print("a=");
+    Console.print_int(a);
+    Console.print_i32(32);
+    Console.print("b=");
+    Console.print_int(b);
+    Console.print_i32(10);
+    Console.print("c=");
+    Console.print_i64(c);
+    Console.print_i32(10);
+    Console.print("big=");
+    Console.print_i64(big);
+    Console.print_i32(10);
+    // 64-bit values live in VM registers correctly (LOAD_IMM64); the
+    // extern-call ABI passes the low 32 bits in VM 32-bit mode — pin the
+    // stored values instead of a >32-bit sum.
+    Console.print("big_check=");
+    Console.print_int(big - 3000000000 + 7);
+    Console.print_i32(10);
+    return 0;
+}

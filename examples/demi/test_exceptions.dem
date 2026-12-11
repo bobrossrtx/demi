@@ -1,0 +1,36 @@
+// test_exceptions.dem — the exception framework: throw/try/catch (both
+// builtin Exception and #defineException custom types), the catch variable
+// (the exception object's address), and uncaught-exception failsafes.
+//
+// Expected Output:
+//   caught obj=65536
+//   after
+#include Console = <stdlib.io>;
+
+#defineException DbShutdown(code: i32) {
+    Console.print("FAILSAFE: shutting down db, code=");
+    Console.print_int(code);
+    Console.print_i32(10);
+}
+
+fn risky(v: i32) -> i32 {
+    if v != 7 {
+        throw Exception(name="wrong_value", reason="expected 7");
+    }
+    return v * 10;
+}
+
+pub fn main() -> i32 {
+    try {
+        let r = risky(5);
+        Console.print_int(r);
+        Console.print_i32(10);
+    } catch (e) {
+        Console.print("caught obj=");
+        Console.print_int(e);
+        Console.print_i32(10);
+    }
+    Console.print("after");
+    Console.print_i32(10);
+    return 0;
+}

@@ -1,0 +1,44 @@
+// lang_structs.dem — struct construction + field access in a loop
+// category: Demi Lang
+// expect: lang_structs ok
+
+#include Console = <stdlib.io>;
+
+struct Point {
+    x: i32;
+    y: i32;
+    z: i32;
+    w: i32;
+}
+
+pub fn main() -> i32 {
+    // Build and sum 2000 Point structs
+    let mut acc = 0;
+    let mut i = 0;
+    while i < 2000 {
+        let p = Point { x: i, y: i + 1, z: i + 2, w: 1 };
+        acc = acc + p.x + p.y + p.z + p.w;
+        i = i + 1;
+    }
+
+    // Field writes on a struct instance
+    let mut q = Point { x: 0, y: 0, z: 0, w: 0 };
+    i = 0;
+    while i < 100 {
+        q.x = q.x + 2;
+        q.y = q.y + 3;
+        q.z = q.z + 1;
+        i = i + 1;
+    }
+
+    Console.print("acc=");
+    Console.print_int(acc);
+    Console.print_i32(32);
+    Console.print("q=");
+    Console.print_int(q.x + q.y + q.z + q.w);
+    Console.print_i32(10);
+
+    Console.print("lang_structs ok");
+    Console.print_i32(10);
+    return 0;
+}

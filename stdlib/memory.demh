@@ -1,0 +1,53 @@
+// stdlib.memory — block memory operations and slices
+// Including <stdlib.memory> exposes every memory sub-namespace; each
+// function embeds its sub-namespace (block_*, slice_*).
+
+namespace memory {
+    // --- block ---
+    // Copy n bytes from src to dst; returns dst.
+    fn block_copy(dst: i32, src: i32, n: i32) -> i32;
+    // Fill n bytes at addr with 0.
+    fn block_zero(addr: i32, n: i32) -> void;
+    // Fill n bytes at addr with the low byte of val.
+    fn block_set(addr: i32, val: i32, n: i32) -> void;
+    // Compare n bytes: 0 equal, <0 when a<b, >0 when a>b (unsigned bytes).
+    fn block_compare(a: i32, b: i32, n: i32) -> i32;
+    // First index of byte in buf[0..n), or -1.
+    fn block_find_byte(buf: i32, n: i32, byte: i32) -> i32;
+    // Overlap-safe copy (backward when dst > src); returns dst.
+    fn block_move(dst: i32, src: i32, n: i32) -> i32;
+    // The 32-bit value stored at addr.
+    fn block_read_u32(addr: i32) -> i32;
+    // Store a 32-bit value at addr.
+    fn block_write_u32(addr: i32, val: i32) -> void;
+    // The 64-bit value at addr.
+    fn block_read_u64(addr: i32) -> i64;
+    // Store a 64-bit value at addr; returns addr.
+    fn block_write_u64(addr: i32, val: i64) -> i32;
+    // The byte at addr (zero-extended).
+    fn block_read_u8(addr: i32) -> i32;
+    // Store the low byte of val at addr.
+    fn block_write_u8(addr: i32, val: i32) -> void;
+
+    // --- slice ---
+    // Write the length header and zero the elements of a count-element
+    // slice over a pre-allocated buffer; returns the element-0 address.
+    fn slice_init(buf: i32, count: i32) -> i32;
+    // Element count of a slice.
+    fn slice_len(slice: i32) -> i32;
+    // Element i (0 when out of range).
+    fn slice_get(slice: i32, i: i32) -> i32;
+    // Store val at element i (0 ok / -1 out of range).
+    fn slice_set(slice: i32, i: i32, val: i32) -> i32;
+    // Append val when the spare capacity allows; returns the element-0
+    // address or -1 when full.
+    fn slice_push(slice: i32, val: i32, spare: i32) -> i32;
+    // Write val into elements [0, count); returns count.
+    fn slice_fill(slice: i32, val: i32, count: i32) -> i32;
+    // Reverse elements [0, count); returns count.
+    fn slice_reverse(slice: i32, count: i32) -> i32;
+    // The first index holding val in [0, count), or -1.
+    fn slice_find(slice: i32, count: i32, val: i32) -> i32;
+    // Insertion sort ascending on [0, count); returns count.
+    fn slice_sort(slice: i32, count: i32) -> i32;
+}

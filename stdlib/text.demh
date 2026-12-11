@@ -1,0 +1,49 @@
+// stdlib.text — string helpers
+// Including <stdlib.text> exposes every text sub-namespace.
+
+namespace text.str {
+    // Length of a NUL-terminated string, in bytes.
+    fn len(s: string) -> i32;
+    // Byte-wise comparison: 0 equal, <0 when a<b, >0 when a>b.
+    fn cmp(a: string, b: string) -> i32;
+    // Equality test: 1 when the strings are identical, else 0.
+    fn eq(a: string, b: string) -> i32;
+    // Copy src (including the NUL) into dst; returns dst.
+    fn copy(dst: string, src: string) -> string;
+    // Append b after a into dst (room for len(a)+len(b)+1 required);
+    // returns dst.
+    fn concat(dst: string, a: string, b: string) -> string;
+    // The i-th byte of s (0 when i is past the NUL terminator).
+    fn char_at(s: string, i: i32) -> i32;
+    // Parse a signed decimal integer; 0 when no digits are present.
+    fn to_int(s: string) -> i64;
+    // Write the signed decimal representation of n (with '-' when
+    // negative) followed by a NUL into dst; returns dst. Room for
+    // 12 bytes required.
+    fn from_int(n: i32, dst: string) -> string;
+    // Copy src with leading/trailing whitespace removed; returns dst.
+    fn trim(dst: string, src: string) -> string;
+    // 1 when needle occurs in s, else 0.
+    fn contains(s: string, needle: string) -> i32;
+    // First index of needle in s, or -1.
+    fn index_of(s: string, needle: string) -> i32;
+    // Number of non-overlapping occurrences of needle in s.
+    fn count(s: string, needle: string) -> i32;
+    // n concatenated copies of src into dst; returns dst.
+    fn repeat(dst: string, src: string, n: i32) -> string;
+    // Left-pad src with pad_char to total length; returns dst.
+    fn pad_left(dst: string, src: string, total: i32, pad_char: i32) -> string;
+    // Right-pad src with pad_char to total length; returns dst.
+    fn pad_right(dst: string, src: string, total: i32, pad_char: i32) -> string;
+    // Split s on sep (a character) into the i32 slice at dst — fields are
+    // 64-byte-stride NUL-terminated strings in the slice's element area;
+    // the slice header (at element_addr - 4) receives the field count.
+    // Returns the field count (>= 1; empty fields allowed).
+    fn split(dst: i32, s: string, sep: i32) -> i32;
+    // Join the slice's fields (64-byte stride) with sep between them
+    // into dst; returns dst.
+    fn join(dst: string, slice: i32, sep: i32) -> string;
+    // Replace each occurrence of from with to (lengths may differ);
+    // empty from copies s. Returns dst.
+    fn replace(dst: string, s: string, from: string, to: string) -> string;
+}

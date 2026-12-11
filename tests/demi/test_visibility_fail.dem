@@ -1,0 +1,12 @@
+// test_visibility_fail.dem — private access MUST fail to compile
+#include Console = <stdlib.io.console>;
+
+class Box {
+    private secret: i32;
+}
+
+pub fn main() -> i32 {
+    let b = Box { secret: 0 };
+    Console.print_int(b.secret);   // ERROR: private field
+    return 0;
+}

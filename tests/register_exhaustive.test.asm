@@ -4,7 +4,7 @@
 
 .test "load immediate to all base registers R0-R7" {
     .description "Load different values to all base registers"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM R0, 100
@@ -29,7 +29,7 @@
 
 .test "MOV between R0-R7 pairs" {
     .description "Move values between all base register pairs"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM R0, 1
@@ -51,7 +51,7 @@
 
 .test "ADD between register combinations" {
     .description "Add between various register pairs"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM R0, 10
@@ -73,7 +73,7 @@
 
 .test "load immediate to all x64 aliases" {
     .description "Load to all x64 register aliases (RAX, RBX, etc.)"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM RAX, 200
@@ -98,7 +98,7 @@
 
 .test "load immediate to all 32-bit aliases" {
     .description "Load to all 32-bit register aliases (EAX, EBX, etc.)"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM EAX, 300
@@ -123,7 +123,7 @@
 
 .test "MOV between x64 and base registers" {
     .description "Move between x64 aliases and base register names"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM R0, 42
@@ -138,7 +138,7 @@
 
 .test "register preservation across operations" {
     .description "Verify non-target registers are preserved"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM R0, 1
@@ -153,7 +153,7 @@
 
 .test "64-bit register pairs R0-R1, R2-R3, R4-R5, R6-R7" {
     .description "Load 64-bit values to registers"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM64 R0, 0x0000000100000002
@@ -169,7 +169,7 @@
 
 .test "extended registers R8-R15 basic operations" {
     .description "Use extended registers R8-R15"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM R8, 800
@@ -186,7 +186,7 @@
 
 .test "MOVEX between extended registers" {
     .description "Move between R8-R15 using MOVEX"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM R8, 100
@@ -201,7 +201,7 @@
 
 .test "ADDEX with extended registers" {
     .description "Add extended registers using ADDEX"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM R8, 100
@@ -213,7 +213,7 @@
 
 .test "SUBEX with extended registers" {
     .description "Subtract extended registers using SUBEX"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM R8, 500
@@ -225,7 +225,7 @@
 
 .test "XMM registers XMM0-XMM3 basic operations" {
     .description "Use XMM registers XMM0-XMM3"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM64 XMM0, 0x1111111111111111
@@ -243,7 +243,7 @@
 
 .test "MOVAPS between XMM registers" {
     .description "Move between XMM registers using MOVAPS"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM64 XMM0, 0xAAAAAAAAAAAAAAAA
@@ -258,7 +258,7 @@
 
 .test "all register types in same test" {
     .description "Use base, extended, and XMM registers together"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Registers"
     
     LOAD_IMM R0, 1

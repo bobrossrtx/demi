@@ -143,7 +143,21 @@ public:
     // ============================================================================
     // Core Debug Reporting Interface
     // ============================================================================
-    
+
+    /**
+     * @brief Fast check for whether DETAIL/TRACE debug output is being consumed.
+     *
+     * Hot VM loops call this BEFORE building fmt::format argument strings:
+     * report() would filter those levels whenever Config::debug is off
+     * (see should_filter_message), so skipping the format entirely avoids
+     * per-instruction formatting cost in benchmark/normal runs. CRITICAL
+     * messages bypass this check — they must always go through report().
+     * @return True when a non-critical report() would actually emit
+     */
+    bool debug_enabled() const {
+        return Config::debug && !suppress_output_;
+    }
+
     /**
      * @brief Report debug information with full context
      * @param debug Debug context structure

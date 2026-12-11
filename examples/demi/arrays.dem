@@ -1,0 +1,54 @@
+// arrays.dem — Arrays in Demi
+// Demonstrates array literals, indexed assignment/read, array.len and a
+// for-in loop. `[]` starts empty and grows on indexed writes.
+//
+// Expected Output:
+//   len = 3
+//   10 20 30
+//   sum = 60
+//   99 2 3
+
+
+#include Console = <stdlib.io>;
+
+pub fn main() -> i32 {
+    // empty array literal — grows on indexed writes
+    let mut a = [];
+
+    // append-style indexed assignment
+    a[0] = 10;
+    a[1] = 20;
+    a[2] = 30;
+
+    // length
+    Console.print("len = ");
+    Console.print_int(array.len(a));
+    Console.print_i32(10);  // newline
+
+    // read elements back with the index operator
+    for let v in a {
+        Console.print_int(v);
+        Console.print_i32(32);  // space
+    }
+    Console.print_i32(10);  // newline
+
+    // sum all elements: 10+20+30 = 60
+    let mut total = 0;
+    for let v in a {
+        total = total + v;
+    }
+    Console.print("sum = ");
+    Console.print_int(total);
+    Console.print_i32(10);  // newline
+
+    // pre-filled array literal + indexed write into an existing slot
+    let b = [1, 2, 3];
+    b[0] = 99;
+    for let v in b {
+        Console.print_int(v);
+        Console.print_i32(32);  // space
+    }
+    Console.print_i32(10);  // newline
+
+    return 0;
+}

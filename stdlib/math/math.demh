@@ -1,0 +1,33 @@
+// numeric/math.demh — module stdlib.numeric.math
+// Implemented in stdlib/src/math.asm, exported by libdemi_stdlib.so.
+
+namespace math {
+    // Absolute value.
+    fn abs(n: i32) -> i32;
+    // The smaller of a and b.
+    fn min(a: i32, b: i32) -> i32;
+    // The larger of a and b.
+    fn max(a: i32, b: i32) -> i32;
+    // x clamped into [lo, hi].
+    fn clamp(x: i32, lo: i32, hi: i32) -> i32;
+    // base raised to exp (exp >= 0; 0^0 = 1).
+    fn pow(base: i32, exp: i32) -> i64;
+    // 1 when n is even, else 0.
+    fn is_even(n: i32) -> i32;
+    // 1 when n is odd, else 0.
+    fn is_odd(n: i32) -> i32;
+    // Number of decimal digits of n (0 → 1; sign ignored).
+    fn digit_count(n: i32) -> i32;
+    // A pseudo-random integer in [lo, hi] (inclusive).
+    fn random_range(lo: i32, hi: i32) -> i32;
+    // floor(sqrt(n)) for n >= 0; negative n returns 0.
+    fn sqrt_i(n: i32) -> i32;
+    // gcd(|a|, |b|); gcd(x, 0) = |x|.
+    fn gcd(a: i32, b: i32) -> i32;
+    // |a*b| / gcd(a, b); 0 when either is 0.
+    fn lcm(a: i32, b: i32) -> i32;
+    // Seed the library's LCG (shared state). Returns 0.
+    fn srand(seed: i32) -> i32;
+    // The next LCG value (the same recurrence as the VM's SYS_RANDOM).
+    fn rand() -> i32;
+}

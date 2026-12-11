@@ -1,4 +1,4 @@
-# DemiEngine SIMD vs Real SIMD Comparison
+# Demi SIMD vs Real SIMD Comparison
 
 ## What Our SIMD Implementation CAN Do ✅
 

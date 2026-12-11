@@ -1,0 +1,118 @@
+// gfx_studio.dem — Phase 8 demo: images, fonts, console on a window
+//
+// Loads a TGA image, verifies a pixel, saves it back, then renders a
+// 2x-scaled view of the image plus console text into a 160x120
+// framebuffer and presents it in a window. Headless-safe: the image
+// round-trip runs before the window opens, and the window block is
+// skipped when gfx.open returns -1 (no X11 display).
+//
+// Expected Output (console, any environment):
+//   info: 0
+//   w=8 h=6 bpp=3
+//   load: 0
+//   px(0,0)=16711680
+//   save: 0
+//   con: cx=1 cy=0
+//
+// With an X11 display a 160x120 window opens showing the scaled
+// image and text; it closes when the window is dismissed.
+
+#include Gfx = <stdlib.gfx>;
+#include Console = <stdlib.io>;
+#include Mem = <stdlib.memory>;
+
+pub fn main() -> i32 {
+    // ---- image round trip (works everywhere) ----
+    let info = sys.alloc(12);
+    let rc = Gfx.info_tga("/tmp/opencode/test8x6.tga", info);
+    Console.print("info: ");
+    Console.print_int(rc);
+    Console.println("");
+    let iw = Mem.block_read_u32(info);
+    let ih = Mem.block_read_u32(info + 4);
+    let ibpp = Mem.block_read_u32(info + 8);
+    Console.print("w=");
+    Console.print_int(iw);
+    Console.print(" h=");
+    Console.print_int(ih);
+    Console.print(" bpp=");
+    Console.print_int(ibpp);
+    Console.println("");
+
+    let filebuf = sys.alloc(4096);
+    let img = sys.alloc(iw * ih * 4);
+    let ist = sys.alloc(80 + iw * ih * 4);
+    Gfx.state_init(ist, img, iw, ih);
+    let rc2 = Gfx.load_tga(ist, "/tmp/opencode/test8x6.tga", filebuf, info);
+    Console.print("load: ");
+    Console.print_int(rc2);
+    Console.println("");
+    Console.print("px(0,0)=");
+    Console.print_int(Gfx.px_get(ist, 0, 0));
+    Console.println("");
+    let rc3 = Gfx.save_tga(ist, "/tmp/opencode/out8x6.tga");
+    Console.print("save: ");
+    Console.print_int(rc3);
+    Console.println("");
+
+    // ---- console text ----
+    Gfx.con_init(ist);
+    Gfx.con_putc(ist, 65);
+    Console.print("con: cx=");
+    Console.print_int(Mem.block_read_u32(ist + 64));
+    Console.print(" cy=");
+    Console.print_int(Mem.block_read_u32(ist + 68));
+    Console.println("");
+
+    // ---- window: scaled view + caption (X11 only) ----
+    let W = 160;
+    let H = 120;
+    let st = sys.alloc(80 + W * H * 4);
+    let fb = st + 80;
+    Gfx.state_init(st, fb, W, H);
+    Gfx.clear(st);
+
+    // blit the 8x6 image at 2x: 2x2 fb pixels per image pixel
+    let mut y = 0;
+    while y < ih {
+        let mut x = 0;
+        while x < iw {
+            let c = Gfx.px_get(ist, x, y);
+            if c >= 0 {
+                Gfx.px(st, x * 2, y * 2, c);
+                Gfx.px(st, x * 2 + 1, y * 2, c);
+                Gfx.px(st, x * 2, y * 2 + 1, c);
+                Gfx.px(st, x * 2 + 1, y * 2 + 1, c);
+            }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+
+    // caption under the image
+    Gfx.set_fg(st, 0xFFFFFF);
+    Gfx.font_str(st, 8, 32, "TGA round trip");
+    Gfx.set_fg(st, 128);
+    Gfx.hline(st, 8, 44, 144);
+
+    // console text rows: render 'Demi' through the console grid
+    Gfx.con_init(st);
+    Gfx.con_putc(st, 68);   // D
+    Gfx.con_putc(st, 101);  // e
+    Gfx.con_putc(st, 109);  // m
+    Gfx.con_putc(st, 105);  // i
+
+    if gfx.open(W, H) != -1 {
+        gfx.present(fb, W, H);
+        let ev = gfx.poll();
+        // Run until the window is closed (poll 1); keys keep it running.
+        while ev != 1 {
+            ev = gfx.poll();
+        }
+        gfx.close();
+        Console.println("window closed");
+    } else {
+        Console.println("no window (headless or native build)");
+    }
+    return 0;
+}

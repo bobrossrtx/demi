@@ -90,9 +90,9 @@ if [[ -f ${CONFIG_FILE} ]]; then
 		local feature=$1
 		local name=$2
 		if grep -q "#define ${feature} 1" "${CONFIG_FILE}"; then
-			echo -e "  ${GREEN}✓${NC${ $na}me"
+			echo -e "  ${GREEN}✓${NC} ${name}"
 		else
-			echo -e "  ${YELLOW}✗${NC${ $na}me"
+			echo -e "  ${YELLOW}✗${NC} ${name}"
 		fi
 	}
 

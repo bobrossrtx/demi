@@ -128,6 +128,10 @@ extern FusionEngine g_fusion_engine;
 
 // Convenience function for integration
 inline bool try_instruction_fusion(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+    static const bool fusion_off = getenv("DEMI_NO_FUSION") != nullptr;
+    if (fusion_off) {
+        return false;
+    }
     return g_fusion_engine.try_fuse_and_execute(cpu, program, running);
 }
 

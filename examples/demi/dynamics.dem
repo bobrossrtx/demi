@@ -1,0 +1,56 @@
+// dynamics.dem — [dynamic] / [override] function attributes
+// Demonstrates overridable function bases, override chains, and bare-name
+// resolution of uniquely-declared dotted functions.
+//
+// Expected Output:
+//   base fallback: 9
+//   overridden: 9
+//   chained: 16
+//
+// Overrides resolve statically: every call sees the LAST [override]'s
+// implementation. The first two calls print 9 (7+2) — the x*2 override is
+// itself overridden before any code runs.
+#include Console = <stdlib.io>;
+
+namespace fmt {
+    [dynamic]
+    pub fn wrap(x: i32) -> i32 {
+        return x;   // replaceable default
+    }
+}
+
+namespace demo {
+    pub fn show(x: i32) {
+        Console.print_int(fmt.wrap(x));
+        Console.print_i32(10);
+    }
+}
+
+// An [override] replaces the [dynamic] base's body.
+namespace fmt {
+    [override]
+    pub fn wrap(x: i32) -> i32 {
+        return x * 2;
+    }
+}
+
+// A second [override] chains: the last one wins.
+namespace fmt {
+    [override]
+    pub fn wrap(x: i32) -> i32 {
+        return x + 2;
+    }
+}
+
+pub fn main() -> i32 {
+    // The LAST [override] in the module wins — all three calls below see it.
+    Console.print("base fallback: ");
+    demo.show(7);
+
+    Console.print("overridden: ");
+    demo.show(7);
+
+    Console.print("chained: ");
+    demo.show(14);
+    return 0;
+}

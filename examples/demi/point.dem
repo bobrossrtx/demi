@@ -1,0 +1,17 @@
+// point.dem — Struct creation and field access
+// Prints p.x + p.y = 30
+
+#include Console = <stdlib.io>;
+
+struct Point {
+    x: i32;
+    y: i32;
+}
+
+pub fn main() -> i32 {
+    let p = Point { x: 10, y: 20 };
+    let sum = p.x + p.y;
+    Console.print_int(sum);
+    Console.print_i32(10);  // newline
+    return 0;
+}

@@ -1,6 +1,6 @@
 # CPU Core System
 
-**File:** `src/vhardware/cpu.hpp` and `src/vhardware/cpu.cpp`  
+**File:** `src/engine/cpu.hpp` and `src/engine/cpu.cpp`  
 **Purpose:** Virtual CPU implementation with full instruction set architecture
 
 ## Overview
@@ -20,12 +20,17 @@ enum class CPUMode : uint8_t {
 
 ### Register System
 
-- **Standard Registers:** R0-R7 (32-bit general purpose)
+- **Standard Registers:** R0-R7, aliased to x86 names (R0=EAX/RAX, R1=ECX/RCX,
+  R2=EDX/RDX, R3=EBX/RBX, R4=RSP, R5=RBP, R6=ESI, R7=EDI)
 - **Extended Registers:** R8-R49 (additional computational registers)
-- **Special Registers:**
-  - Stack Pointer (SP)
-  - Program Counter (PC)
-  - Flags Register (FLAGS)
+- **XMM Registers:** XMM0-XMM15, stored as low/high 64-bit pairs (enum 50-81)
+- **FPU Stack:** ST0-ST7 (enum 82-97)
+- **Special Registers:** Stack Pointer (SP), Program Counter (PC),
+  Flags Register (FLAGS)
+
+The full enum (`Register::REGISTER_COUNT` in `src/engine/cpu_registers.hpp`)
+defines 138 registers. Registers hold 64-bit values; 32-bit legacy views are
+kept in sync (`sync_legacy_registers`).
 
 ### Flags Architecture
 
@@ -92,51 +97,52 @@ struct CPUFlags {
 
 ### CPU Class
 
+The real class lives in `src/engine/cpu.hpp` (1,000+ lines); the excerpt below
+shows the shape, not the full interface:
+
 ```cpp
 class CPU {
 public:
-    CPU();
-    ~CPU();
+    explicit CPU(size_t memory_size = 0);
 
     // Core execution
     void run(const std::vector<uint8_t>& program);
-    void step();
+    void execute(const std::vector<uint8_t>& program, uint32_t entry = 0,
+                 size_t max_steps = 0);
     bool is_running() const;
     void halt();
 
-    // Register access
-    uint32_t get_register(uint8_t reg) const;
-    void set_register(uint8_t reg, uint32_t value);
+    // Register access (64-bit values; 32-bit legacy views synced)
+    uint64_t get_register_64(Register reg) const;
+    void set_register_64(Register reg, uint64_t value);
+    uint32_t get_register(Register reg) const;
+    void set_register(Register reg, uint32_t value);
 
-    // Memory management
-    uint8_t read_memory(uint32_t address) const;
-    void write_memory(uint32_t address, uint8_t value);
+    // Memory
+    std::vector<uint8_t>& get_memory();
+    bool validate_memory_write(uint64_t addr, size_t size) const;
 
-    // Debugging support
-    std::string get_state_string() const;
-    void dump_registers() const;
-    void dump_memory(uint32_t start, uint32_t length) const;
-
-    // Device integration
-    void attach_device_manager(DeviceManager* dm);
+    // Devices / sandbox / syscalls
+    void set_sandbox_environment(SyscallDispatcher*, VirtualFileSystem*);
+    // ... plus interrupt controller, fusion engine, syscall and hook wiring
 
 private:
-    std::unique_ptr<Register[]> registers;
+    std::vector<RegisterValue> registers_;   // REGISTER_COUNT (138) entries
     std::vector<uint8_t> memory;
-    CPUFlags flags;
-    uint32_t pc;           // Program counter
-    uint32_t sp;           // Stack pointer
-    bool running;
-    DeviceManager* device_manager;
+    // pc/sp/fp, flags, interrupt controller, syscall/vfs state, ...
 };
 ```
 
+Memory is 1 MB by default (`DEMI_DEFAULT_MEMORY_SIZE`), expandable to 4 GB
+(`DEMI_MAX_MEMORY_SIZE`) via `--memory` or the `.memory` directive.
+
 ## Memory Architecture
 
-- **Total Memory:** 1MB (0x00000 - 0xFFFFF)
+- **Total Memory:** 1 MB default (0x00000 - 0xFFFFF), up to 4 GB via `--memory`
 - **Stack:** Grows downward from high memory
+- **Heap:** VM heap starts at 0x10000 (used by the Demi language runtime)
 - **Program:** Loaded starting at address 0x00000
-- **Device I/O:** Memory-mapped device access
+- **Device I/O:** Port-mapped via the device manager (not memory-mapped)
 
 ## Instruction Encoding
 
@@ -186,9 +192,9 @@ The CPU integrates with the device manager to provide:
 
 ### Debug Integration
 
-- Real-time state monitoring
-- Breakpoint support (via GUI)
-- Instruction tracing
+- Real-time state monitoring (`print_state` per instruction in debug mode)
+- Interactive step debugger (`--debug-step`)
+- Instruction tracing (`--debug-verbose` / `--debug-level trace`)
 
 ### Performance Features
 
@@ -201,14 +207,11 @@ The CPU integrates with the device manager to provide:
 ### Basic Execution
 
 ```cpp
-CPU cpu;
-DeviceManager devices;
-cpu.attach_device_manager(&devices);
+CPU cpu(1024 * 1024);   // 1 MB
 
 std::vector<uint8_t> program = {
-    0x01, 0x00, 42,     // LOAD_IMM R0, 42
-    0x02, 0x00, 0x01,   // ADD R0, R1
-    0xFF                // HALT
+    0x01, 0x00, 42, 0, 0, 0,  // LOAD_IMM R0, 42 (6-byte encoding)
+    0xFF                      // HALT
 };
 
 cpu.run(program);
@@ -218,13 +221,10 @@ cpu.run(program);
 
 ```cpp
 // Check register values
-uint32_t value = cpu.get_register(0);
+uint32_t value = cpu.get_register(Register::R0);
 
 // Examine memory
-uint8_t byte = cpu.read_memory(0x100);
-
-// Debug output
-std::cout << cpu.get_state_string() << std::endl;
+uint8_t byte = cpu.get_memory()[0x100];
 ```
 
-The CPU system forms the computational heart of DemiEngine, providing a full-featured virtual processor suitable for educational use, embedded simulation, and assembly language learning.
+The CPU system forms the computational heart of Demi, providing a full-featured virtual processor suitable for educational use, embedded simulation, and assembly language learning.

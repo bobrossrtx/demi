@@ -23,7 +23,7 @@ void handle_FSTP(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     double value = cpu.fpu_pop();
     
     // Mode-aware address size
-    size_t addr_size = cpu.get_address_size();
+    constexpr size_t addr_size = 4;  // encoded address width: imm32, mode-invariant (G2)
     
     switch (operand_type) {
         case 0x00: {

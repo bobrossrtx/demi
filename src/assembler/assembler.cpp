@@ -1,12 +1,19 @@
 #include <iostream>
 #include <ios>
 #include <iomanip>
+#include <sstream>
 #include <string>
+#include <map>
+#include <fstream>
 #include <vector>
+#include <iostream>
 #include <cstdint>
 #include <cstddef>
 #include <cstring>
+#include <algorithm>
+#include <numeric>
 #include "assembler.hpp"
+#include "lowering.hpp"
 #include "opcodes.hpp"
 #include "../engine/safe_memcpy.hpp"
 #include "../debug/error_handler.hpp"
@@ -17,10 +24,34 @@
 namespace Assembler {
 uint32_t AssemblerEngine::db_next_addr = 0x100;
 
-AssemblerEngine::AssemblerEngine() : current_address(0) {
-    init_opcode_table();
-    init_register_table();
-    init_encoder_map();
+// Shared static tables: identical for every engine instance, built once per
+// process. The constructor binds references into this struct, removing ~500
+// map inserts per AssemblerEngine construction — previously 33% of the whole
+// assembly-test profile because an engine is built per test.
+struct AssemblerEngine::AssemblerStaticTables {
+    std::unordered_map<std::string, uint8_t> mnemonic_to_opcode;
+    std::unordered_map<std::string, uint8_t> register_to_number;
+    std::unordered_map<std::string, uint8_t> register_sizes;
+    std::unordered_map<std::string, AssemblerEngine::EncoderFunc> encoder_map_;
+
+    AssemblerStaticTables() {
+        AssemblerEngine::init_opcode_table(mnemonic_to_opcode);
+        AssemblerEngine::init_register_table(register_to_number, register_sizes);
+        AssemblerEngine::init_encoder_map(encoder_map_);
+    }
+};
+
+const AssemblerEngine::AssemblerStaticTables& AssemblerEngine::get_static_tables() {
+    static const AssemblerStaticTables tables;
+    return tables;
+}
+
+AssemblerEngine::AssemblerEngine()
+    : current_address(0),
+      mnemonic_to_opcode(get_static_tables().mnemonic_to_opcode),
+      register_to_number(get_static_tables().register_to_number),
+      register_sizes(get_static_tables().register_sizes),
+      encoder_map_(get_static_tables().encoder_map_) {
 }
 
 AssemblerEngine::~AssemblerEngine() {
@@ -28,7 +59,7 @@ AssemblerEngine::~AssemblerEngine() {
     forward_refs.clear();
 }
 
-void AssemblerEngine::init_opcode_table() {
+void AssemblerEngine::init_opcode_table(std::unordered_map<std::string, uint8_t>& mnemonic_to_opcode) {
     // Map mnemonics to opcodes based on DemiEngine CPU instruction set
     mnemonic_to_opcode["NOP"] = static_cast<uint8_t>(Opcode::NOP);
     mnemonic_to_opcode["LOAD_IMM"] = static_cast<uint8_t>(Opcode::LOAD_IMM);
@@ -38,6 +69,9 @@ void AssemblerEngine::init_opcode_table() {
     mnemonic_to_opcode["JMP"] = static_cast<uint8_t>(Opcode::JMP);
     mnemonic_to_opcode["LOAD"] = static_cast<uint8_t>(Opcode::LOAD);
     mnemonic_to_opcode["LOADR"] = static_cast<uint8_t>(Opcode::LOADR);
+    mnemonic_to_opcode["NOP"] = static_cast<uint8_t>(Opcode::NOP);
+    mnemonic_to_opcode["SUB"] = static_cast<uint8_t>(Opcode::SUB);
+    mnemonic_to_opcode["LOAD"] = static_cast<uint8_t>(Opcode::LOAD);
     mnemonic_to_opcode["STORER"] = static_cast<uint8_t>(Opcode::STORER);
     mnemonic_to_opcode["STORE"] = static_cast<uint8_t>(Opcode::STORE);
     mnemonic_to_opcode["PUSH"] = static_cast<uint8_t>(Opcode::PUSH);
@@ -196,10 +230,112 @@ void AssemblerEngine::init_opcode_table() {
     mnemonic_to_opcode["PACKB"] = 0xDA;
     mnemonic_to_opcode["UNPACKB"] = 0xDB;
 
+    // High-priority missing x86-equivalent opcodes (0x44-0x49)
+    mnemonic_to_opcode["ADC"] = static_cast<uint8_t>(Opcode::ADC);
+    mnemonic_to_opcode["SBB"] = static_cast<uint8_t>(Opcode::SBB);
+    mnemonic_to_opcode["IMUL"] = static_cast<uint8_t>(Opcode::IMUL);
+    mnemonic_to_opcode["IDIV"] = static_cast<uint8_t>(Opcode::IDIV);
+    mnemonic_to_opcode["SAL"] = static_cast<uint8_t>(Opcode::SAL);
+    mnemonic_to_opcode["SAR"] = static_cast<uint8_t>(Opcode::SAR);
+
+    // Medium-priority x86-equivalent opcodes (0x4A-0x4F, 0x74-0x7D)
+    mnemonic_to_opcode["CLC"] = static_cast<uint8_t>(Opcode::CLC);
+    mnemonic_to_opcode["STC"] = static_cast<uint8_t>(Opcode::STC);
+    mnemonic_to_opcode["CMC"] = static_cast<uint8_t>(Opcode::CMC);
+    mnemonic_to_opcode["CLD"] = static_cast<uint8_t>(Opcode::CLD);
+    mnemonic_to_opcode["STD"] = static_cast<uint8_t>(Opcode::STD);
+    mnemonic_to_opcode["LAHF"] = static_cast<uint8_t>(Opcode::LAHF);
+    mnemonic_to_opcode["SAHF"] = static_cast<uint8_t>(Opcode::SAHF);
+    mnemonic_to_opcode["CBW"] = static_cast<uint8_t>(Opcode::CBW);
+    mnemonic_to_opcode["CWDE"] = static_cast<uint8_t>(Opcode::CWDE);
+    mnemonic_to_opcode["CWD"] = static_cast<uint8_t>(Opcode::CWD);
+    mnemonic_to_opcode["CDQ"] = static_cast<uint8_t>(Opcode::CDQ);
+    mnemonic_to_opcode["ROL"] = static_cast<uint8_t>(Opcode::ROL);
+    mnemonic_to_opcode["ROR"] = static_cast<uint8_t>(Opcode::ROR);
+    mnemonic_to_opcode["LOOP"] = static_cast<uint8_t>(Opcode::LOOP);
+    mnemonic_to_opcode["LOOPE"] = static_cast<uint8_t>(Opcode::LOOPE);
+    mnemonic_to_opcode["LOOPNE"] = static_cast<uint8_t>(Opcode::LOOPNE);
+    mnemonic_to_opcode["RCL"] = static_cast<uint8_t>(Opcode::RCL);
+    mnemonic_to_opcode["RCR"] = static_cast<uint8_t>(Opcode::RCR);
+    mnemonic_to_opcode["SETZ"] = static_cast<uint8_t>(Opcode::SETZ);
+    mnemonic_to_opcode["SETE"] = static_cast<uint8_t>(Opcode::SETZ);
+    mnemonic_to_opcode["SETNZ"] = static_cast<uint8_t>(Opcode::SETNZ);
+    mnemonic_to_opcode["SETNE"] = static_cast<uint8_t>(Opcode::SETNZ);
+    mnemonic_to_opcode["SETC"] = static_cast<uint8_t>(Opcode::SETC);
+    mnemonic_to_opcode["SETB"] = static_cast<uint8_t>(Opcode::SETC);
+    mnemonic_to_opcode["SETNAE"] = static_cast<uint8_t>(Opcode::SETC);
+    mnemonic_to_opcode["SETNC"] = static_cast<uint8_t>(Opcode::SETNC);
+    mnemonic_to_opcode["SETNB"] = static_cast<uint8_t>(Opcode::SETNC);
+    mnemonic_to_opcode["SETAE"] = static_cast<uint8_t>(Opcode::SETNC);
+    mnemonic_to_opcode["SETO"] = static_cast<uint8_t>(Opcode::SETO);
+    mnemonic_to_opcode["SETNO"] = static_cast<uint8_t>(Opcode::SETNO);
+    mnemonic_to_opcode["SETS"] = static_cast<uint8_t>(Opcode::SETS);
+    mnemonic_to_opcode["SETNS"] = static_cast<uint8_t>(Opcode::SETNS);
+    mnemonic_to_opcode["SETG"] = static_cast<uint8_t>(Opcode::SETG);
+    mnemonic_to_opcode["SETNLE"] = static_cast<uint8_t>(Opcode::SETG);
+    mnemonic_to_opcode["SETGE"] = static_cast<uint8_t>(Opcode::SETGE);
+    mnemonic_to_opcode["SETNL"] = static_cast<uint8_t>(Opcode::SETGE);
+    mnemonic_to_opcode["SETL"] = static_cast<uint8_t>(Opcode::SETL);
+    mnemonic_to_opcode["SETNGE"] = static_cast<uint8_t>(Opcode::SETL);
+    mnemonic_to_opcode["SETLE"] = static_cast<uint8_t>(Opcode::SETLE);
+    mnemonic_to_opcode["SETNG"] = static_cast<uint8_t>(Opcode::SETLE);
+    mnemonic_to_opcode["XCHG"] = static_cast<uint8_t>(Opcode::XCHG);
+    mnemonic_to_opcode["BSWAP"] = static_cast<uint8_t>(Opcode::BSWAP);
+    mnemonic_to_opcode["MOVSX"] = static_cast<uint8_t>(Opcode::MOVSX);
+    mnemonic_to_opcode["MOVZX"] = static_cast<uint8_t>(Opcode::MOVZX);
+    mnemonic_to_opcode["MOVSB"] = static_cast<uint8_t>(Opcode::MOVSB);
+    mnemonic_to_opcode["MOVSW"] = static_cast<uint8_t>(Opcode::MOVSW);
+    mnemonic_to_opcode["MOVSD"] = static_cast<uint8_t>(Opcode::MOVSD);
+    mnemonic_to_opcode["STOSB"] = static_cast<uint8_t>(Opcode::STOSB);
+    mnemonic_to_opcode["STOSW"] = static_cast<uint8_t>(Opcode::STOSW);
+    mnemonic_to_opcode["STOSD"] = static_cast<uint8_t>(Opcode::STOSD);
+    mnemonic_to_opcode["LODSB"] = static_cast<uint8_t>(Opcode::LODSB);
+    mnemonic_to_opcode["LODSW"] = static_cast<uint8_t>(Opcode::LODSW);
+    mnemonic_to_opcode["LODSD"] = static_cast<uint8_t>(Opcode::LODSD);
+    mnemonic_to_opcode["BT"] = static_cast<uint8_t>(Opcode::BT);
+    mnemonic_to_opcode["BTS"] = static_cast<uint8_t>(Opcode::BTS);
+    mnemonic_to_opcode["BTR"] = static_cast<uint8_t>(Opcode::BTR);
+    mnemonic_to_opcode["BTC"] = static_cast<uint8_t>(Opcode::BTC);
+    mnemonic_to_opcode["CMPXCHG"] = static_cast<uint8_t>(Opcode::CMPXCHG);
+    mnemonic_to_opcode["XADD"] = static_cast<uint8_t>(Opcode::XADD);
+    mnemonic_to_opcode["CPUID"] = static_cast<uint8_t>(Opcode::CPUID);
+    mnemonic_to_opcode["RDTSC"] = static_cast<uint8_t>(Opcode::RDTSC);
+    mnemonic_to_opcode["SYSCALL"] = static_cast<uint8_t>(Opcode::SYSCALL);
+    mnemonic_to_opcode["SYSENTER"] = static_cast<uint8_t>(Opcode::SYSENTER);
+    mnemonic_to_opcode["ENTER"] = static_cast<uint8_t>(Opcode::ENTER);
+    mnemonic_to_opcode["REP"] = static_cast<uint8_t>(Opcode::REP);
+    mnemonic_to_opcode["CMOVO"] = static_cast<uint8_t>(Opcode::CMOVO);
+    mnemonic_to_opcode["CMOVNO"] = static_cast<uint8_t>(Opcode::CMOVNO);
+    mnemonic_to_opcode["CMOVC"] = static_cast<uint8_t>(Opcode::CMOVC);
+    mnemonic_to_opcode["CMOVB"] = static_cast<uint8_t>(Opcode::CMOVC);
+    mnemonic_to_opcode["CMOVNAE"] = static_cast<uint8_t>(Opcode::CMOVC);
+    mnemonic_to_opcode["CMOVNC"] = static_cast<uint8_t>(Opcode::CMOVNC);
+    mnemonic_to_opcode["CMOVNB"] = static_cast<uint8_t>(Opcode::CMOVNC);
+    mnemonic_to_opcode["CMOVAE"] = static_cast<uint8_t>(Opcode::CMOVNC);
+    mnemonic_to_opcode["CMOVZ"] = static_cast<uint8_t>(Opcode::CMOVZ);
+    mnemonic_to_opcode["CMOVE"] = static_cast<uint8_t>(Opcode::CMOVZ);
+    mnemonic_to_opcode["CMOVNZ"] = static_cast<uint8_t>(Opcode::CMOVNZ);
+    mnemonic_to_opcode["CMOVNE"] = static_cast<uint8_t>(Opcode::CMOVNZ);
+    mnemonic_to_opcode["CMOVS"] = static_cast<uint8_t>(Opcode::CMOVS);
+    mnemonic_to_opcode["CMOVNS"] = static_cast<uint8_t>(Opcode::CMOVNS);
+    mnemonic_to_opcode["CMOVG"] = static_cast<uint8_t>(Opcode::CMOVG);
+    mnemonic_to_opcode["CMOVNLE"] = static_cast<uint8_t>(Opcode::CMOVG);
+    mnemonic_to_opcode["CMOVGE"] = static_cast<uint8_t>(Opcode::CMOVGE);
+    mnemonic_to_opcode["CMOVNL"] = static_cast<uint8_t>(Opcode::CMOVGE);
+    mnemonic_to_opcode["CMOVL"] = static_cast<uint8_t>(Opcode::CMOVL);
+    mnemonic_to_opcode["CMOVNGE"] = static_cast<uint8_t>(Opcode::CMOVL);
+    mnemonic_to_opcode["CMOVLE"] = static_cast<uint8_t>(Opcode::CMOVLE);
+    mnemonic_to_opcode["CMOVNG"] = static_cast<uint8_t>(Opcode::CMOVLE);
+    mnemonic_to_opcode["CMOVA"] = static_cast<uint8_t>(Opcode::CMOVA);
+    mnemonic_to_opcode["CMOVNBE"] = static_cast<uint8_t>(Opcode::CMOVA);
+    mnemonic_to_opcode["CMOVBE"] = static_cast<uint8_t>(Opcode::CMOVBE);
+    mnemonic_to_opcode["CMOVNA"] = static_cast<uint8_t>(Opcode::CMOVBE);
+
     // SSE/SIMD ops already mapped above via Opcode enum (lines 130-161)
 }
 
-void AssemblerEngine::init_register_table() {
+void AssemblerEngine::init_register_table(std::unordered_map<std::string, uint8_t>& register_to_number,
+                                          std::unordered_map<std::string, uint8_t>& register_sizes) {
     // Legacy register names (R0-R7)
     for (int i = 0; i < 8; ++i) {
         register_to_number["R" + std::to_string(i)] = i;
@@ -260,7 +396,7 @@ void AssemblerEngine::init_register_table() {
     }
 }
 
-void AssemblerEngine::init_encoder_map() {
+void AssemblerEngine::init_encoder_map(std::unordered_map<std::string, EncoderFunc>& encoder_map_) {
     encoder_map_["DEBUG"] = &AssemblerEngine::enc_debug;
     encoder_map_["LOAD_IMM"] = &AssemblerEngine::enc_load_imm;
     encoder_map_["LOAD_IMM64"] = &AssemblerEngine::enc_load_imm64;
@@ -278,6 +414,10 @@ void AssemblerEngine::init_encoder_map() {
     encoder_map_["AND"] = &AssemblerEngine::enc_alu_2reg;
     encoder_map_["OR"] = &AssemblerEngine::enc_alu_2reg;
     encoder_map_["XOR"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["ADC"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["SBB"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["IMUL"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["IDIV"] = &AssemblerEngine::enc_alu_2reg;
     encoder_map_["ADD64"] = &AssemblerEngine::enc_alu_2reg;
     encoder_map_["SUB64"] = &AssemblerEngine::enc_alu_2reg;
     encoder_map_["CMP64"] = &AssemblerEngine::enc_alu_2reg;
@@ -285,15 +425,14 @@ void AssemblerEngine::init_encoder_map() {
     encoder_map_["ADDEX"] = &AssemblerEngine::enc_alu_2reg;
     encoder_map_["SUBEX"] = &AssemblerEngine::enc_alu_2reg;
     encoder_map_["CMPEX"] = &AssemblerEngine::enc_alu_2reg;
-
     encoder_map_["MUL64"] = &AssemblerEngine::enc_alu_3reg;
     encoder_map_["DIV64"] = &AssemblerEngine::enc_alu_3reg;
     encoder_map_["AND64"] = &AssemblerEngine::enc_alu_3reg;
     encoder_map_["OR64"] = &AssemblerEngine::enc_alu_3reg;
     encoder_map_["XOR64"] = &AssemblerEngine::enc_alu_3reg;
     encoder_map_["MOD64"] = &AssemblerEngine::enc_alu_3reg;
-    encoder_map_["MULEX"] = &AssemblerEngine::enc_alu_3reg;
-    encoder_map_["DIVEX"] = &AssemblerEngine::enc_alu_3reg;
+    encoder_map_["MULEX"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["DIVEX"] = &AssemblerEngine::enc_alu_2reg;
 
     encoder_map_["MODE32"] = &AssemblerEngine::enc_mode;
     encoder_map_["MODE64"] = &AssemblerEngine::enc_mode;
@@ -317,6 +456,8 @@ void AssemblerEngine::init_encoder_map() {
 
     encoder_map_["PUSH"] = &AssemblerEngine::enc_single_reg;
     encoder_map_["POP"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["PUSHEX"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["POPEX"] = &AssemblerEngine::enc_single_reg;
     encoder_map_["INC"] = &AssemblerEngine::enc_single_reg;
     encoder_map_["DEC"] = &AssemblerEngine::enc_single_reg;
     encoder_map_["NOT"] = &AssemblerEngine::enc_single_reg;
@@ -349,6 +490,107 @@ void AssemblerEngine::init_encoder_map() {
     encoder_map_["SHR"] = &AssemblerEngine::enc_shift;
     encoder_map_["SHL64"] = &AssemblerEngine::enc_shift;
     encoder_map_["SHR64"] = &AssemblerEngine::enc_shift;
+    encoder_map_["SAL"] = &AssemblerEngine::enc_shift;
+    encoder_map_["SAR"] = &AssemblerEngine::enc_shift;
+
+    // Flag operations — no operands (1 byte)
+    encoder_map_["CLC"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["STC"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["CMC"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["CLD"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["STD"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["LAHF"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["SAHF"] = &AssemblerEngine::enc_no_operands;
+
+    // Sign extension — no operands (1 byte)
+    encoder_map_["CBW"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["CWDE"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["CWD"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["CDQ"] = &AssemblerEngine::enc_no_operands;
+
+    // Rotates — same as shift (reg, imm)
+    encoder_map_["ROL"] = &AssemblerEngine::enc_shift;
+    encoder_map_["ROR"] = &AssemblerEngine::enc_shift;
+    encoder_map_["RCL"] = &AssemblerEngine::enc_shift;
+    encoder_map_["RCR"] = &AssemblerEngine::enc_shift;
+    encoder_map_["SETZ"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETE"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETNZ"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETNE"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETC"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETB"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETNAE"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETNC"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETNB"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETAE"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETO"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETNO"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETS"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETNS"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETG"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETNLE"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETGE"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETNL"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETL"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETNGE"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETLE"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["SETNG"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["XCHG"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["BSWAP"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["MOVSX"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["MOVZX"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["MOVSB"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["MOVSW"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["MOVSD"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["STOSB"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["STOSW"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["STOSD"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["LODSB"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["LODSW"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["LODSD"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["BT"] = &AssemblerEngine::enc_shift;
+    encoder_map_["BTS"] = &AssemblerEngine::enc_shift;
+    encoder_map_["BTR"] = &AssemblerEngine::enc_shift;
+    encoder_map_["BTC"] = &AssemblerEngine::enc_shift;
+    encoder_map_["CMPXCHG"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["XADD"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CPUID"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["RDTSC"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["SYSCALL"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["SYSENTER"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["ENTER"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["REP"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["CMOVO"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVNO"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVC"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVB"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVNAE"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVNC"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVNB"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVAE"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVZ"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVE"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVNZ"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVNE"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVS"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVNS"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVG"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVNLE"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVGE"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVNL"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVL"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVNGE"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVLE"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVNG"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVA"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVNBE"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVBE"] = &AssemblerEngine::enc_alu_2reg;
+    encoder_map_["CMOVNA"] = &AssemblerEngine::enc_alu_2reg;
+
+    // Counter loops — jump-like (label/address)
+    encoder_map_["LOOP"] = &AssemblerEngine::enc_jump;
+    encoder_map_["LOOPE"] = &AssemblerEngine::enc_jump;
+    encoder_map_["LOOPNE"] = &AssemblerEngine::enc_jump;
 
     encoder_map_["FLD"] = &AssemblerEngine::enc_fpu_ldst;
     encoder_map_["FST"] = &AssemblerEngine::enc_fpu_ldst;
@@ -403,12 +645,15 @@ void AssemblerEngine::init_encoder_map() {
     encoder_map_["PUSH_FLAG"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["POP_FLAG"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FINIT"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["FCLEX"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FABS"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FCHS"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FSQRT"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FSIN"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FCOS"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FTAN"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["FCOMPP"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["FUCOMPP"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FEXP"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FLN"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FLG2"] = &AssemblerEngine::enc_no_operands;
@@ -436,27 +681,36 @@ std::vector<uint8_t> AssemblerEngine::assemble(const Program& program) {
     symbol_table.clear();
     forward_refs.clear();
     bytecode.clear();
+
+    try {
+        [[maybe_unused]] IRProgram lowered_program = lower_program(program);
+    } catch (const std::exception& ex) {
+        add_error(std::string("Failed to lower assembler program: ") + ex.what());
+        return {};
+    }
+
     // Do not reset current_address; let directives set it as needed
 
-    // Two-pass assembly
-    db_next_addr = 0x100; // Only reset once here
+    // Two-pass assembly with error recovery: collect all errors before stopping
+    db_next_addr = 0x100;
     first_pass(program);
-    if (has_errors()) return {};
-
-    // Do NOT reset db_next_addr in second_pass or first_pass
     second_pass(program);
-    if (has_errors()) return {};
+    if (!has_errors()) {
+        resolve_forward_references();
+    }
 
-    resolve_forward_references();
-    if (has_errors()) return {};
+    // Report error count and return empty bytecode on any error
+    if (has_errors()) {
+        std::cerr << "Assembly failed with " << errors.size() << " error(s)" << std::endl;
+        return {};
+    }
 
     return bytecode;
 }
 
 void AssemblerEngine::first_pass(const Program& program) {
-    current_address = 0;
-    use_simple_db_format = false; // Reset flag
-    
+    current_address = base_address_;
+
     // Detect DB format: count DB instructions and check for .org
     size_t db_count = 0;
     bool has_org = false;
@@ -557,18 +811,32 @@ void AssemblerEngine::first_pass(const Program& program) {
             } else if (directive.name == ".equ") {
                 handle_equ_directive(directive.arguments);
                 // .equ doesn't change current_address
-            } else if (directive.name == ".dw") {
+            } else if (directive.name == ".dw" || directive.name == ".word") {
                 current_address += directive.arguments.size() * 2;
                 if (current_address > highest_address) highest_address = current_address;
-            } else if (directive.name == ".dd") {
+            } else if (directive.name == ".dd" || directive.name == ".long") {
                 current_address += directive.arguments.size() * 4;
                 if (current_address > highest_address) highest_address = current_address;
+            } else if (directive.name == ".dq" || directive.name == ".quad") {
+                current_address += directive.arguments.size() * 8;
+                if (current_address > highest_address) highest_address = current_address;
+            } else if (directive.name == ".byte") {
+                // Byte list: each non-string operand is one byte.
+                current_address += static_cast<uint32_t>(std::count_if(
+                    directive.arguments.begin(), directive.arguments.end(),
+                    [](const auto& arg) {
+                        return dynamic_cast<const StringLiteralExpression*>(arg.get()) == nullptr;
+                    }));
+                if (current_address > highest_address) highest_address = current_address;
             } else if (directive.name == ".string") {
-                for (const auto& arg : directive.arguments) {
-                    if (auto str_lit = dynamic_cast<const StringLiteralExpression*>(arg.get())) {
-                        current_address += str_lit->value.length() + 1;
-                    }
-                }
+                current_address += static_cast<uint32_t>(std::accumulate(
+                    directive.arguments.begin(), directive.arguments.end(), size_t{0},
+                    [](size_t sum, const auto& arg) {
+                        if (auto str_lit = dynamic_cast<const StringLiteralExpression*>(arg.get())) {
+                            return sum + str_lit->value.length() + 1;
+                        }
+                        return sum;
+                    }));
                 if (current_address > highest_address) highest_address = current_address;
             } else if (directive.name == ".align") {
                 if (directive.arguments.size() == 1) {
@@ -591,22 +859,66 @@ void AssemblerEngine::first_pass(const Program& program) {
                         if (current_address > highest_address) highest_address = current_address;
                     }
                 }
+            } else if (directive.name == ".skip" || directive.name == ".space") {
+                // First pass: account the reserved bytes so labels after a
+                // .skip resolve past the fill region. (The second pass emits
+                // the fill bytes via handle_skip_directive.)
+                if (!directive.arguments.empty()) {
+                    bool is_symbol;
+                    std::string symbol_name;
+                    int64_t bytes_to_reserve = evaluate_expression(*directive.arguments[0], is_symbol, symbol_name);
+                    if (!is_symbol && bytes_to_reserve >= 0) {
+                        current_address += static_cast<uint32_t>(bytes_to_reserve);
+                        if (current_address > highest_address) highest_address = current_address;
+                    }
+                }
+            } else if (directive.name == ".fill") {
+                // First pass: .fill count, size[, value] occupies count*size
+                // bytes (second pass emits them via handle_fill_directive).
+                // Without this, labels after a .fill resolve into the fill
+                // data and _start can point at fill bytes.
+                if (directive.arguments.size() >= 2) {
+                    bool is_symbol;
+                    std::string symbol_name;
+                    int64_t count = evaluate_expression(*directive.arguments[0], is_symbol, symbol_name);
+                    int64_t size = evaluate_expression(*directive.arguments[1], is_symbol, symbol_name);
+                    if (!is_symbol && count >= 0 && size >= 0) {
+                        current_address += static_cast<uint32_t>(count * size);
+                        if (current_address > highest_address) highest_address = current_address;
+                    }
+                }
+            } else if (directive.name == ".p2align") {
+                // First pass: advance to the 2^power boundary so labels after
+                // a .p2align resolve past the padding (second pass emits the
+                // padding via handle_p2align_directive).
+                if (!directive.arguments.empty()) {
+                    bool is_symbol;
+                    std::string symbol_name;
+                    int64_t power = evaluate_expression(*directive.arguments[0], is_symbol, symbol_name);
+                    if (!is_symbol && power >= 0 && power <= 31) {
+                        uint64_t align = 1ULL << power;
+                        uint64_t mask = align - 1;
+                        uint64_t aligned = (static_cast<uint64_t>(current_address) + mask) & ~mask;
+                        current_address = static_cast<uint32_t>(aligned);
+                        if (current_address > highest_address) highest_address = current_address;
+                    }
+                }
             } else if (directive.name == ".data") {
                 handle_data_section();
             } else if (directive.name == ".text") {
                 // Calculate .data section size before switching to .text
                 if (current_section == ".data" && has_explicit_sections) {
-                    data_section_size = current_address - data_section_base;
+                    data_section_size = current_address - data_region_start;
                 }
                 handle_text_section();
             }
         }
     }
-    
+
     // Calculate final section sizes
     if (has_explicit_sections) {
         if (current_section == ".data") {
-            data_section_size = current_address - data_section_base;
+            data_section_size = current_address - data_region_start;
         } else if (current_section == ".text") {
             text_section_size = current_address - text_section_base;
         }
@@ -618,10 +930,9 @@ void AssemblerEngine::first_pass(const Program& program) {
 }
 
 void Assembler::AssemblerEngine::second_pass(const Assembler::Program& program) {
-    current_address = 0;
+    current_address = base_address_;
     bytecode.clear();
     entry_address = 0;
-    std::string last_label_name; // Track the most recent label for DB assignment
 
     bool first_instruction_address_set = false;
     uint32_t first_instruction_address = 0;
@@ -646,9 +957,7 @@ void Assembler::AssemblerEngine::second_pass(const Assembler::Program& program) 
                 instruction.mnemonic, current_address, bytecode.size());
             if (instruction.mnemonic != "DB") {
                 // Pad bytecode to current_address before emitting
-                while (bytecode.size() < current_address) {
-                    bytecode.push_back(0);
-                }
+                if (!pad_to_address(current_address)) return;
                 // Track first instruction address for fallback
                 if (!first_instruction_address_set) {
                     first_instruction_address = bytecode.size();
@@ -713,10 +1022,14 @@ void Assembler::AssemblerEngine::process_directive(const Assembler::Directive& d
     } else if (directive.name == ".equ") {
         // EQU is already processed in first_pass, skip it here
         return;
-    } else if (directive.name == ".dw") {
+    } else if (directive.name == ".dw" || directive.name == ".word") {
         handle_dw_directive(directive.arguments);
-    } else if (directive.name == ".dd") {
+    } else if (directive.name == ".dd" || directive.name == ".long") {
         handle_dd_directive(directive.arguments);
+    } else if (directive.name == ".dq" || directive.name == ".quad") {
+        handle_dq_directive(directive.arguments);
+    } else if (directive.name == ".byte") {
+        handle_db_directive(directive.arguments);
     } else if (directive.name == ".string") {
         handle_string_directive(directive.arguments);
     } else if (directive.name == ".align") {
@@ -739,12 +1052,30 @@ void Assembler::AssemblerEngine::process_directive(const Assembler::Directive& d
     Logging::DebugHandler::instance().report(Logging::DebugCategory::ASM_DIRECTIVE, "Processing .org directive", Logging::DebugLevel::DETAIL);
         handle_org_directive(directive.arguments);
     DEBUG_INFO(Logging::DebugCategory::ASM_DIRECTIVE, "After .org directive, current_address: 0x{:04X}", current_address);
+    } else if (directive.name == ".skip" || directive.name == ".space") {
+        handle_skip_directive(directive.arguments);
+    } else if (directive.name == ".fill") {
+        handle_fill_directive(directive.arguments);
+    } else if (directive.name == ".p2align") {
+        handle_p2align_directive(directive.arguments);
+    } else if (directive.name == ".previous") {
+        handle_previous_directive(directive.arguments);
+    } else if (directive.name == ".struct") {
+        handle_struct_directive(directive.arguments);
+    } else if (directive.name == ".endstruct") {
+        handle_endstruct_directive(directive.arguments);
+    } else if (directive.name == ".irp" || directive.name == ".irpc") {
+        // Handled by preprocessor — nothing to do at assembler level
     } else {
         add_error("Unknown directive: " + directive.name, directive.line, directive.column);
     }
 }
 
 void Assembler::AssemblerEngine::process_instruction(const Assembler::Instruction& instruction) {
+    // Record source line for DWARF debug info
+    if (instruction.line > 0) {
+        bytecode_line_map.push_back({bytecode.size(), static_cast<uint32_t>(instruction.line)});
+    }
     encode_instruction(instruction);
 }
 
@@ -755,7 +1086,7 @@ void Assembler::AssemblerEngine::encode_instruction(const Assembler::Instruction
     bool use_64bit = false;
     for (const auto& operand : instruction.operands) {
         if (auto reg_expr = dynamic_cast<const Assembler::RegisterExpression*>(operand.get())) {
-            if (register_sizes[reg_expr->name] == 64) {
+            if (register_sizes.at(reg_expr->name) == 64) {
                 use_64bit = true;
                 break;
             }
@@ -784,9 +1115,7 @@ void Assembler::AssemblerEngine::encode_instruction(const Assembler::Instruction
     }
 
     // Pad bytecode to current_address before emitting instruction
-    while (bytecode.size() < current_address) {
-        bytecode.push_back(0);
-    }
+    if (!pad_to_address(current_address)) return;
     Logging::DebugHandler::instance().report(Logging::DebugCategory::ASM_ENCODING, fmt::format("Emitting instruction '{}' at address: 0x{:04X}", mnemonic, current_address), Logging::DebugLevel::DETAIL);
     
     // Handle DB pseudo-instruction (no opcode emission, just raw bytes)
@@ -892,19 +1221,10 @@ void Assembler::AssemblerEngine::encode_instruction(const Assembler::Instruction
         uint8_t temp_reg;
         if (Config::architecture == Architecture::X64) {
             // In x64 mode, prefer R15 (extended register, rarely used)
-            // If R15 is already the dest_reg, find the closest unused extended register
+            // If R15 is already the dest_reg, use R14 (an extended register
+            // that can never equal the dest here by this branch's guard)
             if (dest_reg == 15) {
-                // Try R14, R13, R12, R11, R10, R9, R8, avoiding RSP(4) and RBP(5)
-                for (uint8_t reg = 14; reg >= 8; reg--) {
-                    if (reg != dest_reg) {
-                        temp_reg = reg;
-                        break;
-                    }
-                }
-                // If somehow all extended registers are used (unlikely), fallback to RDX
-                if (dest_reg == 15 && temp_reg == 15) {
-                    temp_reg = 2;  // RDX
-                }
+                temp_reg = 14;
             } else {
                 temp_reg = 15;  // R15 - default choice for x64
             }
@@ -912,17 +1232,15 @@ void Assembler::AssemblerEngine::encode_instruction(const Assembler::Instruction
             // In x86 mode, only registers 0-7 are available (RAX-RDI)
             // Must avoid RSP(4) and RBP(5), and prefer not clobbering dest_reg
             // Strategy: prefer RDX(2), then RAX(0), then RCX(1), then RBX(3)
+            static constexpr uint8_t kPreferredTemps[] = {2, 0, 1, 3, 6, 7};  // RDX, RAX, RCX, RBX, RSI, RDI
             const uint8_t rsp_reg = 4;
             const uint8_t rbp_reg = 5;
-            const uint8_t preferred_temps[] = {2, 0, 1, 3, 6, 7};  // RDX, RAX, RCX, RBX, RSI, RDI
-            
-            temp_reg = 2;  // Default to RDX
-            for (uint8_t candidate : preferred_temps) {
-                if (candidate != dest_reg && candidate != rsp_reg && candidate != rbp_reg) {
-                    temp_reg = candidate;
-                    break;
-                }
-            }
+
+            const uint8_t* chosen = std::find_if(std::begin(kPreferredTemps), std::end(kPreferredTemps),
+                [&](uint8_t candidate) {
+                    return candidate != dest_reg && candidate != rsp_reg && candidate != rbp_reg;
+                });
+            temp_reg = (chosen != std::end(kPreferredTemps)) ? *chosen : 2;
         }
         
         // Evaluate the immediate value
@@ -930,13 +1248,27 @@ void Assembler::AssemblerEngine::encode_instruction(const Assembler::Instruction
         std::string symbol_name;
         int64_t imm_value = evaluate_expression(*instruction.operands[1], is_symbol, symbol_name);
         
-        // Emit LOAD_IMM temp_reg, immediate
-        emit_byte(static_cast<uint8_t>(Opcode::LOAD_IMM));
-        emit_byte(temp_reg);
-        if (is_symbol) {
-            emit_forward_ref(symbol_name, 4);
+        // Emit LOAD_IMM temp_reg, immediate. The width must match
+        // get_instruction_size()'s accounting for this instruction (13
+        // bytes for CMP64+imm): in x64 mode that means a 10-byte
+        // LOAD_IMM64, otherwise the label cursor desyncs between the
+        // passes and every following label resolves 4 bytes early.
+        if (mnemonic == "CMP64" || mnemonic == "CMPEX") {
+            emit_byte(static_cast<uint8_t>(Opcode::LOAD_IMM64));
+            emit_byte(temp_reg);
+            if (is_symbol) {
+                emit_forward_ref(symbol_name, 8);
+            } else {
+                emit_qword(static_cast<uint64_t>(imm_value));
+            }
         } else {
-            emit_dword(static_cast<uint32_t>(imm_value));
+            emit_byte(static_cast<uint8_t>(Opcode::LOAD_IMM));
+            emit_byte(temp_reg);
+            if (is_symbol) {
+                emit_forward_ref(symbol_name, 4);
+            } else {
+                emit_dword(static_cast<uint32_t>(imm_value));
+            }
         }
         
         // Emit CMP dest_reg, temp_reg
@@ -972,7 +1304,7 @@ void Assembler::AssemblerEngine::enc_debug(const Instruction& instr, uint8_t opc
          if (instr.operands.size() < 2) { add_error("DEBUG PRINT requires a second operand", instr.line, instr.column); return; }
          if (auto str_expr = dynamic_cast<const StringLiteralExpression*>(instr.operands[1].get())) {
              emit_byte(1); std::string s = str_expr->value;
-             if (s.length() > 255) s = s.substr(0, 255);
+             if (s.length() > 255) s.resize(255);
              emit_byte(static_cast<uint8_t>(s.length()));
              for (char c : s) emit_byte(c);
          } else if (auto reg_expr = dynamic_cast<const RegisterExpression*>(instr.operands[1].get())) {
@@ -1006,14 +1338,14 @@ void Assembler::AssemblerEngine::enc_debug(const Instruction& instr, uint8_t opc
     } else if (sub_opcode == 9) {
          if (instr.operands.size() < 2) { add_error("DEBUG CHECKPOINT requires label", instr.line, instr.column); return; }
          if (auto str_expr = dynamic_cast<const StringLiteralExpression*>(instr.operands[1].get())) {
-             std::string s = str_expr->value; if (s.length() > 255) s = s.substr(0, 255);
+             std::string s = str_expr->value; if (s.length() > 255) s.resize(255);
              emit_byte(static_cast<uint8_t>(s.length())); for (char c : s) emit_byte(c);
          } else { add_error("DEBUG CHECKPOINT label must be string", instr.line, instr.column); }
     } else if (sub_opcode == 10) {
          if (instr.operands.size() < 3) { add_error("DEBUG LOG requires level and message", instr.line, instr.column); return; }
          int64_t level = evaluate_expression(*instr.operands[1], is_symbol, symbol_name); emit_byte(static_cast<uint8_t>(level));
          if (auto str_expr = dynamic_cast<const StringLiteralExpression*>(instr.operands[2].get())) {
-             std::string s = str_expr->value; if (s.length() > 255) s = s.substr(0, 255);
+             std::string s = str_expr->value; if (s.length() > 255) s.resize(255);
              emit_byte(static_cast<uint8_t>(s.length())); for (char c : s) emit_byte(c);
          } else { add_error("DEBUG LOG message must be string", instr.line, instr.column); }
     } else if (sub_opcode == 11) {
@@ -1039,17 +1371,14 @@ void Assembler::AssemblerEngine::enc_load_imm(const Instruction& instr, uint8_t 
     else { add_error("First operand must be a register", instr.line, instr.column); return; }
     bool is_symbol; std::string symbol_name;
     int64_t value = evaluate_expression(*instr.operands[1], is_symbol, symbol_name);
-    bool is_32bit_reg = (register_sizes.find(reg_name) != register_sizes.end() && register_sizes[reg_name] == 32);
-    size_t imm_size = is_32bit_reg ? 4 : 1;
-    if (is_symbol) { emit_forward_ref(symbol_name, imm_size); }
+    // LOAD_IMM is decoded as opcode + reg + imm32 (6 bytes) by the VM, so
+    // every form emits the full 4-byte immediate regardless of the
+    // register's declared width -- narrower widths simply ignore the upper
+    // bytes. The former imm8 form (3 bytes) was unreadable by the VM.
+    if (is_symbol) { emit_forward_ref(symbol_name, 4); }
     else {
-        if (imm_size == 1) {
-            if (value < 0 || value > 255) { add_error("LOAD_IMM immediate value " + std::to_string(value) + " out of range for 8-bit register (must be 0-255)", instr.line, instr.column); return; }
-            emit_byte(static_cast<uint8_t>(value));
-        } else {
-            if (value < 0 || value > 0xFFFFFFFF) { add_error("LOAD_IMM immediate value " + std::to_string(value) + " out of range for 32-bit register (must be 0-4294967295)", instr.line, instr.column); return; }
-            emit_dword(static_cast<uint32_t>(value));
-        }
+        if (value < 0 || value > 0xFFFFFFFF) { add_error("LOAD_IMM immediate value " + std::to_string(value) + " out of range for 32-bit immediate (must be 0-4294967295)", instr.line, instr.column); return; }
+        emit_dword(static_cast<uint32_t>(value));
     }
 }
 
@@ -1064,7 +1393,7 @@ void Assembler::AssemblerEngine::enc_load_imm64(const Instruction& instr, uint8_
     else { for (int i = 0; i < 8; ++i) { emit_byte(static_cast<uint8_t>((value >> (8 * i)) & 0xFF)); } }
 }
 
-void Assembler::AssemblerEngine::enc_mov(const Instruction& instr, uint8_t opcode) {
+void Assembler::AssemblerEngine::enc_mov(const Instruction& instr, [[maybe_unused]] uint8_t opcode) {
     if (instr.operands.size() != 2) { add_error(instr.mnemonic + " requires 2 operands", instr.line, instr.column); return; }
     auto dst = instr.operands[0].get();
     auto src = instr.operands[1].get();
@@ -1079,26 +1408,31 @@ void Assembler::AssemblerEngine::enc_mov(const Instruction& instr, uint8_t opcod
                 emit_byte(static_cast<uint8_t>(Opcode::MOVEX)); emit_byte(dst_reg_num); emit_byte(src_reg_num); return;
             }
             if (is_extended || src_extended) { emit_byte(static_cast<uint8_t>(Opcode::MOVEX)); }
-            else if (register_sizes[dst_reg->name] == 64 || register_sizes[src_reg->name] == 64) { emit_byte(static_cast<uint8_t>(Opcode::MOV64)); }
+            else if (register_sizes.at(dst_reg->name) == 64 || register_sizes.at(src_reg->name) == 64) { emit_byte(static_cast<uint8_t>(Opcode::MOV64)); }
             else { emit_byte(static_cast<uint8_t>(Opcode::MOV)); }
             emit_byte(dst_reg_num); emit_byte(src_reg_num);
         } else if (dynamic_cast<const ImmediateExpression*>(src) || dynamic_cast<const IdentifierExpression*>(src)) {
-            int reg_size = register_sizes[dst_reg->name];
+            int reg_size = register_sizes.at(dst_reg->name);
             if (reg_size >= 32) {
                 emit_byte(static_cast<uint8_t>(Opcode::LOAD_IMM64)); emit_byte(dst_reg_num);
                 bool is_symbol; std::string symbol_name;
                 int64_t val = evaluate_expression(*src, is_symbol, symbol_name);
-                if (is_symbol) emit_forward_ref(symbol_name, 8);
+                if (is_symbol) {
+                    add_warning(WarningCategory::ForwardRef, "forward reference to symbol '" + symbol_name + "'", instr.line, instr.column);
+                    emit_forward_ref(symbol_name, 8);
+                }
                 else for(int i=0; i<8; ++i) emit_byte((uint8_t)((val >> (i*8)) & 0xFF));
             } else {
+                // Sub-32-bit register names still get the full 6-byte
+                // LOAD_IMM form: the VM reads opcode + reg + imm32.
                 emit_byte(static_cast<uint8_t>(Opcode::LOAD_IMM)); emit_byte(dst_reg_num);
                 bool is_symbol; std::string symbol_name;
                 int64_t val = evaluate_expression(*src, is_symbol, symbol_name);
-                if (is_symbol) emit_forward_ref(symbol_name, 1);
-                else emit_byte((uint8_t)val);
+                if (is_symbol) emit_forward_ref(symbol_name, 4);
+                else emit_dword(static_cast<uint32_t>(val));
             }
         } else if (auto mem_expr = dynamic_cast<const MemoryReferenceExpression*>(src)) {
-            if (dynamic_cast<const RegisterExpression*>(mem_expr->base.get())) {
+            if (is_simple_register_indirect(*mem_expr)) {
                 emit_byte(static_cast<uint8_t>(Opcode::LOADR)); emit_byte(dst_reg_num);
                 auto base_reg = static_cast<const RegisterExpression*>(mem_expr->base.get());
                 emit_byte(get_register_number(base_reg->name));
@@ -1106,8 +1440,12 @@ void Assembler::AssemblerEngine::enc_mov(const Instruction& instr, uint8_t opcod
                 if (is_extended) emit_byte(static_cast<uint8_t>(Opcode::LOADEX));
                 else emit_byte(static_cast<uint8_t>(Opcode::LOAD));
                 emit_byte(dst_reg_num);
-                bool is_symbol; std::string symbol_name;
-                int64_t val = evaluate_expression(*mem_expr->base, is_symbol, symbol_name);
+                bool is_symbol = false; std::string symbol_name;
+                int64_t val = 0;
+                if (!resolve_memory_operand_address(*mem_expr, val, is_symbol, symbol_name)) {
+                    add_error("Unsupported memory operand for MOV source", instr.line, instr.column);
+                    return;
+                }
                 if (is_extended) {
                     if (is_symbol) emit_forward_ref(symbol_name, 8);
                     else for(int i=0; i<8; ++i) emit_byte((uint8_t)((val >> (i*8)) & 0xFF));
@@ -1121,7 +1459,7 @@ void Assembler::AssemblerEngine::enc_mov(const Instruction& instr, uint8_t opcod
          if (auto src_reg = dynamic_cast<const RegisterExpression*>(src)) {
              uint8_t src_reg_num = get_register_number(src_reg->name);
              bool is_extended = (src_reg_num >= 8 && src_reg_num <= 15);
-             if (dynamic_cast<const RegisterExpression*>(dst_mem->base.get())) {
+             if (is_simple_register_indirect(*dst_mem)) {
                  emit_byte(static_cast<uint8_t>(Opcode::STORER)); emit_byte(src_reg_num);
                  auto base_reg = static_cast<const RegisterExpression*>(dst_mem->base.get());
                  emit_byte(get_register_number(base_reg->name));
@@ -1129,8 +1467,12 @@ void Assembler::AssemblerEngine::enc_mov(const Instruction& instr, uint8_t opcod
                  if (is_extended) emit_byte(static_cast<uint8_t>(Opcode::STOREX));
                  else emit_byte(static_cast<uint8_t>(Opcode::STORE));
                  emit_byte(src_reg_num);
-                 bool is_symbol; std::string symbol_name;
-                 int64_t val = evaluate_expression(*dst_mem->base, is_symbol, symbol_name);
+                 bool is_symbol = false; std::string symbol_name;
+                 int64_t val = 0;
+                 if (!resolve_memory_operand_address(*dst_mem, val, is_symbol, symbol_name)) {
+                     add_error("Unsupported memory operand for MOV destination", instr.line, instr.column);
+                     return;
+                 }
                  if (is_extended) {
                      if (is_symbol) emit_forward_ref(symbol_name, 8);
                      else for(int i=0; i<8; ++i) emit_byte((uint8_t)((val >> (i*8)) & 0xFF));
@@ -1265,8 +1607,16 @@ void Assembler::AssemblerEngine::enc_load_store(const Instruction& instr, uint8_
         if (auto reg_expr = dynamic_cast<const RegisterExpression*>(second_operand.get())) emit_byte(get_register_number(reg_expr->name));
         else { add_error("Second operand must be a register for " + instr.mnemonic, instr.line, instr.column); return; }
     } else {
-        bool is_symbol; std::string symbol_name;
-        int64_t addr_value = evaluate_expression(*second_operand, is_symbol, symbol_name);
+        bool is_symbol = false; std::string symbol_name;
+        int64_t addr_value = 0;
+        if (auto mem_expr = dynamic_cast<const MemoryReferenceExpression*>(second_operand.get())) {
+            if (!resolve_memory_operand_address(*mem_expr, addr_value, is_symbol, symbol_name)) {
+                add_error("Unsupported memory operand for " + instr.mnemonic, instr.line, instr.column);
+                return;
+            }
+        } else {
+            addr_value = evaluate_expression(*second_operand, is_symbol, symbol_name);
+        }
         if (is_symbol) emit_forward_ref(symbol_name, 4);
         else emit_dword(static_cast<uint32_t>(addr_value));
     }
@@ -1437,18 +1787,43 @@ int64_t Assembler::AssemblerEngine::evaluate_expression(const Assembler::Express
         
         case Assembler::ASTNodeType::MEMORY_REF: {
             const auto& mem = static_cast<const Assembler::MemoryReferenceExpression&>(expr);
-            // Recursively evaluate the base expression inside the memory reference
-            if (mem.offset) {
-                // Handle [base + offset] later if needed
-                add_error("Memory reference with offset not yet supported");
+            int64_t address = 0;
+            if (!resolve_memory_operand_address(mem, address, is_symbol_ref, symbol_name)) {
+                add_error("Unsupported memory reference form", expr.line, expr.column);
                 return 0;
             }
-            return evaluate_expression(*mem.base, is_symbol_ref, symbol_name);
+            return address;
         }
 
         case Assembler::ASTNodeType::REGISTER: {
             const auto& reg = static_cast<const Assembler::RegisterExpression&>(expr);
             return get_register_number(reg.name);
+        }
+
+        case Assembler::ASTNodeType::EXPRESSION: {
+            // Binary expression: label + 4, etc.
+            const auto& binary = static_cast<const Assembler::BinaryExpression&>(expr);
+            bool left_sym, right_sym;
+            std::string left_name, right_name;
+            int64_t left_val = evaluate_expression(*binary.left, left_sym, left_name);
+            int64_t right_val = evaluate_expression(*binary.right, right_sym, right_name);
+
+            // If either side is a symbol, pass through the symbol info
+            if (left_sym) {
+                is_symbol_ref = true;
+                symbol_name = left_name;
+            } else if (right_sym) {
+                is_symbol_ref = true;
+                symbol_name = right_name;
+            }
+
+            switch (binary.op) {
+                case '+': return left_val + right_val;
+                case '-': return left_val - right_val;
+                case '*': return left_val * right_val;
+                case '/': return right_val != 0 ? left_val / right_val : 0;
+                default: add_error("Unknown binary operator"); return 0;
+            }
         }
 
         default:
@@ -1474,7 +1849,47 @@ uint8_t Assembler::AssemblerEngine::get_opcode(const std::string& mnemonic) {
     return 0xFF; // Invalid opcode
 }
 
+// ASM-001/003: shared padding chokepoint. Every .org/.space/.bss/.fill pad
+// loop funnels through here; the 256MB cap makes multi-GB reservations fail
+// fast instead of hanging the assembler in a multi-GB push_back loop.
+bool Assembler::AssemblerEngine::pad_to_address(uint32_t target) {
+    static constexpr size_t kMaxImageSize = 256ULL * 1024 * 1024;
+    if (target > kMaxImageSize) {
+        add_error("Output image exceeds maximum size (256MB). "
+                  "Caused by large .org/.space/.bss/.fill reservations or excessive program size.");
+        return false;
+    }
+    while (bytecode.size() < target) {
+        bytecode.push_back(0);
+    }
+    return true;
+}
+
 void Assembler::AssemblerEngine::emit_byte(uint8_t byte) {
+    // Keep the bytecode stream in sync with the logical address cursor:
+    // after .org/.bss/.skip gaps, current_address can be ahead of the bytes
+    // emitted so far. Padding here guarantees data directives (DB/.byte/
+    // .dw/.dd/...) land exactly at their label's first-pass address instead
+    // of at the raw stream end.
+    if (current_address > bytecode.size()) {
+        pad_to_address(current_address);
+    }
+    if (current_address < bytecode.size()) {
+        // Backwards placement (.data .org below code): write at the address
+        // instead of appending. Existing nonzero bytes mean the data would
+        // overwrite code — refuse rather than corrupt.
+        uint8_t& slot = bytecode[current_address];
+        if (slot != 0x00) {
+            std::stringstream ss;
+            ss << "Data at 0x" << std::hex << std::uppercase << current_address
+               << " overlaps already-emitted code/data";
+            add_error(ss.str());
+            return;
+        }
+        slot = byte;
+        current_address++;
+        return;
+    }
     bytecode.push_back(byte);
     current_address++;
 }
@@ -1514,16 +1929,108 @@ void Assembler::AssemblerEngine::emit_forward_ref(const std::string& symbol, siz
 
 bool Assembler::AssemblerEngine::is_bracket_register_syntax(const Assembler::Expression* operand) {
     if (auto mem_expr = dynamic_cast<const Assembler::MemoryReferenceExpression*>(operand)) {
-        if (dynamic_cast<const Assembler::RegisterExpression*>(mem_expr->base.get())) {
+        if (dynamic_cast<const Assembler::RegisterExpression*>(mem_expr->base.get()) &&
+            !mem_expr->offset && !mem_expr->index && !mem_expr->displacement && !mem_expr->symbol) {
             return true;
         }
     }
     return false;
 }
 
+bool Assembler::AssemblerEngine::is_simple_register_indirect(const MemoryReferenceExpression& mem) const {
+    return dynamic_cast<const RegisterExpression*>(mem.base.get()) != nullptr &&
+           !mem.offset && !mem.index && !mem.displacement && !mem.symbol;
+}
+
+bool Assembler::AssemblerEngine::resolve_memory_operand_address(const MemoryReferenceExpression& mem, int64_t& address, bool& is_symbol_ref, std::string& symbol_name) {
+    address = 0;
+    is_symbol_ref = false;
+    symbol_name.clear();
+
+    if (is_simple_register_indirect(mem)) {
+        return false;
+    }
+
+    if (mem.index) {
+        add_error("Indexed memory operands are not supported by the current backend", mem.line, mem.column);
+        return false;
+    }
+
+    if (dynamic_cast<const RegisterExpression*>(mem.base.get()) != nullptr) {
+        add_error("Register-relative memory operands with displacement are not supported by the current backend", mem.line, mem.column);
+        return false;
+    }
+
+    // The parser records [dval] as base=dval AND symbol=dval (a mirror copy,
+    // see parse's `symbol = make_unique<IdentifierExpression>(ident->name)`
+    // alongside base). Accumulating both would add the symbol address twice,
+    // so remember which identifier came from the base and skip its mirror.
+    std::string base_symbol_name;
+    if (auto base_ident = dynamic_cast<const IdentifierExpression*>(mem.base.get())) {
+        base_symbol_name = base_ident->name;
+    }
+
+    auto accumulate_term = [&](const Expression* term) -> bool {
+        if (!term) {
+            return true;
+        }
+
+        if (auto imm = dynamic_cast<const ImmediateExpression*>(term)) {
+            address += imm->value;
+            return true;
+        }
+
+        if (auto ident = dynamic_cast<const IdentifierExpression*>(term)) {
+            // Skip the parser's mirror of the base identifier — it was
+            // already accumulated via mem.base above.
+            if (!base_symbol_name.empty() && ident->name == base_symbol_name &&
+                term == mem.symbol.get()) {
+                return true;
+            }
+
+            if (is_symbol_ref && symbol_name != ident->name) {
+                add_error("Multiple symbolic terms in one absolute memory operand are not supported", mem.line, mem.column);
+                return false;
+            }
+
+            auto it = symbol_table.find(ident->name);
+            if (it != symbol_table.end() && it->second.defined) {
+                address += it->second.address;
+            } else {
+                is_symbol_ref = true;
+                symbol_name = ident->name;
+            }
+            return true;
+        }
+
+        add_error("Unsupported term in memory operand", mem.line, mem.column);
+        return false;
+    };
+
+    if (!accumulate_term(mem.base.get())) {
+        return false;
+    }
+    if (!accumulate_term(mem.offset.get())) {
+        return false;
+    }
+    if (!accumulate_term(mem.displacement.get())) {
+        return false;
+    }
+    if (mem.symbol && !accumulate_term(mem.symbol.get())) {
+        return false;
+    }
+
+    return true;
+}
+
 size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemonic, const std::vector<std::unique_ptr<Assembler::Expression>>& operands) {
     // Mirror encode_instruction()'s x64 auto-upgrade logic so label addresses
-    // computed during the first pass match the bytes emitted in the second pass.
+    // computed during the first pass match the bytes emitted in the second
+    // pass. A first-pass estimate smaller than the real encoding makes the
+    // next label's second-pass address point backwards into already-emitted
+    // bytes (emit_byte's "overlaps already-emitted code/data" error); larger
+    // estimates leave stray padding. Every special case here must have a
+    // matching one in the encoders.
     std::string effective_mnemonic = mnemonic;
     bool use_64bit = false;
     for (const auto& operand : operands) {
@@ -1559,9 +2066,19 @@ size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemo
 
     // Basic instruction size calculations for Demi Engine
     if (effective_mnemonic == "NOP" || effective_mnemonic == "HALT" || effective_mnemonic == "RET" ||
+        effective_mnemonic == "CLC" || effective_mnemonic == "STC" || effective_mnemonic == "CMC" ||
+        effective_mnemonic == "CLD" || effective_mnemonic == "STD" ||
+        effective_mnemonic == "LAHF" || effective_mnemonic == "SAHF" ||
+        effective_mnemonic == "CBW" || effective_mnemonic == "CWDE" || effective_mnemonic == "CWD" || effective_mnemonic == "CDQ" ||
         effective_mnemonic == "PUSH_FLAG" || effective_mnemonic == "POP_FLAG" ||
         // Interrupt operations (no operands)
         effective_mnemonic == "CLI" || effective_mnemonic == "STI" || effective_mnemonic == "IRET" ||
+        // Scalar x87 no-operand instructions
+        effective_mnemonic == "FINIT" || effective_mnemonic == "FCLEX" ||
+        effective_mnemonic == "FSIN" || effective_mnemonic == "FCOS" ||
+        effective_mnemonic == "FTAN" || effective_mnemonic == "FSQRT" ||
+        effective_mnemonic == "FABS" || effective_mnemonic == "FCHS" ||
+        effective_mnemonic == "FCOMPP" || effective_mnemonic == "FUCOMPP" ||
         // SIMD instructions with no operands
         effective_mnemonic == "VADD" || effective_mnemonic == "VMUL" || effective_mnemonic == "VDOT" ||
         effective_mnemonic == "VMAX" || effective_mnemonic == "VBROADCAST" || effective_mnemonic == "VCMPGT" ||
@@ -1594,12 +2111,52 @@ size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemo
                effective_mnemonic == "AND64" || effective_mnemonic == "OR64" ||
                effective_mnemonic == "XOR64" || effective_mnemonic == "MOD64" ||
                effective_mnemonic == "MULEX" || effective_mnemonic == "DIVEX") {
-        return 4; // opcode + dest_reg + src_reg1 + src_reg2
-    } else if (effective_mnemonic == "ADD" || effective_mnemonic == "SUB" || effective_mnemonic == "MOV" ||
+        // enc_alu_3reg handles the MUL64 family and always emits 4 bytes
+        // (2-operand form: op dest dest src); enc_alu_2reg handles
+        // MULEX/DIVEX and only supports their 2-operand form (3 bytes).
+        return (effective_mnemonic == "MULEX" || effective_mnemonic == "DIVEX") ? 3 : 4;
+    } else if (effective_mnemonic == "MOV" || effective_mnemonic == "MOV64" || effective_mnemonic == "MOVEX") {
+        // enc_mov dispatches on the actual operand kinds: register-to-register
+        // forms are 3 bytes, but reg<-imm becomes a 10-byte LOAD_IMM64 for any
+        // register 32 bits wide or wider (every named register qualifies), and
+        // memory forms are LOADR/STORER (3), LOAD/STORE (6), or
+        // LOADEX/STOREX (10) depending on the register width and the operand
+        // shape.
+        if (operands.size() != 2) return 3;
+        const auto* dst_reg = dynamic_cast<const RegisterExpression*>(operands[0].get());
+        if (dst_reg) {
+            if (dynamic_cast<const RegisterExpression*>(operands[1].get())) return 3;
+            if (dynamic_cast<const ImmediateExpression*>(operands[1].get()) ||
+                dynamic_cast<const IdentifierExpression*>(operands[1].get())) {
+                // reg<-imm: LOAD_IMM64 (10) for 32-bit-plus registers,
+                // otherwise the full 6-byte LOAD_IMM form (the encoder no
+                // longer emits the 3-byte imm8 variant).
+                const auto size_it = register_sizes.find(dst_reg->name);
+                return (size_it != register_sizes.end() && size_it->second >= 32) ? 10 : 6;
+            }
+            if (is_bracket_register_syntax(operands[1].get())) return 3;
+            if (dynamic_cast<const MemoryReferenceExpression*>(operands[1].get())) {
+                const auto size_it = register_sizes.find(dst_reg->name);
+                return (size_it != register_sizes.end() && size_it->second == 64) ? 10 : 6;
+            }
+        }
+        const auto* dst_mem = dynamic_cast<const MemoryReferenceExpression*>(operands[0].get());
+        if (dst_mem) {
+            const auto* src_reg = dynamic_cast<const RegisterExpression*>(operands[1].get());
+            if (!src_reg) return 3;
+            if (is_bracket_register_syntax(operands[0].get())) return 3;
+            const auto size_it = register_sizes.find(src_reg->name);
+            return (size_it != register_sizes.end() && size_it->second == 64) ? 10 : 6;
+        }
+        return 3;
+    } else if (effective_mnemonic == "ADC" || effective_mnemonic == "SBB" ||
+               effective_mnemonic == "IMUL" || effective_mnemonic == "IDIV" ||
+               effective_mnemonic == "XCHG" || effective_mnemonic == "MODECMP" ||
+               effective_mnemonic == "ADDEX" || effective_mnemonic == "SUBEX" ||
+               effective_mnemonic == "ADD" || effective_mnemonic == "SUB" ||
                effective_mnemonic == "MUL" || effective_mnemonic == "DIV" ||
                effective_mnemonic == "MOD" || effective_mnemonic == "AND" || effective_mnemonic == "OR" ||
                effective_mnemonic == "XOR" || effective_mnemonic == "ADD64" || effective_mnemonic == "SUB64" ||
-               effective_mnemonic == "MOV64" ||
                // SSE-style reg-reg SIMD (opcode + dst + src)
                effective_mnemonic == "MOVAPS" || effective_mnemonic == "MOVUPS" || effective_mnemonic == "MOVPS" ||
                effective_mnemonic == "ADDPS" || effective_mnemonic == "SUBPS" || effective_mnemonic == "MULPS" ||
@@ -1610,47 +2167,91 @@ size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemo
                effective_mnemonic == "SUBPD" || effective_mnemonic == "MULPD" || effective_mnemonic == "DIVPD" ||
                effective_mnemonic == "SQRTPD" || effective_mnemonic == "MAXPD" || effective_mnemonic == "MINPD" ||
                effective_mnemonic == "ANDPD" || effective_mnemonic == "ORPD" || effective_mnemonic == "XORPD" ||
-               effective_mnemonic == "CMPPD") {
+               effective_mnemonic == "CMPPD" ||
+               effective_mnemonic.rfind("CMOV", 0) == 0) {
+        // enc_alu_2reg's 3-operand form prepends a MOV when dest != src1
+        // (3 bytes), then emits the ALU op (3 bytes).
+        if ((effective_mnemonic == "ADD64" || effective_mnemonic == "SUB64" ||
+             effective_mnemonic == "MOD" || effective_mnemonic == "ADDEX" ||
+             effective_mnemonic == "SUBEX") &&
+            operands.size() == 3) {
+            const auto* dst = dynamic_cast<const RegisterExpression*>(operands[0].get());
+            const auto* src1 = dynamic_cast<const RegisterExpression*>(operands[1].get());
+            if (dst && src1 && get_register_number(dst->name) != get_register_number(src1->name)) {
+                return 6; // MOV (3) + ALU (3)
+            }
+            return 3;
+        }
         return 3; // opcode + reg1 + reg2 (2-operand instructions)
     } else if (effective_mnemonic == "JMP" || effective_mnemonic == "JZ" || effective_mnemonic == "JE" ||
                effective_mnemonic == "JNZ" || effective_mnemonic == "JNE" ||
                effective_mnemonic == "JS" || effective_mnemonic == "JNS" || effective_mnemonic == "JC" ||
                effective_mnemonic == "JNC" || effective_mnemonic == "JO" || effective_mnemonic == "JNO" ||
                effective_mnemonic == "JG" || effective_mnemonic == "JL" || effective_mnemonic == "JGE" ||
-               effective_mnemonic == "JLE" || effective_mnemonic == "CALL") {
+               effective_mnemonic == "JLE" || effective_mnemonic == "CALL" ||
+               effective_mnemonic == "LOOP" || effective_mnemonic == "LOOPE" || effective_mnemonic == "LOOPNE") {
         return 5; // opcode + 4-byte address
     } else if (effective_mnemonic == "PUSH" || effective_mnemonic == "POP" || effective_mnemonic == "INC" ||
                effective_mnemonic == "DEC" || effective_mnemonic == "NOT" || effective_mnemonic == "INC64" ||
                effective_mnemonic == "DEC64" || effective_mnemonic == "NOT64" ||
-               effective_mnemonic == "PUSHEX" || effective_mnemonic == "POPEX") {
+               effective_mnemonic == "PUSHEX" || effective_mnemonic == "POPEX" ||
+               effective_mnemonic.rfind("SET", 0) == 0) {
         return 2; // opcode + register
     } else if (effective_mnemonic == "LOADR" || effective_mnemonic == "STORER") {
         DEBUG_DETAIL(Logging::DebugCategory::ASM_ENCODING, "[PASS1_SIZE] {} -> 3 bytes (explicit LOADR/STORER)", effective_mnemonic);
         return 3; // opcode + register + register
-    } else if (effective_mnemonic == "LOAD" || effective_mnemonic == "STORE" || effective_mnemonic == "LEA") {
-        // Check if EITHER operand is [register] syntax -> will become LOADR/STORER (3 bytes)
-        if (operands.size() >= 2) {
-            // Check operand 0 (for STORE [reg], value syntax if it exists)
-            if (is_bracket_register_syntax(operands[0].get())) {
-                DEBUG_DETAIL(Logging::DebugCategory::ASM_ENCODING, "[PASS1_SIZE] {} with operand[0] bracket syntax -> 3 bytes (will become LOADR/STORER)", effective_mnemonic);
-                return 3; // opcode + dest_reg + addr_reg
-            }
-            // Check operand 1 (for LOAD reg, [reg] or STORE reg, [reg] syntax)
-            if (is_bracket_register_syntax(operands[1].get())) {
-                DEBUG_DETAIL(Logging::DebugCategory::ASM_ENCODING, "[PASS1_SIZE] {} with operand[1] bracket syntax -> 3 bytes (will become LOADR/STORER)", effective_mnemonic);
-                return 3; // opcode + dest_reg + addr_reg
-            }
+    } else if (effective_mnemonic == "FLD" || effective_mnemonic == "FADD" ||
+               effective_mnemonic == "FSUB" || effective_mnemonic == "FMUL" ||
+               effective_mnemonic == "FDIV") {
+        if (!operands.empty() && dynamic_cast<const ImmediateExpression*>(operands[0].get()) != nullptr) {
+            return 10; // opcode + operand kind + 8-byte immediate double
         }
-        DEBUG_DETAIL(Logging::DebugCategory::ASM_ENCODING, "[PASS1_SIZE] {} without bracket syntax -> 6 bytes (normal LOAD/STORE)", effective_mnemonic);
+        return 6; // opcode + operand kind + 4-byte VM address
+    } else if (effective_mnemonic == "FST" || effective_mnemonic == "FSTP" ||
+               effective_mnemonic == "FILD" || effective_mnemonic == "FIST" ||
+               effective_mnemonic == "FISTP") {
+        return 6;
+    } else if (effective_mnemonic == "FSTCW" || effective_mnemonic == "FLDCW") {
+        return 5;
+    } else if (effective_mnemonic == "FSTSW") {
+        if (!operands.empty() && dynamic_cast<const RegisterExpression*>(operands[0].get()) != nullptr) {
+            return 2;
+        }
+        return 6;
+    } else if (effective_mnemonic == "LOAD" || effective_mnemonic == "STORE" || effective_mnemonic == "LEA") {
+        // Mirrors enc_load_store and encode_instruction's auto-upgrade: LOAD
+        // with a 64-bit register becomes LOADEX (opcode + register + 8-byte
+        // address); with 32-bit registers it stays 6 bytes. Bracket [reg]
+        // operands always become the 3-byte LOADR/STORER form.
+        if (operands.size() >= 2) {
+            if (is_bracket_register_syntax(operands[0].get())) return 3;
+            if (is_bracket_register_syntax(operands[1].get())) return 3;
+        }
+        bool mem_or_imm_second = false;
+        if (operands.size() >= 2) {
+            mem_or_imm_second = dynamic_cast<const MemoryReferenceExpression*>(operands[1].get()) != nullptr ||
+                                dynamic_cast<const ImmediateExpression*>(operands[1].get()) != nullptr ||
+                                dynamic_cast<const IdentifierExpression*>(operands[1].get()) != nullptr;
+        }
+        if (use_64bit && mem_or_imm_second) {
+            return 10; // LOADEX/STOREX: opcode + register + 8-byte address
+        }
         return 6; // opcode + register + 4-byte address
     } else if (effective_mnemonic == "OUT" || effective_mnemonic == "IN" || effective_mnemonic == "OUTB" ||
                effective_mnemonic == "INB" || effective_mnemonic == "OUTW" || effective_mnemonic == "INW" ||
                effective_mnemonic == "OUTL" || effective_mnemonic == "INL" || effective_mnemonic == "OUTSTR" ||
                effective_mnemonic == "INSTR" ||
-               effective_mnemonic == "SWAP" || effective_mnemonic == "SHL" ||
+               effective_mnemonic == "SHL" ||
                effective_mnemonic == "SHR" || effective_mnemonic == "SHL64" ||
-               effective_mnemonic == "SHR64") {
+               effective_mnemonic == "SHR64" || effective_mnemonic == "SAL" ||
+               effective_mnemonic == "SAR") {
         return 3; // opcode + register + port/immediate/register
+    } else if (effective_mnemonic == "SWAP") {
+        // SWAP always uses the 6-byte form: opcode + register + imm32 address
+        // (handle_swap reads a 4-byte address regardless of CPU mode). The
+        // old 3-byte entry skewed first/second-pass layouts and mispatched
+        // every forward reference after a SWAP.
+        return 6;
     } else if (effective_mnemonic == "LOADEX" || effective_mnemonic == "STOREX") {
         return 10; // opcode + register + 8-byte address
     }
@@ -1665,13 +2266,9 @@ void Assembler::AssemblerEngine::handle_db_directive(const std::vector<std::uniq
     }
 
     // Check if this is a simple byte list (like standard .db directive)
-    bool all_immediates = true;
-    for (const auto& arg : args) {
-        if (!dynamic_cast<const Assembler::ImmediateExpression*>(arg.get())) {
-            all_immediates = false;
-            break;
-        }
-    }
+    const bool all_immediates = std::all_of(args.begin(), args.end(), [](const auto& arg) {
+        return dynamic_cast<const Assembler::ImmediateExpression*>(arg.get()) != nullptr;
+    });
 
     if (all_immediates) {
         // Standard .db directive: emit bytes directly
@@ -1717,9 +2314,7 @@ void Assembler::AssemblerEngine::handle_db_directive(const std::vector<std::uniq
         target_addr = AssemblerEngine::db_next_addr;
     }
     current_address = target_addr;
-    while (bytecode.size() < current_address) {
-        bytecode.push_back(0);
-    }
+    if (!pad_to_address(current_address)) return;
 
     // Emit string (with escapes)
     size_t db_start = current_address;
@@ -1804,6 +2399,22 @@ void Assembler::AssemblerEngine::handle_dd_directive(const std::vector<std::uniq
     }
 }
 
+void Assembler::AssemblerEngine::handle_dq_directive(const std::vector<std::unique_ptr<Assembler::Expression>>& args) {
+    for (const auto& arg : args) {
+        bool is_symbol;
+        std::string symbol_name;
+        int64_t value = evaluate_expression(*arg, is_symbol, symbol_name);
+
+        if (is_symbol) {
+            emit_forward_ref(symbol_name, 8);
+        } else {
+            for (int i = 0; i < 8; i++) {
+                emit_byte(static_cast<uint8_t>((static_cast<uint64_t>(value) >> (i * 8)) & 0xFF));
+            }
+        }
+    }
+}
+
 void Assembler::AssemblerEngine::handle_string_directive(const std::vector<std::unique_ptr<Assembler::Expression>>& args) {
     for (const auto& arg : args) {
         if (auto str_lit = dynamic_cast<const Assembler::StringLiteralExpression*>(arg.get())) {
@@ -1873,14 +2484,22 @@ void Assembler::AssemblerEngine::handle_org_directive(const std::vector<std::uni
     // Check if .org is moving backwards
     if (new_address < current_address) {
         bool is_section_base_override = false;
-        if (current_section == ".data" && current_address == data_section_base) {
+        if (current_section == ".data" && current_address == data_region_start) {
             is_section_base_override = true;
             data_section_base = new_address;
+            data_region_start = new_address;
         } else if (current_section == ".text" && current_address == text_section_base) {
             is_section_base_override = true;
-            // Don't overlap with .data section data
-            uint32_t data_end = data_section_base + data_section_size;
-            if (new_address < data_end) {
+            // Don't overlap with .data section data. The .data region is
+            // [data_region_start, data_region_start + data_section_size) —
+            // data_section_base alone is where the cursor happened to sit
+            // (often the shared 0x100), which would count text bytes as data.
+            // Overlap only exists when the placed data region actually starts
+            // at or below the .org target; data living entirely above the
+            // target leaves room for text there.
+            uint32_t data_start = data_region_start;
+            uint32_t data_end = data_start + data_section_size;
+            if (data_section_size > 0 && data_start <= new_address && new_address < data_end) {
                 text_section_base = data_end;
             } else {
                 text_section_base = new_address;
@@ -1902,9 +2521,8 @@ void Assembler::AssemblerEngine::handle_org_directive(const std::vector<std::uni
     }
 
     // Pad bytecode to the new address
-    while (bytecode.size() < current_address) {
-        bytecode.push_back(0);
-    }
+    // ASM-001: cap the image size — a multi-GB .org must fail fast.
+    if (!pad_to_address(current_address)) return;
 }
 
 void Assembler::AssemblerEngine::handle_align_directive(const std::vector<std::unique_ptr<Assembler::Expression>>& args) {
@@ -1958,6 +2576,11 @@ void Assembler::AssemblerEngine::handle_bss_directive(const std::vector<std::uni
     }
 
     // Reserve uninitialized space by advancing current_address and padding with zeros
+    // ASM-003: cap the fill — a multi-GB .bss must fail fast.
+    if (current_address + static_cast<uint64_t>(bytes_to_reserve) > 256ULL * 1024 * 1024) {
+        add_error(".bss reservation exceeds maximum output image size (256MB)");
+        return;
+    }
     for (int64_t i = 0; i < bytes_to_reserve; i++) {
         emit_byte(0);
     }
@@ -1983,8 +2606,8 @@ void Assembler::AssemblerEngine::handle_memory_directive(const std::vector<std::
         return;
     }
 
-    if (size > 64 * 1024 * 1024) { // 64MB max
-        add_error(".memory directive cannot exceed 64MB (67108864 bytes)");
+    if (size > DEMI_MAX_MEMORY_SIZE) { // 4GB max (64-bit addressing)
+        add_error(".memory directive cannot exceed 4GB (4294967296 bytes)");
         return;
     }
 
@@ -2049,6 +2672,7 @@ void Assembler::AssemblerEngine::handle_section_directive(const std::vector<std:
         return;
     }
     
+    previous_section = current_section;
     current_section = section_name;
 }
 
@@ -2095,6 +2719,12 @@ void Assembler::AssemblerEngine::handle_data_section() {
     if (current_address < data_section_base) {
         current_address = data_section_base;
     }
+    // Remember where the .data region actually begins so section-size
+    // accounting measures only data bytes. The cursor is shared with .text;
+    // measuring from data_section_base would count any code emitted at the
+    // same base as "data" and inflate data_section_size (which .org's
+    // anti-overlap clamp then uses to push .text forward).
+    data_region_start = current_address;
 }
 
 void Assembler::AssemblerEngine::handle_text_section() {
@@ -2169,6 +2799,141 @@ Architecture Assembler::AssemblerEngine::detect_architecture(const Program& prog
     
     // Default to X86 if no 64-bit features detected
     return Architecture::X86;
+}
+
+// --- Level 4 Directive Implementations ---
+
+void AssemblerEngine::handle_skip_directive(const std::vector<std::unique_ptr<Expression>>& args) {
+    if (args.empty()) { add_error(".skip requires at least 1 argument (size)"); return; }
+    bool is_sym; std::string sym;
+    int64_t count = evaluate_expression(*args[0], is_sym, sym);
+    if (is_sym) { add_error(".skip count cannot be a forward reference"); return; }
+    if (count < 0) { add_error(".skip count must be non-negative"); return; }
+    uint8_t fill_val = 0;
+    if (args.size() >= 2) {
+        fill_val = static_cast<uint8_t>(evaluate_expression(*args[1], is_sym, sym) & 0xFF);
+    }
+    // ASM-003b: cap the fill — a multi-GB .space must fail fast.
+    if (current_address + static_cast<uint64_t>(count) > 256ULL * 1024 * 1024) {
+        add_error(".skip/.space reservation exceeds maximum output image size (256MB)");
+        return;
+    }
+    for (int64_t i = 0; i < count; i++) emit_byte(fill_val);
+}
+
+void AssemblerEngine::handle_fill_directive(const std::vector<std::unique_ptr<Expression>>& args) {
+    if (args.size() < 2) { add_error(".fill requires at least 2 arguments (count, size)"); return; }
+    bool is_sym; std::string sym;
+    int64_t count = evaluate_expression(*args[0], is_sym, sym);
+    int64_t size = evaluate_expression(*args[1], is_sym, sym);
+    if (is_sym) { add_error(".fill arguments cannot use forward references"); return; }
+    if (count < 0) { add_error(".fill count must be non-negative"); return; }
+    if (size < 0 || size > 8) { add_error(".fill size must be 0-8"); return; }
+    int64_t fill_val = 0;
+    if (args.size() >= 3) fill_val = evaluate_expression(*args[2], is_sym, sym);
+    for (int64_t i = 0; i < count; i++) {
+        for (int64_t j = 0; j < size; j++)
+            emit_byte(static_cast<uint8_t>((fill_val >> (j * 8)) & 0xFF));
+    }
+}
+
+void AssemblerEngine::handle_p2align_directive(const std::vector<std::unique_ptr<Expression>>& args) {
+    if (args.empty()) { add_error(".p2align requires at least 1 argument (power)"); return; }
+    bool is_sym; std::string sym;
+    int64_t power = evaluate_expression(*args[0], is_sym, sym);
+    if (is_sym) { add_error(".p2align power cannot be a forward reference"); return; }
+    if (power < 0 || power > 31) { add_error(".p2align power must be 0-31"); return; }
+    uint8_t fill = 0;
+    if (args.size() >= 2) fill = static_cast<uint8_t>(evaluate_expression(*args[1], is_sym, sym) & 0xFF);
+    uint64_t align = 1ULL << power;
+    uint64_t mask = align - 1;
+    while ((current_address & mask) != 0) emit_byte(fill);
+}
+
+void AssemblerEngine::handle_previous_directive(const std::vector<std::unique_ptr<Expression>>&) {
+    if (previous_section.empty()) { add_error(".previous with no previous section"); return; }
+    std::swap(current_section, previous_section);
+}
+
+void AssemblerEngine::handle_struct_directive(const std::vector<std::unique_ptr<Expression>>&) {
+    in_struct = true;
+    struct_offset = 0;
+}
+
+void AssemblerEngine::handle_endstruct_directive(const std::vector<std::unique_ptr<Expression>>&) {
+    in_struct = false;
+}
+
+// --- Warning Framework ---
+
+static const char* warning_category_name(WarningCategory cat) {
+    switch (cat) {
+        case WarningCategory::UnsizedMemory:    return "unsized-memory";
+        case WarningCategory::AmbiguousOperand: return "ambiguous-operand";
+        case WarningCategory::ForwardRef:       return "forward-ref";
+        case WarningCategory::UnusedLabel:      return "unused-label";
+        case WarningCategory::LargeImmediate:   return "large-immediate";
+        case WarningCategory::Alignment:        return "alignment";
+        case WarningCategory::Deprecated:       return "deprecated";
+        default: return "unknown";
+    }
+}
+
+void AssemblerEngine::add_warning(WarningCategory cat, const std::string& msg, size_t line, size_t col) {
+    if (!Config::warn_all) return;
+
+    Warning w;
+    w.category = cat;
+    w.message = msg;
+    w.line = line;
+    w.column = col;
+    w.is_error = Config::warn_error;
+    warnings.push_back(w);
+
+    if (Config::warn_error) {
+        add_error(msg, line, col);
+    }
+}
+
+void AssemblerEngine::print_warnings() const {
+    for (const auto& w : warnings) {
+        std::cerr << "warning: ";
+        if (w.line > 0) std::cerr << "line " << w.line << ": ";
+        std::cerr << "[-W" << warning_category_name(w.category) << "] ";
+        std::cerr << w.message << std::endl;
+    }
+}
+
+void AssemblerEngine::write_listing(const std::string& source, const std::string& filename) const {
+    // Split source into lines
+    std::vector<std::string> source_lines;
+    std::istringstream src_stream(source);
+    std::string line;
+    while (std::getline(src_stream, line)) source_lines.push_back(line);
+
+    // Build offset->source_line mapping from bytecode_line_map
+    // Show all instruction start offsets with their bytes
+    std::string lst_path = filename + ".lst";
+    std::ofstream out(lst_path);
+    if (!out) return;
+
+    out << "; Listing for " << filename << "\n";
+    out << "; " << bytecode.size() << " bytes\n\n";
+
+    for (const auto& [offset, src_line] : bytecode_line_map) {
+        std::string hex_bytes;
+        for (size_t i = offset; i < bytecode.size() && i < offset + 8; i++) {
+            char buf[4];
+            snprintf(buf, sizeof(buf), "%02X ", bytecode[i]);
+            hex_bytes += buf;
+        }
+        out << fmt::format("{:04X}  {:<26s}", offset, hex_bytes);
+        if (src_line > 0 && src_line <= source_lines.size())
+            out << " " << source_lines[src_line - 1];
+        out << "\n";
+    }
+    out.close();
+    std::cout << "Listing written to: " << lst_path << std::endl;
 }
 
 } // namespace Assembler

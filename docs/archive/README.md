@@ -6,7 +6,7 @@ This directory contains historical and deprecated documentation files that are n
 
 ### Historical Documentation
 
-- **RENAME_CHECKLIST.md** - Checklist from VirtComp → DemiEngine rebranding (completed)
+- **RENAME_CHECKLIST.md** - Checklist from VirtComp → Demi rebranding (completed)
 - **TEST_FLAGS.md.old** - Old version of test flags documentation (superseded)
 
 ### Documentation Verification & Correction (October 2025)

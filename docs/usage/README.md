@@ -1,6 +1,6 @@
-# DemiEngine Usage Documentation
+# Demi Usage Documentation
 
-This section provides user guides for programming the DemiEngine virtual computer. Learn how to write programs, use the instruction set, and interact with devices.
+This section provides user guides for programming the Demi virtual computer. Learn how to write programs, use the instruction set, and interact with devices.
 
 ## Table of Contents
 
@@ -13,80 +13,125 @@ This section provides user guides for programming the DemiEngine virtual compute
 - [Device Programming](#device-programming)
 - [Debugging and Testing](#debugging-and-testing)
 - [Advanced Topics](#advanced-topics)
-- [Assembly Language](#assembly-language) (Future)
+- [Assembly Language](#assembly-language)
+- [DASM Cross-Assembler](DASM.md) - x86/x64 native output
 
 ## Getting Started
 
 ### Installation and Setup
 
-1. **Build DemiEngine**:
+1. **Build Demi**:
 
    ```bash
-   cd demi-engine
    make
    ```
 
-2. **Test the installation**:
+2. **Test the installation** (assembler mode, runs `tests/` programs):
 
    ```bash
-   ./bin/demi-engine tests/helloworld.hex
+   ./bin/demi-engine-debug -A examples/x64/syscalls/hello_world.asm
    ```
 
-3. **Enable debug mode**:
+3. **Run a hex program** (hex files require the `-H` flag):
+
    ```bash
-   ./bin/demi-engine tests/helloworld.hex --gui
+   ./bin/demi-engine-debug -H program.hex
    ```
+
+4. **Enable debug output**:
+
+   ```bash
+   ./bin/demi-engine-debug -A program.asm -d
+   ```
+
+The default `make` target builds `bin/demi-engine-debug` (debug build). Build profiles: `make debug` (same), `make release` (produces `bin/demi-engine-release`), `make profile`, `make sanitize`.
 
 ### Command-Line Options
 
-```bash
+```
 demi-engine Usage: demi-engine [options]
 
 General Options:
   --help                -h      Shows help information
   --version             -V      Shows version information
-  --verbose             -v      Show informational messages
+  --verbose             -v      Verbose: informational messages + diagnostic excerpts/notes (repeat -vv, -vvv for more)
+  -vv                           Verbose diagnostics: source excerpts, notes, suggestions
+  -vvv                          More verbose: adds info-level diagnostics
+  -vvvv                         Maximum verbosity: adds internal detail (offsets, tables)
 
 Execution Options:
   --hex                 -H      Path to hex file (hex bytes, space or newline separated)
   --assembly            -A      Assembly mode: assemble and run .asm file
   --assembly-output     -ao     Output assembled bytecode to file (default: out.hex)
+  --hex-out             -hxo    Output assembled bytecode to file as formatted hex bytes
   --compile             -o      Compile program into a standalone executable
+  --assembly-target             Set assembler output target (demi-bytecode, x86-elf32, x86-elf64)
+  --debug-info          -g      Include DWARF debug info in compiled binaries
+  --listing             -l      Generate assembly listing file (.lst)
+  -W                    -w      Enable assembler warnings (default: on)
+  --Werror                      Treat warnings as errors
+  --shared                      Generate shared library (.so) instead of executable
+  --interactive         -i      Start interactive REPL (unavailable in v0.1.0)
   --entry-point         -e      Specify entry point symbol (default: _start)
   --architecture        -arch   Set CPU architecture (x86, x64, auto)
-
-Sandbox Options:
-  --sandbox                     Enable sandbox mode (VFS jail, restricts I/O and exec)
-  --allow-read                  Allow real filesystem reads in sandbox mode
-  --allow-write                 Allow real filesystem writes in sandbox mode
-  --allow-exec                  Allow fork+execve in sandbox mode
+  --max-steps                   Set instruction budget for execution (0 = unlimited; default: 1000000000)
+  -x86                          Force x86 (32-bit) mode
+  -x64                          Force x64 (64-bit mode; also the default -- the VM runs
+                                64-bit unless -x86 is given, or a DBC1 container flags
+                                its payload 32-bit)
 
 Debugging Options:
   --debug               -d      Enable debug mode
-  --debug-level         -dl     Set debug level (trace, detail, info, important, critical, all)
+  --debug-level         -dl     Set debug level (trace, detail, info, important, critical, all).
+                                Supports comma-separated values.
   --debug-verbose       -dv     Enable debug with verbose output (TRACE level)
   --debug-quiet         -dq     Enable debug with minimal output (IMPORTANT level)
-  --extended-registers  -er     Show extended register output (50 registers)
-  --memdump             -m      Print memory dump after execution
   --hexdump                     Enable bytecode hex dump output after assembly
+  --extended-registers  -er     Show extended register output (50 registers)
+  --debug-file          -f      Debug file path
+  --memdump             -m      Print memory dump after execution
+  --debug-step          -ds     Run with step-through debugger
 
 Testing Options:
-  --test                -t      Run all unit and assembly tests
-  --unit-test           -ut     Run unit tests only
-  --assembly-test       -at     Run in-assembly tests only
-  --assembly-test-quiet -atq    Run assembly tests in quiet mode
+  --test                -t      Run built-in unit tests, or test specific files if paths provided
+  --unit-test           -ut     Run built-in unit tests only, specific test by name, or test file
+  --assembly-test       -at     Run in-assembly tests only (supports files and folders)
+  --assembly-test-quiet -atq    Run in-assembly tests in quiet mode (supports files and folders)
   --test-filter                 Filter test output (all|fails|success)
+  --test-debug          -td     Enable verbose test debugging output
   --test-select         -ts     Run specific test(s) by name (comma-separated)
+  --assembly-test-debug -atd    Enable verbose assembly test debugging output
+
+Sandbox Options:
+  --sandbox                     Enable sandbox mode (restricts file I/O, exec, network)
+  --allow-read                  Allow host file reads when sandbox is enabled
+  --allow-write                 Allow host file writes when sandbox is enabled
+  --allow-exec                  Allow fork+execve when sandbox is enabled
+  --allow-ioctl                 Allow raw ioctl in sandbox mode
+  --vfs-container               Path to VFS container file (default: /tmp/demi_sandbox.vfs)
+
+Benchmark Options:
+  --benchmark           -b      Run benchmarks (optionally specific files/folders; default: benchmarks/)
+  --benchmark-dem       -bd     Benchmark .dem programs (optionally specific files/folders; default: benchmarks/demi/)
+  --benchmark-iterations        Timed iterations per benchmark (default 10)
+  --benchmark-warmup            Untimed warmup iterations per benchmark (default 3)
+  --benchmark-delay             Delay between benchmark tests in ms (default 1.0)
+  --benchmark-measure           Measure mode: time|instructions (default time)
+  --benchmark-filter            Only run benchmarks whose name contains this substring
+  --benchmark-max               Maximum benchmarks to run in one invocation (default 50)
+  --benchmark-compile           With -bd: also measure the compile pipeline per .dem benchmark
 
 Examples:
   demi-engine -H program.hex                    # Run hex program
   demi-engine -A program.asm                    # Assemble and run .asm file
-  demi-engine -t                                # Run all tests (283 unit + 546 assembly)
-  demi-engine -at tests/sandbox_e2e.test.asm    # Test specific file
-  demi-engine -o myprogram program.hex          # Compile to native ELF executable
+  demi-engine -t                                # Run built-in unit tests
+  demi-engine -at tests/arithmetic.test.asm     # Run one assembly test file
+  demi-engine -at tests/                        # Run all tests in a folder
+  demi-engine -A program.asm --assembly-target x86-elf32 -o program.o   # Native x86-32 object
+  demi-engine -A program.dem -o program         # Compile a .dem program to a native executable
 
   # Sandbox examples
-  demi-engine --sandbox -A untrusted.asm        # Run in VFS jail
+  demi-engine --sandbox -A untrusted.asm            # Run in VFS jail
   demi-engine --sandbox --allow-write -A tool.asm   # + real file writes
   demi-engine --sandbox --allow-exec -A build.asm   # + process execution
   demi-engine --sandbox --allow-read --allow-write --allow-exec -A app.asm  # full access
@@ -94,7 +139,7 @@ Examples:
 
 ## Hex Programming
 
-DemiEngine programs are written in hexadecimal format with support for comments and labels. This section teaches you how to write effective hex programs.
+Demi programs are written in hexadecimal format with support for comments and labels. This section teaches you how to write effective hex programs.
 
 ### Program Format
 
@@ -111,16 +156,17 @@ Hex programs consist of:
 # Author: Your Name
 # Description: Prints "Hello, World!" to console
 
-# Load string address into R0
-01 00 10 00 00 00    # LOAD_IMM R0, 0x10
+# Load string address into R0 (string starts at address 0x0A,
+# after the 10 bytes of instructions below)
+01 00 0A 00 00 00    # LOAD_IMM R0, 0x0A
 
-# Print string to console
-39 00 01            # OUTSTR port=1, R0
+# Print string to console (encoding: opcode, register, port)
+39 00 01            # OUTSTR R0, port 1
 
 # Halt program
 FF                  # HALT
 
-# Data section (at address 0x10)
+# Data section (at address 0x0A)
 48 65 6C 6C 6F 2C 20 57 6F 72 6C 64 21 00  # "Hello, World!\0"
 ```
 
@@ -179,14 +225,14 @@ Good commenting makes programs maintainable and educational:
 
 # Initialize stack with values
 01 00 0A 00 00 00    # LOAD_IMM R0, 10    ; First value
-0A 00               # PUSH R0             ; Push to stack
+08 00               # PUSH R0             ; Push to stack
 
 01 00 14 00 00 00    # LOAD_IMM R0, 20    ; Second value
-0A 00               # PUSH R0             ; Push to stack
+08 00               # PUSH R0             ; Push to stack
 
 # Pop values back
-0B 01               # POP R1              ; R1 = 20
-0B 02               # POP R2              ; R2 = 10
+09 01               # POP R1              ; R1 = 20
+09 02               # POP R2              ; R2 = 10
 
 FF                  # HALT
 ```
@@ -200,7 +246,7 @@ FF                  # HALT
 
 ## Instruction Set Reference
 
-This section provides detailed information about each instruction in the DemiEngine architecture.
+This section provides detailed information about each instruction in the Demi architecture.
 
 ### Instruction Format
 
@@ -216,8 +262,11 @@ Multi-Byte:     [OPCODE] [REG] [32-BIT-IMM]
 
 Registers are encoded as single bytes:
 
-- `0x00` = R0, `0x01` = R1, ..., `0x07` = R7
-- Special registers accessible through specific instructions
+- `0x00` = R0, `0x01` = R1, ..., `0x07` = R7 in legacy instructions
+- x86-style names are aliases: R0 = EAX/RAX, R1 = ECX/RCX, R2 = EDX/RDX,
+  R3 = EBX/RBX, R4 = RSP, R5 = RBP, R6 = ESI, R7 = EDI
+- The full CPU has 138 registers; extended registers are accessed through the
+  extended-register opcodes (MOVEX, ADDEX, LOADEX, ...) and x87/SSE opcodes
 
 ### Basic Operations
 
@@ -331,22 +380,26 @@ FF    # HALT - end program
 
 #### LOAD (0x06)
 
-**Format**: `06 <dst_reg> <addr_reg>`
-**Purpose**: Load 32-bit value from memory address in addr_reg
+**Format**: `06 <dst_reg> <addr32>`
+**Purpose**: Load one byte from memory at the 32-bit address into dst_reg (zero-extended)
 **Example**:
 
 ```hex
-06 01 00    # LOAD R1, [R0]  (R1 = memory[R0])
+06 01 10 00 00 00    # LOAD R1, 0x10  (R1 = memory[0x10])
 ```
+
+For register-indirect loads (address held in a register), use `LOADR` (0x41):
+`LOADR R1, R0` loads a byte from the address stored in R0. In assembly, the
+mnemonic `LOAD R1, [R0]` assembles to `LOADR`.
 
 #### STORE (0x07)
 
-**Format**: `07 <addr_reg> <src_reg>`
-**Purpose**: Store 32-bit value from src_reg to memory address in addr_reg
+**Format**: `07 <src_reg> <addr32>`
+**Purpose**: Store the low byte of src_reg to memory at the 32-bit address
 **Example**:
 
 ```hex
-07 02 01    # STORE [R2], R1
+07 01 10 00 00 00    # STORE R1, 0x10  (memory[0x10] = low byte of R1)
 ```
 
 ### Control Flow
@@ -444,7 +497,7 @@ The stack grows downward from high memory. The Stack Pointer (SP) always points 
 
 ### I/O Operations
 
-DemiEngine uses port-based I/O to communicate with devices.
+Demi uses port-based I/O to communicate with devices.
 
 #### IN (0x30)
 
@@ -458,12 +511,12 @@ DemiEngine uses port-based I/O to communicate with devices.
 
 #### OUT (0x31)
 
-**Format**: `31 <port> <src_reg>`
-**Purpose**: Write byte to device port
+**Format**: `31 <src_reg> <port>`
+**Purpose**: Write byte from src_reg to device port
 **Example**:
 
 ```hex
-31 01 00    # OUT 1, R0
+31 00 01    # OUT R0, 1
 ```
 
 #### INB / OUTB (0x32 / 0x33)
@@ -473,7 +526,7 @@ DemiEngine uses port-based I/O to communicate with devices.
 
 ```hex
 32 00 02    # INB R0, 2
-33 02 01    # OUTB 2, R1
+33 01 02    # OUTB R1, 2
 ```
 
 #### INW / OUTW (0x34 / 0x35)
@@ -483,7 +536,7 @@ DemiEngine uses port-based I/O to communicate with devices.
 
 ```hex
 34 00 02    # INW R0, 2
-35 02 01    # OUTW 2, R1
+35 01 02    # OUTW R1, 2
 ```
 
 #### INL / OUTL (0x36 / 0x37)
@@ -493,7 +546,7 @@ DemiEngine uses port-based I/O to communicate with devices.
 
 ```hex
 36 03 04    # INL R3, 4
-37 04 03    # OUTL 4, R3
+37 03 04    # OUTL R3, 4
 ```
 
 #### INSTR / OUTSTR (0x38 / 0x39)
@@ -503,7 +556,7 @@ DemiEngine uses port-based I/O to communicate with devices.
 
 ```hex
 38 00 01    # INSTR R0, 1
-39 01 02    # OUTSTR 1, R2
+39 02 01    # OUTSTR R2, 1
 ```
 
 ### Bitwise Operations
@@ -561,9 +614,20 @@ DemiEngine uses port-based I/O to communicate with devices.
 
 ## Device Programming
 
-DemiEngine's modular device system allows programs to interact with various virtual and real hardware components through port-mapped I/O.
+Demi's modular device system allows programs to interact with various virtual and real hardware components through port-mapped I/O.
 
 ### Available Devices
+
+The devices registered by default (see `src/engine/init.cpp`) are:
+
+| Port | Device | Purpose |
+| ---- | ------ | ------- |
+| 1    | Console | Text input/output |
+| 2    | Counter | Cycle counter / timing |
+| 3    | Serial port | Hardware serial device |
+| 4    | File | Disk-backed storage (`virtual_storage/vhd.dat`) |
+| 5, 6 | RAM disk | Data port and control port (8 KB) |
+| 8    | Timer | Wired to the interrupt controller |
 
 #### Console Device (Port 1)
 
@@ -571,10 +635,14 @@ DemiEngine's modular device system allows programs to interact with various virt
 
 **Operations**:
 
-- `OUT 1, reg`: Write character to console
-- `IN reg, 1`: Read character from console
-- `OUTSTR 1, reg`: Write null-terminated string (address in reg)
-- `INSTR reg, 1`: Read line into buffer (address in reg)
+- `OUTSTR reg, 1`: Write null-terminated string (address in reg) to console
+- `INSTR reg, 1`: Read a string from console; the register holds the maximum
+  length on entry and receives the string length on return
+- `OUT reg, 1`: Write one character (the low byte of the register)
+- `IN reg, 1`: Read one character from the console input buffer (0 if empty)
+
+Note: the assembler encodes I/O instructions as `mnemonic <reg>, <port>`, and
+the byte layout is `opcode, register, port`.
 
 **Example - Hello World**:
 
@@ -585,7 +653,7 @@ DemiEngine's modular device system allows programs to interact with various virt
 01 00 20 00 00 00    # LOAD_IMM R0, 0x20
 
 # Output string to console
-39 01 00            # OUTSTR port=1, R0
+39 00 01            # OUTSTR R0, port 1
 
 # Halt
 FF                  # HALT
@@ -603,89 +671,34 @@ FF                  # HALT
 # Allocate buffer at address 0x50
 01 00 50 00 00 00    # LOAD_IMM R0, 0x50
 
-# Read string from user
+# Read up to 255 bytes of input into the console buffer
 38 00 01            # INSTR R0, 1
 
 # Echo it back
-39 01 00            # OUTSTR 1, R0
+39 00 01            # OUTSTR R0, 1
 
 FF                  # HALT
 ```
 
-#### File Device (Port 2)
+#### File Device (Port 4)
 
-**Purpose**: File system access
+The file device at port 4 is backed by a disk image
+(`virtual_storage/vhd.dat`). For real host file access, use Linux syscalls via
+`INT 0x80` instead; see [REAL_SYSCALLS.md](REAL_SYSCALLS.md).
 
-**Protocol**:
+#### Counter Device (Port 2)
 
-1. Write filename address to port
-2. Write operation code (0=read, 1=write)
-3. Write data address
-4. Read result status
-
-**Example - Read File**:
-
-```hex
-# Read contents of "data.txt"
-
-# Load filename address
-01 00 40 00 00 00    # LOAD_IMM R0, 0x40
-31 02 00            # OUT 2, R0  (send filename)
-
-# Set operation to read (0)
-01 01 00 00 00 00    # LOAD_IMM R1, 0
-31 02 01            # OUT 2, R1
-
-# Set buffer address
-01 02 60 00 00 00    # LOAD_IMM R2, 0x60
-31 02 02            # OUT 2, R2
-
-# Read status
-30 03 02            # IN R3, 2   (0=success, 1=error)
-
-FF                  # HALT
-
-# Data section
-# Address 0x40: filename
-64 61 74 61 2E 74 78 74 00  # "data.txt\0"
-
-# Address 0x60: buffer (allocated space for file contents)
-```
-
-#### Counter Device (Port 3)
-
-**Purpose**: Simple counter for testing and timing
+**Purpose**: Cycle counter for testing and timing
 
 **Operations**:
 
-- `IN reg, 3`: Read current counter value
-- `OUT 3, reg`: Set counter value
-- Counter auto-increments each CPU cycle
+- `IN reg, 2`: Read the current counter value
+- `OUT reg, 2`: Set the counter value
 
-**Example - Timing Loop**:
+#### Timer Device (Port 8)
 
-```hex
-# Measure loop execution time
-
-# Read initial counter
-18 00 03            # IN R0, 3
-
-# Perform some work (loop 1000 times)
-01 01 E8 03 00 00    # LOAD_IMM R1, 1000
-
-# Loop start (address 0x0A)
-14 01               # DEC R1
-0E 01 00            # CMP R1, R0  (compare with 0)
-10 0A 00 00 00      # JNZ 0x0A    (loop if not zero)
-
-# Read final counter
-18 02 03            # IN R2, 3
-
-# Calculate elapsed time (R2 - R0)
-05 02 00            # SUB R2, R0  (R2 = final - initial)
-
-FF                  # HALT
-```
+The timer device is wired to the CPU interrupt controller and can raise
+timer interrupts.
 
 ### Device Communication Patterns
 
@@ -708,33 +721,29 @@ FF                  # HALT
 # Process null-terminated strings
 01 00 30 00 00 00    # LOAD_IMM R0, 0x30  (string address)
 
-# Loop through string
-06 01 00            # LOAD R1, [R0]     (load character)
-0A 01 02            # CMP R1, R2        (compare with 0)
-0B 20 00 00 00      # JZ 0x20           (end if null)
-
-# Process character in R1
-# ... processing code ...
-
-# Next character
-13 00               # INC R0            (next address)
-07 06 00 00 00      # JMP 0x06          (loop back)
-
-# End
-FF                  # HALT
+# Loop through string (loop body starts at address 0x06)
+06 01 30 00 00 00    # LOAD R1, 0x30+R0   — see note below
 ```
+
+Since `LOAD` takes a fixed address, register-indirect string walking is done
+with `LOADR`: load the address into a register, load the byte with
+`LOADR R1, R0`, increment the address with `INC R0`, and use `CMP` plus a
+conditional jump to loop until the null byte is reached.
 
 ## Debugging and Testing
 
 ### Debug Directives
 
-DemiEngine provides 14 powerful debug directives for program development and troubleshooting. All directives only produce output when the `-d` (debug) flag is enabled.
+Demi defines 14 debug directives (`.print`, `.dump`, `.assert`,
+`.memdump`, `.log`, and others). The assembler accepts them and the native
+compiler skips them, but the VM no longer dispatches them as debug actions:
+opcode 0x42 was repurposed for the exception family (THROW/TRY) used by the
+Demi language, so a VM-mode program using these directives fails with
+`THROW: invalid exception object address`. Avoid them in VM-mode programs;
+use `--debug-step` or `-m` (memory dump) to inspect programs instead.
 
-**Enable debug output**:
-
-```bash
-./bin/demi-engine-debug -d -A your_program.asm
-```
+The directives are listed below for reference. Syntax is accepted by the
+assembler today.
 
 #### Output Directives
 
@@ -892,7 +901,8 @@ Output:
 
 #### Complete Example
 
-See `examples/debug_directives.asm` for a comprehensive demonstration of all debug directives.
+The reference document `docs/DEBUG_DIRECTIVES_IMPLEMENTATION.md` describes the
+intended behavior of each directive.
 
 ```asm
 .memory 1024
@@ -911,64 +921,63 @@ add64 rax, rbx
 .dump                       ; Final state
 ```
 
-### Using the Debug GUI
+### Using the Step Debugger
 
-The debug GUI provides powerful tools for program development and troubleshooting.
+The step debugger lets you walk through a program one instruction at a time.
 
-**Enable GUI**:
+**Enable step debugging**:
 
 ```bash
-./bin/demi-engine your_program.hex --gui
+./bin/demi-engine-debug -A your_program.asm -ds
 ```
 
-**GUI Features**:
-
-- **CPU State**: View all registers, PC, SP, flags in real-time
-- **Memory View**: Hexadecimal dump with address navigation
-- **Device Monitor**: Live status of all connected devices
-- **Step Execution**: Execute one instruction at a time
-- **Breakpoints**: Pause execution at specific addresses (future)
+**Debugger commands** (at the `debug>` prompt): press Enter to step, `c` to
+continue to completion, `r` to print registers, `q` to quit, `h` for help.
 
 ### Common Programming Patterns
 
 #### Function Calls
 
 ```hex
-# Main function
+# Main function (18 bytes, addresses 0x00-0x11)
 01 00 0A 00 00 00    # LOAD_IMM R0, 10
 01 01 05 00 00 00    # LOAD_IMM R1, 5
-0C 20 00 00 00      # CALL add_function  (0x20)
-# Result now in R0
+1A 20 00 00 00      # CALL 0x20  (add function)
 FF                  # HALT
+# Result now in R0
+
+# Padding to address 0x20 (14 bytes of NOP)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00
 
 # Add function at 0x20
-04 00 01            # ADD R0, R1    (R0 = R0 + R1)
-0D                  # RET
+02 00 01            # ADD R0, R1    (R0 = R0 + R1)
+1B                  # RET
 ```
 
 #### Array Processing
 
 ```hex
-# Process array of 5 numbers
+# Process array of 5 numbers (each 1 byte)
 01 00 50 00 00 00    # LOAD_IMM R0, 0x50  (array address)
 01 01 05 00 00 00    # LOAD_IMM R1, 5     (array length)
 01 02 00 00 00 00    # LOAD_IMM R2, 0     (sum)
+01 03 01 00 00 00    # LOAD_IMM R3, 1     (element stride)
 
-# Loop
-02 03 00            # LOAD R3, [R0]     (load array element)
-04 02 03            # ADD R2, R3        (add to sum)
-04 00 04            # ADD R0, R4        (next element - assuming R4=4)
-14 01               # DEC R1            (decrement counter)
-10 08 00 00 00      # JNZ 0x08          (loop if more elements)
+# Loop (body starts at address 0x18)
+41 05 00            # LOADR R5, R0      (load array element)
+02 02 05            # ADD R2, R5        (add to sum)
+02 00 03            # ADD R0, R3        (next element)
+13 01               # DEC R1            (decrement counter)
+0C 18 00 00 00      # JNZ 0x18          (loop if more elements)
 
 FF                  # HALT
 
+# Padding to address 0x50 (39 NOP bytes)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+
 # Array data at 0x50
-0A 00 00 00         # 10
-14 00 00 00         # 20
-1E 00 00 00         # 30
-28 00 00 00         # 40
-32 00 00 00         # 50
+0A 14 1E 28 32      # 10, 20, 30, 40, 50
 ```
 
 ### Error Handling
@@ -978,19 +987,19 @@ Common errors and solutions:
 #### Invalid Memory Access
 
 ```hex
-# Bad: accessing uninitialized memory
-02 00 01            # LOAD R0, [R1]  # R1 not initialized!
+# Bad: LOAD with an address from an uninitialized register (LOADR)
+41 00 01            # LOADR R0, R1  # R1 not initialized!
 
-# Good: initialize address first
+# Good: initialize the address first
 01 01 10 00 00 00    # LOAD_IMM R1, 0x10
-02 00 01            # LOAD R0, [R1]
+41 00 01            # LOADR R0, R1
 ```
 
 #### Stack Overflow
 
 ```hex
 # Bad: infinite recursion
-0C 00 00 00 00      # CALL 0x00  (calls itself)
+1A 00 00 00 00      # CALL 0x00  (calls itself)
 
 # Good: proper base case
 0A 00 01            # CMP R0, R1        (check condition)
@@ -1004,7 +1013,7 @@ Common errors and solutions:
 ```hex
 # Good: check before division
 0A 01 02            # CMP R1, R2        (check if R1 == 0)
-0B 10 00 00 00      # JZ error_handler  (handle zero case)
+0B 10 00 00 00      # JZ 0x10           (handle zero case)
 11 00 01            # DIV R0, R1        (safe division)
 ```
 
@@ -1016,22 +1025,22 @@ Common errors and solutions:
 # Test addition function
 01 00 05 00 00 00    # LOAD_IMM R0, 5
 01 01 03 00 00 00    # LOAD_IMM R1, 3
-1A 50 00 00 00      # CALL add_func
+1A 50 00 00 00      # CALL 0x50  (add function)
 01 02 08 00 00 00    # LOAD_IMM R2, 8  (expected result)
 0A 00 02            # CMP R0, R2
-0B 30 00 00 00      # JZ test_pass
+0B 30 00 00 00      # JZ 0x30  (passed)
 # Test failed
 FF                  # HALT
 
-# Test passed
-30: # Continue with next test...
+# Test passed (at 0x30)
+# Continue with next test...
 ```
 
 ## Advanced Topics
 
 ### Memory Management
 
-DemiEngine provides a flat memory model, but you can implement your own memory management:
+Demi provides a flat memory model, but you can implement your own memory management:
 
 #### Simple Heap Allocator
 
@@ -1042,43 +1051,39 @@ DemiEngine provides a flat memory model, but you can implement your own memory m
 
 # Allocate function (size in R0, returns address in R0)
 04 01 07            # MOV R1, R7        (save current heap top)
-04 07 00            # ADD R7, R0        (advance heap pointer)
+02 07 00            # ADD R7, R0        (advance heap pointer)
 04 00 01            # MOV R0, R1        (return old heap top)
-0D                  # RET
+1B                  # RET
 ```
 
 #### Stack Frame Management
 
 ```hex
 # Function prologue
-0A 06               # PUSH R6           (save old frame pointer)
+08 06               # PUSH R6           (save old frame pointer)
 04 06 07            # MOV R6, R7        (set new frame pointer)
 # ... allocate local variables by adjusting SP
 
 # Function epilogue
 04 07 06            # MOV R7, R6        (restore stack pointer)
-0B 06               # POP R6            (restore frame pointer)
-0D                  # RET
+09 06               # POP R6            (restore frame pointer)
+1B                  # RET
 ```
 
 ### Performance Optimization
 
 #### Loop Unrolling
 
-```hex
-# Unrolled loop (process 4 elements at once)
-02 01 00            # LOAD R1, [R0]     # Element 0
-04 02 01            # ADD R2, R1
-02 01 00            # LOAD R1, [R0+4]   # Element 1
-04 02 01            # ADD R2, R1
-02 01 00            # LOAD R1, [R0+8]   # Element 2
-04 02 01            # ADD R2, R1
-02 01 00            # LOAD R1, [R0+12]  # Element 3
-04 02 01            # ADD R2, R1
+Since `LOAD` takes a fixed address, unrolling works best with the assembler's
+symbolic labels and `LOADR` for pointer walking, or by loading from several
+fixed addresses:
 
-# Advance by 16 bytes (4 elements)
-01 03 10 00 00 00    # LOAD_IMM R3, 16
-04 00 03            # ADD R0, R3
+```hex
+# Load 4 consecutive bytes from fixed addresses
+06 01 50 00 00 00    # LOAD R1, 0x50     # Element 0
+06 02 51 00 00 00    # LOAD R2, 0x51     # Element 1
+06 03 52 00 00 00    # LOAD R3, 0x52     # Element 2
+06 04 53 00 00 00    # LOAD R4, 0x53     # Element 3
 ```
 
 #### Register Allocation
@@ -1090,53 +1095,45 @@ DemiEngine provides a flat memory model, but you can implement your own memory m
 01 02 04 00 00 00    # LOAD_IMM R2, 4    # constant stride
 
 # Loop using only registers
-04 01 03            # ADD R1, R3        # use R3 for data
-04 03 02            # ADD R3, R2        # advance by stride
-14 00               # DEC R0            # decrement counter
-10 XX XX XX XX      # JNZ loop_start    # branch
+02 01 03            # ADD R1, R3        # accumulate
+02 03 02            # ADD R3, R2        # advance by stride
+13 00               # DEC R0            # decrement counter
+0C XX XX XX XX      # JNZ loop_start    # branch
 ```
 
-## Assembly Language (Future)
+## Assembly Language
 
-_This section will be updated when the assembly language compiler is implemented._
-
-The planned assembly language will provide:
-
-- **Symbolic labels** instead of numeric addresses
-- **Mnemonics** for easier instruction writing
-- **Directives** for data definition and memory layout
-- **Macros** for code reuse
-- **Include files** for modular programming
-
-**Planned syntax example**:
+The assembler implements the planned features: symbolic labels, mnemonics,
+directives for data definition and layout, preprocessor directives
+(`.define`, `.include`, `.ifdef`, and friends), and test directives
+(`.test`, `.assert_reg`, and more). See the examples in `examples/x64/` and
+`examples/x86/` for working programs.
 
 ```assembly
 .data
     message: .string "Hello, World!"
-    counter: .dword 0
 
 .text
 main:
-    load_imm r0, message
-    outstr 1, r0
-    halt
+    LOAD_IMM R0, message
+    OUTSTR R0, 1
+    HALT
 
 .end
 ```
-
-This will compile to the hex format currently used by DemiEngine.
 
 ## Examples and Tutorials
 
 ### Complete Program Examples
 
-Check the `tests/` directory for complete example programs:
+Check the `examples/` directory for complete example programs organized by
+target (`x86/`, `x64/`, `demi/`), and `tests/` for the assembly test suite:
 
-- **helloworld.hex**: Basic output
-- **fibonacci.hex**: Recursive algorithm
-- **factorial.hex**: Loop and arithmetic
-- **string_ops.hex**: String manipulation
-- **device_test.hex**: Device I/O demonstration
+- **examples/x64/syscalls/hello_world.asm**: INT 0x80 sys_write output
+- **examples/x64/basic/simple_addition.asm**: Basic arithmetic
+- **examples/x86/features/fpu_showcase.asm**: x87 FPU showcase
+- **examples/demi/hello.dem**: Demi language hello world
+- **tests/arithmetic.test.asm**: In-assembly test format
 
 ### Learning Path
 
@@ -1160,34 +1157,38 @@ Check the `tests/` directory for complete example programs:
 
 ### Instruction Quick Reference
 
-| Mnemonic | Opcode | Format         | Description        |
-| -------- | ------ | -------------- | ------------------ |
-| NOP      | 0x00   | `00`           | No operation       |
-| LOAD_IMM | 0x01   | `01 reg imm32` | Load immediate     |
-| LOAD     | 0x02   | `02 dst src`   | Load from memory   |
-| STORE    | 0x03   | `03 addr src`  | Store to memory    |
-| ADD      | 0x04   | `04 dst src`   | Add registers      |
-| SUB      | 0x05   | `05 dst src`   | Subtract registers |
-| MOV      | 0x04   | `04 dst src`   | Move register      |
-| JMP      | 0x05   | `05 addr32`    | Jump unconditional |
-| PUSH     | 0x08   | `08 reg`       | Push to stack      |
-| POP      | 0x09   | `09 reg`       | Pop from stack     |
-| CALL     | 0x1A   | `1A addr32`    | Call function      |
-| RET      | 0x1B   | `1B`           | Return             |
-| CMP      | 0x0A   | `0A r1 r2`     | Compare registers  |
-| JZ       | 0x0B   | `0B addr32`    | Jump if zero       |
-| JNZ      | 0x0C   | `0C addr32`    | Jump if not zero   |
-| OUTSTR   | 0x39   | `39 port reg`  | Output string      |
-| HALT     | 0xFF   | `FF`           | Stop execution     |
+| Mnemonic | Opcode | Format            | Description              |
+| -------- | ------ | ----------------- | ------------------------ |
+| NOP      | 0x00   | `00`              | No operation             |
+| LOAD_IMM | 0x01   | `01 reg imm32`    | Load immediate           |
+| ADD      | 0x02   | `02 dst src`      | Add registers            |
+| SUB      | 0x03   | `03 dst src`      | Subtract registers       |
+| MOV      | 0x04   | `04 dst src`      | Move register            |
+| JMP      | 0x05   | `05 addr32`       | Jump unconditional       |
+| LOAD     | 0x06   | `06 reg addr32`   | Load byte from memory    |
+| STORE    | 0x07   | `07 reg addr32`   | Store low byte to memory |
+| PUSH     | 0x08   | `08 reg`          | Push to stack            |
+| POP      | 0x09   | `09 reg`          | Pop from stack           |
+| CMP      | 0x0A   | `0A r1 r2`        | Compare registers        |
+| JZ       | 0x0B   | `0B addr32`       | Jump if zero             |
+| JNZ      | 0x0C   | `0C addr32`       | Jump if not zero         |
+| CALL     | 0x1A   | `1A addr32`       | Call function            |
+| RET      | 0x1B   | `1B`              | Return                   |
+| IN       | 0x30   | `30 reg port`     | Input from port          |
+| OUT      | 0x31   | `31 reg port`     | Output to port           |
+| OUTSTR   | 0x39   | `39 reg port`     | Output string            |
+| HALT     | 0xFF   | `FF`              | Stop execution           |
 
 ### Device Port Map
 
-| Port  | Device    | Purpose              |
-| ----- | --------- | -------------------- |
-| 1     | Console   | Text I/O             |
-| 2     | File      | File system access   |
-| 3     | Counter   | Timer/counter        |
-| 4     | Serial    | Hardware serial port |
-| 5-255 | Available | For custom devices   |
+| Port  | Device    | Purpose                     |
+| ----- | --------- | --------------------------- |
+| 1     | Console   | Text I/O                    |
+| 2     | Counter   | Cycle counter               |
+| 3     | Serial    | Hardware serial port        |
+| 4     | File      | Disk-backed storage         |
+| 5, 6  | RAM disk  | Data port and control port  |
+| 8     | Timer     | Timer interrupts            |
+| other | Available | For custom devices          |
 
-This completes the comprehensive usage documentation for DemiEngine programming!
+This completes the usage documentation for Demi programming.

@@ -1,0 +1,38 @@
+// alg_bsearch.dem — binary search 100 fixed targets in a sorted 128-element array
+// category: Demi Math
+// expect: done
+
+#include Console = <stdlib.io>;
+
+pub fn main() -> i32 {
+    let mut a = [];
+    let mut i = 0;
+    while i < 128 {
+        a[i] = i * 8 + 5;
+        i = i + 1;
+    }
+    let mut found = 0;
+    let mut t = 0;
+    while t < 100 {
+        let key = (t * 13 + 5) % 1024;
+        let mut lo = 0;
+        let mut hi = 127;
+        while hi - lo > 0 {
+            let mid = (lo + hi) / 2;
+            if key > a[mid] {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        if (lo < 128) && (a[lo] == key) {
+            found = found + 1;
+        }
+        t = t + 1;
+    }
+    Console.print_int(found);
+    Console.print_i32(10);
+    Console.print("done");
+    Console.print_i32(10);
+    return 0;
+}

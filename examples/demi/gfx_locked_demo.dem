@@ -1,0 +1,63 @@
+// gfx_locked_demo.dem — fixed-size window (gfx.resizable)
+//
+// Same gradient scene as gfx_demo, but the window is locked at 320x240:
+// gfx.resizable(1) pins min=max=current, so the WM refuses resize drags.
+// The framebuffer is sized for 320x240 exactly.
+//
+// Expected Output (console):
+//   gfx: locked 320x240 window
+//   gfx: closed (quit)
+//
+// Requires an X11 display. Try resizing the window — the WM clamps it
+// back to 320x240 (native builds; VM mode's virtual display is always
+// fixed-size and ignores the lock).
+
+#include Gfx = <stdlib.gfx>;
+#include Console = <stdlib.io>;
+#include Mem = <stdlib.memory>;
+
+pub fn main() -> i32 {
+    let W = 320;
+    let H = 240;
+    let st = sys.alloc(80 + W * H * 4);
+    let fb = st + 80;
+    if st == -1 {
+        Console.println("gfx: alloc failed");
+        return 1;
+    }
+    Gfx.state_init(st, fb, W, H);
+
+    if gfx.open(W, H) == -1 {
+        Console.println("gfx: no window (headless or native build)");
+        return 1;
+    }
+    // lock BEFORE presenting: min=max=320x240, the WM clamps resize drags
+    gfx.resizable(1);
+
+    Console.print("gfx: locked ");
+    Console.print_int(W);
+    Console.print("x");
+    Console.print_int(H);
+    Console.println(" window");
+
+    let mut y = 0;
+    while y < H {
+        Gfx.set_fg(st, Gfx.color(0, 255 - y * 255 / H, 255));
+        Gfx.hline(st, 0, y, W);
+        y = y + 1;
+    }
+    Gfx.set_fg(st, 0xFFFFFF);
+    Gfx.font_str(st, 8, H / 2 - 4, "LOCKED 320x240");
+    gfx.present(fb, W, H);
+
+    let ev = gfx.poll();
+    // Run until the window is closed (poll 1). The window is size-locked
+    // (gfx.resizable above), so resizes can't move it; keys keep it open.
+    while ev != 1 {
+        ev = gfx.poll();
+    }
+
+    gfx.close();
+    Console.println("gfx: closed (quit)");
+    return 0;
+}

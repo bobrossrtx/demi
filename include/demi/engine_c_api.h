@@ -64,6 +64,11 @@ DEMI_API demi_engine_t demi_engine_create_sandboxed(const char* jail_root_path, 
 
 DEMI_API void demi_engine_destroy(demi_engine_t engine);
 
+/* Returns true when the handle refers to a live engine (magic + engine
+ * pointer intact). Lets hosts verify handles before any other call —
+ * destroyed or foreign pointers report false instead of faulting. */
+DEMI_API bool demi_engine_is_valid(demi_engine_t engine);
+
 /* Error reporting */
 DEMI_API const char* demi_engine_last_error(demi_engine_t engine);
 DEMI_API int demi_engine_last_error_code(demi_engine_t engine);

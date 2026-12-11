@@ -1,0 +1,22 @@
+// math.dem — Function calls and arithmetic
+// Prints square(7)=49 and cube(3)=27
+
+#include Console = <stdlib.io>;
+
+fn square(x: i32) -> i32 {
+    return x * x;
+}
+
+fn cube(x: i32) -> i32 {
+    return x * square(x);
+}
+
+pub fn main() -> i32 {
+    let s = square(7);
+    let c = cube(3);
+    Console.print_int(s);
+    Console.print_i32(32);  // space
+    Console.print_int(c);
+    Console.print_i32(10);  // newline
+    return 0;
+}

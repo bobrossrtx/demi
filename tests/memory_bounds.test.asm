@@ -1,6 +1,6 @@
 ; Memory Bounds Error Test Suite
 ; Tests for out-of-bounds memory access and pointer errors
-; Author: copilot
+; Author: DemiEngine Team
 ; Category: Error Handling
 ; Phase: 3
 
@@ -10,7 +10,7 @@
 
 .test "LOAD from address zero" {
     .description "Test loading from address 0"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     .tag "bounds"
@@ -24,7 +24,7 @@
 
 .test "LOAD from very high address" {
     .description "Test loading from high memory address"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     .tag "bounds"
@@ -37,7 +37,7 @@
 
 .test "LOADR with valid high address" {
     .description "Test LOADR with high address in bounds"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     .tag "indirect"
@@ -54,7 +54,7 @@
 
 .test "LOADR with register address chain" {
     .description "Test LOADR following address stored in register"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     .tag "indirect"
@@ -74,7 +74,7 @@
 
 .test "LOADR with zero address" {
     .description "Test LOADR with address 0 (null pointer dereference simulation)"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     .tag "null"
@@ -91,7 +91,7 @@
 
 .test "STORE to address zero" {
     .description "Test storing to address 0"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     .tag "bounds"
@@ -103,7 +103,7 @@
 
 .test "STORE to high address" {
     .description "Test storing to high memory address"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     
@@ -118,7 +118,7 @@
 
 .test "STORER with register addressing" {
     .description "Test STORER using register as address pointer"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     .tag "indirect"
@@ -140,7 +140,7 @@
 
 .test "unaligned memory access" {
     .description "Test memory access at odd address (alignment test)"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     .tag "alignment"
@@ -156,7 +156,7 @@
 
 .test "sequential unaligned accesses" {
     .description "Test multiple unaligned memory accesses"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     .tag "alignment"
@@ -186,7 +186,7 @@
 
 .test "overwrite same address multiple times" {
     .description "Test writing to same memory location repeatedly"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     .tag "overwrite"
@@ -208,7 +208,7 @@
 
 .test "sequential memory writes" {
     .description "Test sequential memory writes to adjacent addresses"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     .tag "sequential"
@@ -243,7 +243,7 @@
 
 .test "indirect load chain" {
     .description "Test chain of indirect loads"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     .tag "indirect"
@@ -267,7 +267,7 @@
 
 .test "circular pointer reference" {
     .description "Test circular pointer chain"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "memory"
     .tag "circular"
@@ -295,7 +295,7 @@
 
 .test "JMP to valid code address" {
     .description "Test jumping within valid code region"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "control"
     .tag "bounds"
@@ -312,7 +312,7 @@ skip:
 
 .test "CALL and RET memory effects" {
     .description "Test CALL/RET stack usage"
-    .author "copilot"
+    .author "DemiEngine Team"
     .category "Error Handling"
     .tag "call"
     .tag "stack"

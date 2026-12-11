@@ -1,0 +1,47 @@
+// classes.dem — namespaces and classes with visibility
+// Demonstrates namespaces, classes with public/private members, methods
+// with implicit `self`, and dotted struct literals.
+//
+// Expected Output:
+//   Counter: 5 10
+//   geometry: 3+4=7
+
+#include Console = <stdlib.io>;
+
+namespace demo {
+    class Counter {
+        private count: i32;
+        private step: i32;
+
+        pub fn set_step(s: i32) {
+            self.step = s;
+        }
+
+        pub fn inc() -> i32 {
+            self.count = self.count + self.step;
+            return self.count;
+        }
+    }
+
+    fn origin() -> i32 {
+        return 0;
+    }
+
+    pub fn origin_value() -> i32 {
+        return origin();   // same-namespace bare call
+    }
+}
+
+pub fn main() -> i32 {
+    let c = demo.Counter { count: 0, step: 0 };
+    c.set_step(5);
+    Console.print("Counter: ");
+    Console.print_int(c.inc());
+    Console.print_int(c.inc());
+    Console.print_i32(10);
+
+    Console.print("geometry: ");
+    Console.print_int(demo.origin_value());
+    Console.print_i32(10);
+    return 0;
+}

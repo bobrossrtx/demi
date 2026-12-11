@@ -1,6 +1,6 @@
 # Testing Documentation
 
-This directory contains all testing-related documentation for DemiEngine, including test framework design, test writing guides, and testing status reports.
+This directory contains all testing-related documentation for Demi, including test framework design, test writing guides, and testing status reports.
 
 ## Contents
 
@@ -12,26 +12,24 @@ This directory contains all testing-related documentation for DemiEngine, includ
 
 ### Status & Implementation
 
-- **[TEST_FRAMEWORK_STATUS.md](TEST_FRAMEWORK_STATUS.md)** - Current testing status and coverage (188/188 tests passing)
-- **[TEST_ENHANCEMENT_SUMMARY.md](TEST_ENHANCEMENT_SUMMARY.md)** - Summary of test framework improvements
-- **[NEGATIVE_TEST_IMPLEMENTATION.md](NEGATIVE_TEST_IMPLEMENTATION.md)** - Negative/error case testing implementation
+- **[TEST_FRAMEWORK_STATUS.md](TEST_FRAMEWORK_STATUS.md)** - Current testing status and coverage
 
 ### Historical Test Status Reports
 
-- **[TEST_EXECUTION_COMPLETE.md](TEST_EXECUTION_COMPLETE.md)** - Historical test completion report
-- **[TEST_SUITE_SUMMARY.md](TEST_SUITE_SUMMARY.md)** - Historical test suite summary
-- **[TEST_STATUS_SUMMARY.md](TEST_STATUS_SUMMARY.md)** - Historical status summary
-- **[TEST_FLAG_IMPLEMENTATION.md](TEST_FLAG_IMPLEMENTATION.md)** - Historical flag implementation notes
-- **[VALIDATION_TEST_RESULTS.md](VALIDATION_TEST_RESULTS.md)** - Historical validation results
+The point-in-time status reports, enhancement summaries, and implementation
+notes (TEST_EXECUTION_COMPLETE, TEST_SUITE_SUMMARY, TEST_STATUS_SUMMARY,
+TEST_ENHANCEMENT_SUMMARY, TEST_FLAG_IMPLEMENTATION, VALIDATION_TEST_RESULTS,
+NEGATIVE_TEST_IMPLEMENTATION, OPCODE_VERIFICATION_REPORT) live in
+[../archive/testing/](../archive/testing/).
 
 ## Current Test Status
 
-**Total**: 516 passed, 3 skipped, 0 failed (519 total)
+The suite grows continuously. Run the runners for live counts; both target 0 failures:
 
-- **Unit Tests**: 145/145 ✅
-- **In-Assembly Tests**: 371 passed, 3 skipped, 0 failed (374 total)
-
-**Last Updated**: Documentation update reflecting current test status
+```bash
+./bin/demi-engine-debug -t    # unit tests
+./bin/demi-engine-debug -at   # assembly tests
+```
 
 ## Quick Start
 
@@ -39,19 +37,16 @@ This directory contains all testing-related documentation for DemiEngine, includ
 
 ```bash
 # Filter output (applies to both -ut and -at)
-./bin/demi-engine --test-filter fails   # show only failing tests
-./bin/demi-engine --test-filter success # show only passing tests (alias: 'pass')
+./bin/demi-engine-debug -t --test-filter fails     # show only failing tests
 
-# Run all tests
-./bin/demi-engine --test
+# Run unit tests
+./bin/demi-engine-debug -t
 
-# Run specific test categories
-./bin/demi-engine --unit-test           # Unit tests only
-./bin/demi-engine --assembly-test       # Assembly tests only
-./bin/demi-engine --integration-test    # Integration tests only
+# Run assembly tests
+./bin/demi-engine-debug -at
 
 # Run tests quietly (just results)
-./bin/demi-engine --assembly-test-quiet
+./bin/demi-engine-debug -atq
 ```
 
 ### Writing Tests
@@ -73,23 +68,15 @@ Located in `src/test/`
 
 ### 2. Assembly Tests (In-code)
 
-Embedded in assembly files under `tests/asm/`
+Embedded in assembly files under `tests/` (naming: `*.test.asm`)
 
 - Real assembly program execution
 - Multi-instruction workflows
 - Error handling validation
 
-### 3. Integration Tests (Hex Files)
-
-Located in `tests/hex/`
-
-- Complete program execution
-- System-level validation
-- Multi-component interactions
-
 ## Related Documentation
 
-- **Test Examples**: `/tests/asm/README.md`
+- **Test Examples**: `tests/`
 - **Contributing Guide**: `/CONTRIBUTING.md`
 - **Codebase Testing Module**: `/docs/codebase/modules/testing.md`
 

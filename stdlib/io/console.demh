@@ -1,0 +1,34 @@
+// io/console.demh — module stdlib.io.console
+// Implemented in stdlib/src/console.asm, exported by libdemi_stdlib.so.
+
+namespace io.console {
+    // Print a NUL-terminated string.
+    fn print(s: string) -> void;
+    // Print a NUL-terminated string followed by a newline.
+    fn println(s: string) -> void;
+    // Print a 32-bit integer in decimal (signed).
+    fn print_int(n: i32) -> void;
+    // Print the low byte of n as one raw character.
+    fn print_i32(n: i32) -> void;
+    // Print one raw character (the low byte of c).
+    fn print_char(c: i32) -> void;
+    // Print n as 8 uppercase hex digits.
+    fn print_hex(n: i32) -> void;
+    // Print "true" or "false" for a nonzero/zero value.
+    fn print_bool(v: i32) -> void;
+    // Print n as unsigned decimal.
+    fn print_u32(n: u32) -> void;
+    // Print n as signed 64-bit decimal.
+    fn print_i64(n: i64) -> void;
+    // Read one line from stdin into buf (up to max_len bytes, newline
+    // consumed), NUL-terminating it. Returns the byte count written,
+    // or -1 when EOF is hit before any byte was read.
+    fn read_line(buf: string, max_len: i32) -> i32;
+    // Read one line from stdin and parse it as a signed decimal integer.
+    // Returns 0 when the line has no digits or on EOF.
+    fn read_i32() -> i32;
+    // Read one raw byte from stdin (blocking). Returns the byte value, or
+    // -1 on EOF. The newline after a read_line/read_char is consumed by
+    // the next read call.
+    fn read_char() -> i32;
+}

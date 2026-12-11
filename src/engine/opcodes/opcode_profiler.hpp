@@ -60,10 +60,9 @@ private:
     bool enabled_ = false;
 };
 
-// Inline profiling macro for use in dispatchers
-// When profiling is disabled, this compiles to nothing (zero overhead)
-#ifndef NDEBUG
-    #define OPCODE_PROFILE(op) OpcodeProfiler::instance().record(op)
-#else
-    #define OPCODE_PROFILE(op) ((void)0)
-#endif
+// Inline profiling macro for use in dispatchers.
+// Always compiled in: the record() call is a bounds-checked array increment
+// gated on enabled_, so a disabled profiler costs one predictable branch —
+// the NDEBUG gate here silently broke every profiling test in release
+// builds (counts stayed zero).
+#define OPCODE_PROFILE(op) OpcodeProfiler::instance().record(op)

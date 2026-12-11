@@ -3,6 +3,11 @@
 **Last Updated:** December 2025  
 **Purpose:** Complete reference for all missing features, opcodes, and improvements needed in the Demi project.
 
+> **Snapshot note:** items in this list may have shipped since December 2025
+> (several have — 64-bit OR/XOR/NOT/SHL/SHR64, the exception framework, and
+> stack-frame locals among them). Cross-check `docs/reference/OPCODE_STATUS.md`
+> and `TODO.md` before picking up work from this file.
+
 ---
 
 ## Table of Contents
@@ -737,6 +742,13 @@ Float support in basic SIMD - Priority P1
 - **Location:** `src/engine/opcodes/f*.cpp and docs/reference/FPU_REFERENCE.md`
 
 Opcode Assignment Conflicts to Resolve: 
+
+**RESOLVED 2026-12-01:** the conflict was between FPU_REFERENCE.md (ground
+truth: FSIN=0xAA, FCOS=0xAB, FTAN=0xAC, FSQRT=0xAD — matching
+opcode_registry.cpp) and the historical plan FUTURE_OPCODES.md (which
+assigned 0xB0-0xB3 to the math functions). FUTURE_OPCODES.md is a bannered
+historical document; FPU_REFERENCE and the registry agree. No code change
+needed. FABS (0xAE) and FCHS (0xAF) verified implemented and documented.
 
 FSIN is assigned both 0xAA and 0xB1 in different documentation files
 Resolution: Audit implementation in fsin.cpp, pick correct value, update all docs
