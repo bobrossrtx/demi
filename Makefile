@@ -356,10 +356,10 @@ force-rebuild:
 # Install system prerequisites
 prereqs:
 	@echo "📦 Checking system prerequisites..."
-	@if ! dpkg -s build-essential pkg-config >/dev/null 2>&1; then \
+	@if ! dpkg -s build-essential pkg-config libx11-dev >/dev/null 2>&1; then \
 		echo "🔧 Installing required system libraries..."; \
 		sudo apt-get -qq update && sudo apt-get -qq install -y \
-			build-essential pkg-config; \
+			build-essential pkg-config libx11-dev; \
 	else \
 		echo "✅ All required system libraries are installed"; \
 	fi

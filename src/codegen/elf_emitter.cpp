@@ -167,14 +167,6 @@ static constexpr char kGregsLabel[] =
 static constexpr size_t kGregsLabelLen = 77;
 static constexpr size_t kFaultMsgLen = kFaultPrefixLen + kGregsLabelLen;  // 106, no NULs
 
-// D5 blob-area layout arithmetic: total bytes of [5 blobs][hex digits][greg
-// offsets][dump label] (the rt_sigreturn trampoline follows, not part of
-// this sum). Used to place the shared tables before any bytes exist.
-static uint64_t area_base_size(size_t blobs, size_t blob_size, size_t hexdigits,
-                               size_t offsets_table, size_t labels) {
-    return blobs * blob_size + hexdigits + offsets_table + labels;
-}
-
 // Build one handler blob's CODE (no prefix/scratch/tables). The vaddr
 // immediates are patched by the caller with the final blob-area layout.
 // Instruction lengths are fixed, so the code size is vaddr-independent.
@@ -203,7 +195,6 @@ static std::vector<uint8_t> build_fault_handler_code(
     push({0x4C, 0x8B, 0xFA});
     // write(2, prefix, 28): the prefix lives right after this code; the
     // lea rel32 is patched once the code length is known.
-    const size_t prefix_lea = c.size();
     push({0x48, 0x8D, 0x35, 0, 0, 0, 0});       // lea rsi, [rip+rel32]
     push({0xBA}); push32(static_cast<uint32_t>(kFaultMsgLen));  // mov edx, len
     push({0xBF, 0x02, 0, 0, 0});                // mov edi, 2
@@ -493,8 +484,6 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
         const size_t nregs = kDumpRegs;
         const uint64_t hexdigits_vaddr = base_vaddr + blob_size * 5;
         const uint64_t offsets_vaddr = hexdigits_vaddr + 16;
-        const size_t labels_len = std::strlen(kGregsLabel);
-        
 
         std::vector<uint8_t> area;
         for (const auto& fault : kFaults) {
@@ -597,7 +586,7 @@ std::vector<uint8_t> ELFEmitter::build_start_stub(size_t& stub_size_out,
 
 std::vector<uint8_t> ELFEmitter::generate_executable(
     const std::vector<uint8_t>& compiled_code,
-    const std::string& entry_name,
+    [[maybe_unused]] const std::string& entry_name,
     bool include_debug_info,
     const std::string& source_file,
     const std::vector<std::pair<uint64_t, uint32_t>>* line_entries,
@@ -766,7 +755,6 @@ std::vector<uint8_t> ELFEmitter::generate_executable(
                 (elf.size() - dynsym_off) / 24));
             push_sym(no);
         }
-        uint64_t dynsym_size = elf.size() - dynsym_off;
 
         // .hash: nbucket = nsym (identity), nchain = nsym
         uint64_t hash_off = elf.size();
@@ -776,11 +764,9 @@ std::vector<uint8_t> ELFEmitter::generate_executable(
         le32(w4, nsym); elf.insert(elf.end(), w4, w4 + 4);
         for (uint32_t b = 0; b < nsym; b++) { le32(w4, b % nsym); elf.insert(elf.end(), w4, w4 + 4); }
         for (uint32_t c = 0; c < nsym; c++) { le32(w4, c + 1 < nsym ? c + 1 : 0); elf.insert(elf.end(), w4, w4 + 4); }
-        uint64_t hash_size = elf.size() - hash_off;
 
         // .rela.plt: JUMP_SLOT entries; r_offset = the GOT slot vaddr
         uint64_t rela_off = elf.size();
-        uint64_t got_base_vaddr = BASE_ADDR + elf.size() + 24 * names.size() + 24;
         // (24 = PLT0 placeholder we no longer need; keep GOT[0..2] reserved)
         // Reserve the rela table first so the GOT vaddr is stable:
         elf.resize(rela_off + 24 * names.size(), 0);
@@ -1186,9 +1172,6 @@ std::vector<uint8_t> ELFEmitter::build_stripped_with_debuglink(
     auto le32 = [&](std::vector<uint8_t>& buf, uint32_t v) {
         for (int i = 0; i < 4; ++i) buf.push_back((v >> (i * 8)) & 0xFF);
     };
-    auto le64 = [&](std::vector<uint8_t>& buf, uint64_t v) {
-        for (int i = 0; i < 8; ++i) buf.push_back((v >> (i * 8)) & 0xFF);
-    };
 
     const uint64_t shoff = rd64(0x28);
     const uint16_t shnum = rd16(0x3C);
@@ -1308,9 +1291,6 @@ std::vector<uint8_t> ELFEmitter::build_stripped_with_debuglink(
     auto put16 = [&](size_t off, uint16_t v) {
         out[off] = v & 0xFF;
         out[off + 1] = (v >> 8) & 0xFF;
-    };
-    auto put32 = [&](size_t off, uint32_t v) {
-        for (int i = 0; i < 4; ++i) out[off + i] = (v >> (i * 8)) & 0xFF;
     };
     auto put64 = [&](size_t off, uint64_t v) {
         for (int i = 0; i < 8; ++i) out[off + i] = (v >> (i * 8)) & 0xFF;
@@ -1487,7 +1467,7 @@ static void append_fault_handlers_32(std::vector<uint8_t>& stub, uint32_t stub_v
 
 std::vector<uint8_t> ELFEmitter::generate_executable_32(
     const std::vector<uint8_t>& compiled_code,
-    const std::string& entry_name)
+    [[maybe_unused]] const std::string& entry_name)
 {
     // 32-bit stub: allocate regfile + memory, then fall through to compiled code
     // Uses int 0x80 for syscalls (32-bit ABI)
@@ -1573,7 +1553,7 @@ std::vector<uint8_t> ELFEmitter::generate_executable_32(
         const uint32_t blobs_size = static_cast<uint32_t>(std::size(kFaultHandler32)) * 4;
         const uint32_t user_code_vaddr = blobs_start + blobs_size;
         handlers_blob.push_back(0xE9);
-        handlers_blob.push_back(user_code_vaddr - (jmp_site + 5) & 0xFF);
+        handlers_blob.push_back(static_cast<uint8_t>((user_code_vaddr - (jmp_site + 5)) & 0xFF));
         handlers_blob.push_back(((user_code_vaddr - (jmp_site + 5)) >> 8) & 0xFF);
         handlers_blob.push_back(((user_code_vaddr - (jmp_site + 5)) >> 16) & 0xFF);
         handlers_blob.push_back(((user_code_vaddr - (jmp_site + 5)) >> 24) & 0xFF);
