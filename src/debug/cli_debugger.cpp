@@ -651,8 +651,6 @@ void CliDebugger::cmd_step(const std::string& args) {
         // Per-instruction trace for multi-step so each executed instruction
         // is visible (single step prints the full context below).
         if (n > 1) {
-            std::string text;
-            const uint32_t pc_before = cpu_.get_pc();
             // step_once already advanced PC; re-format the *previous*
             // instruction by walking back is unreliable — instead show the
             // completed step count and current PC line.
