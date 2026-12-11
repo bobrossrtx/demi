@@ -30,30 +30,30 @@ jobs:
         run: |
           OUTPUT=$(./bin/demi-engine-debug -ut 2>&1)
           echo "$OUTPUT"
-          # Extract pass/fail from summary line: "Unit Tests: N passed / M"
-          PASSED=$(echo "$OUTPUT" | grep -oP 'Unit Tests:\s+\K\d+(?= passed)')
-          TOTAL=$(echo "$OUTPUT" | grep -oP 'Unit Tests:\s+\d+ passed / \K\d+')
-          FAILED=$(echo "$OUTPUT" | grep -oP '\d+(?= test\(s\) failed)' || echo "0")
-          echo "unit_passed=${PASSED:-0}" >> $GITHUB_OUTPUT
-          echo "unit_total=${TOTAL:-0}" >> $GITHUB_OUTPUT
-          echo "unit_failed=${FAILED:-0}" >> $GITHUB_OUTPUT
+          # Summary line format: "Unit Tests: N passed / M"
+          PASSED=$(echo "$OUTPUT" | grep -oP 'Unit Tests:\s+\K\d+(?= passed)' || echo 0)
+          TOTAL=$(echo "$OUTPUT" | grep -oP 'Unit Tests:\s+\d+ passed / \K\d+' || echo 0)
+          FAILED=$((TOTAL - PASSED))
+          echo "unit_passed=$PASSED" >> $GITHUB_OUTPUT
+          echo "unit_total=$TOTAL" >> $GITHUB_OUTPUT
+          echo "unit_failed=$FAILED" >> $GITHUB_OUTPUT
           # Exit non-zero if any failures
-          if [ "${FAILED:-0}" -gt 0 ]; then exit 1; fi
+          if [ "$FAILED" -gt 0 ]; then exit 1; fi
 
       - name: Run assembly tests
         id: asm
         run: |
           OUTPUT=$(./bin/demi-engine-debug -atq 2>&1)
           echo "$OUTPUT"
-          # Extract: "Total Tests: N (passed: P, failed: F, skipped: S)"
-          TOTAL=$(echo "$OUTPUT" | grep -oP 'Total Tests:\s+\K\d+')
-          PASSED=$(echo "$OUTPUT" | grep -oP 'passed:\s+\K\d+')
-          FAILED=$(echo "$OUTPUT" | grep -oP 'failed:\s+\K\d+')
-          echo "asm_total=${TOTAL:-0}" >> $GITHUB_OUTPUT
-          echo "asm_passed=${PASSED:-0}" >> $GITHUB_OUTPUT
-          echo "asm_failed=${FAILED:-0}" >> $GITHUB_OUTPUT
+          # Summary line format: "Assembly Tests: N passed / M"
+          PASSED=$(echo "$OUTPUT" | grep -oP 'Assembly Tests:\s+\K\d+(?= passed)' || echo 0)
+          TOTAL=$(echo "$OUTPUT" | grep -oP 'Assembly Tests:\s+\d+ passed / \K\d+' || echo 0)
+          FAILED=$((TOTAL - PASSED))
+          echo "asm_total=$TOTAL" >> $GITHUB_OUTPUT
+          echo "asm_passed=$PASSED" >> $GITHUB_OUTPUT
+          echo "asm_failed=$FAILED" >> $GITHUB_OUTPUT
           # Exit non-zero if any failures
-          if [ "${FAILED:-0}" -gt 0 ]; then exit 1; fi
+          if [ "$FAILED" -gt 0 ]; then exit 1; fi
 
       - name: Install standard library
         # The Demi regression suites resolve #include <stdlib.*> from the
