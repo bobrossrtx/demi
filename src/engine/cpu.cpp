@@ -1716,7 +1716,11 @@ void CPU::handle_syscall(bool& running) {
                         if (!safe) { result = -EACCES; break; }
                         path = safe->string();
                     }
-                    result = ::execve(path.c_str(), nullptr, nullptr);
+                    // POSIX: argv and envp must be non-null arrays; pass an
+                    // empty environment rather than nullptr (UB).
+                    char* const no_env[] = {nullptr};
+                    char* const no_args[] = {nullptr};
+                    result = ::execve(path.c_str(), no_args, no_env);
                 } else {
                     result = -EFAULT;
                 }

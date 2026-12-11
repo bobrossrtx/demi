@@ -96,15 +96,16 @@ private:
     std::vector<std::string> errors;
     std::vector<Warning> warnings;
     std::unordered_map<std::string, Symbol> symbol_table;
+
+    // Current assembly state
+    uint32_t current_address;
     // Static tables: built once per process (identical for every engine
     // instance), shared by reference. The init functions fill function-local
     // statics; see assembler.cpp. Never mutated after init.
     const std::unordered_map<std::string, uint8_t>& mnemonic_to_opcode;
     const std::unordered_map<std::string, uint8_t>& register_to_number;
     const std::unordered_map<std::string, uint8_t>& register_sizes; // register name -> size in bits (32 or 64)
-    
-    // Current assembly state
-    uint32_t current_address;
+
     // Base address for label resolution and emission: when nonzero, labels
     // and absolute jump operands resolve to base+offset so the emitted
     // bytecode can be spliced at that offset of a larger program (the

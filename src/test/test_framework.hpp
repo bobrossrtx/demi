@@ -605,7 +605,7 @@ public:
     }
 
     // Test assembler directives and symbol resolution
-    void assert_symbol_value(const std::string& symbol_name, uint32_t expected_value) {
+    void assert_symbol_value([[maybe_unused]] const std::string& symbol_name, [[maybe_unused]] uint32_t expected_value) {
         // If we have a program, we can look up symbols from the last assemble_code call
         // Otherwise, throw with a helpful message
         if (program.empty()) {
@@ -1201,14 +1201,14 @@ public:
 
 // Macros for easy test registration
 #define TEST_CASE(test_name, category) \
-    static void test_function_##test_name(TestContext& ctx); \
+    static void test_function_##test_name([[maybe_unused]] TestContext& ctx); \
     static TestRegistrar test_registrar_##test_name(#test_name, category, test_function_##test_name); \
-    static void test_function_##test_name(TestContext& ctx)
+    static void test_function_##test_name([[maybe_unused]] TestContext& ctx)
 
 #define TEST_CASE_EXPECT_ERROR(test_name, category) \
-    static void test_function_##test_name(TestContext& ctx); \
+    static void test_function_##test_name([[maybe_unused]] TestContext& ctx); \
     static TestRegistrar test_registrar_##test_name(#test_name, category, test_function_##test_name, true); \
-    static void test_function_##test_name(TestContext& ctx)
+    static void test_function_##test_name([[maybe_unused]] TestContext& ctx)
 
 // Function to run all tests (for integration with existing main)
 inline std::vector<TestResult> run_unit_tests() {

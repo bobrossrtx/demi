@@ -1209,7 +1209,7 @@ void handle_load_imm(CPU& cpu, const std::vector<uint8_t>& program, bool& runnin
 }
 
 // Implementation for LEA (Load Effective Address)
-void handle_wide(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_wide(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     // WIDE prefix (item 6): the next LOAD/STORE/SWAP accesses a 4-byte
     // little-endian dword. Latch the flag; the memory instruction clears it.
     cpu.set_wide_pending(true);
@@ -1361,7 +1361,7 @@ void handle_exception_family(CPU& cpu, const std::vector<uint8_t>& program, bool
 }
 
 
-void handle_lea_rodata(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_lea_rodata(CPU& cpu, const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     // LEA_RODATA reg, imm32 — native-image string/rodata address.
     // On the VM there is no rodata section: the register reads 0 and the
     // instruction is skipped (6 bytes: opcode + reg + imm32).
@@ -1437,7 +1437,7 @@ void handle_mul(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 #if defined(__GNUC__) || defined(__clang__)
             #pragma GCC diagnostic push
             #pragma GCC diagnostic ignored "-Wpedantic"
-            unsigned __int128 result128 = static_cast<unsigned __int128>(val1) * static_cast<unsigned __int128>(val2);
+            __extension__ unsigned __int128 result128 = static_cast<unsigned __int128>(val1) * static_cast<unsigned __int128>(val2);
             uint64_t result = static_cast<uint64_t>(result128);
             #pragma GCC diagnostic pop
 #else
@@ -2159,8 +2159,6 @@ void handle_sub(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
             uint64_t val1 = cpu.get_register_mode_aware(static_cast<Register>(reg1));
             uint64_t val2 = cpu.get_register_mode_aware(static_cast<Register>(reg2));
             uint64_t result = val1 - val2;
-            uint64_t mask = cpu.get_operand_mask();
-            uint64_t masked_result = result & mask;
 
             // Flags: shared mode-aware setter (G3a).
             set_sub_flags(cpu, val1, val2, result);
@@ -4593,7 +4591,7 @@ void handle_imul(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 #if defined(__GNUC__) || defined(__clang__)
             #pragma GCC diagnostic push
             #pragma GCC diagnostic ignored "-Wpedantic"
-            __int128 signed_result = static_cast<__int128>(sval1) * static_cast<__int128>(sval2);
+            __extension__ __int128 signed_result = static_cast<__int128>(sval1) * static_cast<__int128>(sval2);
             uint64_t result = static_cast<uint64_t>(signed_result);
             #pragma GCC diagnostic pop
 #else
@@ -4628,12 +4626,11 @@ void handle_imul(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
                 overflow = (truncated != static_cast<int64_t>(signed_result));
             } else {
                 // Check if the 128-bit result fits in 64 bits (sign-extended)
-                int64_t truncated_result = static_cast<int64_t>(result);
-                __int128 upper = signed_result >> 64;
+                __extension__ __int128 upper = signed_result >> 64;
                 overflow = (upper != 0 && upper != -1) ||
                            ((static_cast<int64_t>(result) < 0) != (static_cast<int64_t>(static_cast<uint64_t>(signed_result)) < 0));
                 // Simpler: the upper 64 bits must be all 0 or all 1 (sign extension of lower half)
-                uint64_t upper64 = static_cast<uint64_t>(static_cast<__int128>(signed_result) >> 64);
+                __extension__ uint64_t upper64 = static_cast<uint64_t>(static_cast<__int128>(signed_result) >> 64);
                 bool lower_negative = (result & 0x8000000000000000ULL) != 0;
                 overflow = !((lower_negative && upper64 == 0xFFFFFFFFFFFFFFFFULL) ||
                              (!lower_negative && upper64 == 0));
@@ -4922,7 +4919,7 @@ void handle_sar(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 // === Medium-Priority x86-Equivalent Opcodes ===
 
 // CLC — Clear Carry Flag
-void handle_clc(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_clc(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc();
     uint32_t flags = cpu.get_flags();
     flags &= ~FLAG_CARRY;
@@ -4932,7 +4929,7 @@ void handle_clc(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 }
 
 // STC — Set Carry Flag
-void handle_stc(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_stc(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc();
     uint32_t flags = cpu.get_flags();
     flags |= FLAG_CARRY;
@@ -4942,7 +4939,7 @@ void handle_stc(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 }
 
 // CMC — Complement Carry Flag
-void handle_cmc(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_cmc(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc();
     uint32_t flags = cpu.get_flags();
     flags ^= FLAG_CARRY;
@@ -4952,7 +4949,7 @@ void handle_cmc(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 }
 
 // CLD — Clear Direction Flag
-void handle_cld(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_cld(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc();
     uint32_t flags = cpu.get_flags();
     flags &= ~FLAG_DIRECTION;
@@ -4962,7 +4959,7 @@ void handle_cld(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 }
 
 // STD — Set Direction Flag
-void handle_std(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_std(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc();
     uint32_t flags = cpu.get_flags();
     flags |= FLAG_DIRECTION;
@@ -4973,7 +4970,7 @@ void handle_std(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 
 // LAHF — Load Flags into AH (bits 8-15 of RAX)
 // SF:ZF:0:AF:0:PF:1:CF → bit layout: 7:6:5:4:3:2:1:0
-void handle_lahf(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_lahf(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc();
     uint32_t flags = cpu.get_flags();
     uint8_t ah = 0;
@@ -4992,7 +4989,7 @@ void handle_lahf(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 }
 
 // SAHF — Store AH into Flags
-void handle_sahf(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_sahf(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc();
     uint64_t rax = cpu.get_register_mode_aware(static_cast<Register>(0));
     uint8_t ah = static_cast<uint8_t>((rax >> 8) & 0xFF);
@@ -5011,7 +5008,7 @@ void handle_sahf(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 }
 
 // CBW — Convert Byte to Word: sign-extend AL to AX
-void handle_cbw(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_cbw(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc();
     uint64_t rax = cpu.get_register_mode_aware(static_cast<Register>(0));
     int8_t al = static_cast<int8_t>(rax & 0xFF);
@@ -5024,7 +5021,7 @@ void handle_cbw(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 }
 
 // CWDE — Convert Word to Doubleword: sign-extend AX to EAX
-void handle_cwde(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_cwde(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc();
     uint64_t rax = cpu.get_register_mode_aware(static_cast<Register>(0));
     int16_t ax = static_cast<int16_t>(rax & 0xFFFF);
@@ -5037,7 +5034,7 @@ void handle_cwde(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 }
 
 // CWD — Convert Word to Doubleword: sign-extend AX to DX:AX
-void handle_cwd(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_cwd(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc();
     uint64_t rax = cpu.get_register_mode_aware(static_cast<Register>(0));
     int16_t ax = static_cast<int16_t>(rax & 0xFFFF);
@@ -5056,7 +5053,7 @@ void handle_cwd(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 }
 
 // CDQ — Convert Doubleword to Quadword: sign-extend EAX to EDX:EAX
-void handle_cdq(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_cdq(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc();
     uint64_t rax = cpu.get_register_mode_aware(static_cast<Register>(0));
     int32_t eax = static_cast<int32_t>(rax & 0xFFFFFFFF);
@@ -5115,13 +5112,11 @@ void handle_rol(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 
             // ROL: overflow flag undefined for multi-bit, defined for 1-bit
             if (imm == 1) {
-                bool msb_before, msb_after;
+                bool msb_before;
                 if (cpu.is_32bit_mode()) {
                     msb_before = (val & 0x80000000) != 0;
-                    msb_after = (cpu.get_register_mode_aware(static_cast<Register>(reg)) & 0x80000000) != 0;
                 } else {
                     msb_before = (val & 0x8000000000000000ULL) != 0;
-                    msb_after = (cpu.get_register_mode_aware(static_cast<Register>(reg)) & 0x8000000000000000ULL) != 0;
                 }
                 if (msb_before != (current_flags & FLAG_CARRY ? true : false)) {
                     current_flags |= FLAG_OVERFLOW;
@@ -5312,10 +5307,10 @@ void handle_rcl(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
                     new_cf = old_cf;
                 } else {
                     // Build 65-bit value: (CF << 64) | val
-                    unsigned __int128 temp = (static_cast<unsigned __int128>(val)) |
+                    __extension__ unsigned __int128 temp = (static_cast<unsigned __int128>(val)) |
                                              (static_cast<unsigned __int128>(old_cf ? 1 : 0) << 64);
                     // Rotate left by eff_count in 65-bit space
-                    unsigned __int128 rotated = ((temp << eff_count) | (temp >> (65 - eff_count))) & (((unsigned __int128)1 << 65) - 1);
+                    __extension__ unsigned __int128 rotated = ((temp << eff_count) | (temp >> (65 - eff_count))) & (((unsigned __int128)1 << 65) - 1);
                     result = static_cast<uint64_t>(rotated & 0xFFFFFFFFFFFFFFFFULL);
                     new_cf = ((rotated >> 64) & 1) != 0;
                 }
@@ -5378,9 +5373,9 @@ void handle_rcr(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
                     result = val;
                     new_cf = old_cf;
                 } else {
-                    unsigned __int128 temp = (static_cast<unsigned __int128>(val)) |
+                    __extension__ unsigned __int128 temp = (static_cast<unsigned __int128>(val)) |
                                              (static_cast<unsigned __int128>(old_cf ? 1 : 0) << 64);
-                    unsigned __int128 rotated = ((temp >> eff_count) | (temp << (65 - eff_count))) & (((unsigned __int128)1 << 65) - 1);
+                    __extension__ unsigned __int128 rotated = ((temp >> eff_count) | (temp << (65 - eff_count))) & (((unsigned __int128)1 << 65) - 1);
                     result = static_cast<uint64_t>(rotated & 0xFFFFFFFFFFFFFFFFULL);
                     new_cf = ((rotated >> 64) & 1) != 0;
                 }
@@ -5644,7 +5639,7 @@ void handle_cmovbe(CPU& cpu, const std::vector<uint8_t>& program, bool& running)
 static int string_step(CPU& cpu) {
     return (cpu.get_flags() & FLAG_DIRECTION) ? -1 : 1;
 }
-void handle_movsb(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_movsb(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc(); auto& mem = cpu.get_memory();
     uint64_t esi = cpu.get_register_mode_aware(static_cast<Register>(6));
     uint64_t edi = cpu.get_register_mode_aware(static_cast<Register>(7));
@@ -5655,7 +5650,7 @@ void handle_movsb(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     cpu.set_register_mode_aware(static_cast<Register>(7),edi+step);
     cpu.set_pc(pc+1); cpu.print_state("MOVSB");
 }
-void handle_movsw(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_movsw(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc = cpu.get_pc(); auto& mem = cpu.get_memory();
     uint64_t esi=cpu.get_register_mode_aware(static_cast<Register>(6));
     uint64_t edi=cpu.get_register_mode_aware(static_cast<Register>(7));
@@ -5666,7 +5661,7 @@ void handle_movsw(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     cpu.set_register_mode_aware(static_cast<Register>(7),edi+step);
     cpu.set_pc(pc+1); cpu.print_state("MOVSW");
 }
-void handle_movsd(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_movsd(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc=cpu.get_pc(); auto& mem=cpu.get_memory();
     uint64_t esi=cpu.get_register_mode_aware(static_cast<Register>(6));
     uint64_t edi=cpu.get_register_mode_aware(static_cast<Register>(7));
@@ -5677,7 +5672,7 @@ void handle_movsd(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     cpu.set_register_mode_aware(static_cast<Register>(7),edi+step);
     cpu.set_pc(pc+1); cpu.print_state("MOVSD");
 }
-void handle_stosb(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_stosb(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc=cpu.get_pc(); auto& mem=cpu.get_memory();
     uint64_t edi=cpu.get_register_mode_aware(static_cast<Register>(7));
     uint8_t al=cpu.get_register_mode_aware(static_cast<Register>(0))&0xFF;
@@ -5686,7 +5681,7 @@ void handle_stosb(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     cpu.set_register_mode_aware(static_cast<Register>(7),edi+step);
     cpu.set_pc(pc+1); cpu.print_state("STOSB");
 }
-void handle_stosw(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_stosw(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc=cpu.get_pc(); auto& mem=cpu.get_memory();
     uint64_t edi=cpu.get_register_mode_aware(static_cast<Register>(7));
     uint16_t ax=cpu.get_register_mode_aware(static_cast<Register>(0))&0xFFFF;
@@ -5695,7 +5690,7 @@ void handle_stosw(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     cpu.set_register_mode_aware(static_cast<Register>(7),edi+step);
     cpu.set_pc(pc+1); cpu.print_state("STOSW");
 }
-void handle_stosd(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_stosd(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc=cpu.get_pc(); auto& mem=cpu.get_memory();
     uint64_t edi=cpu.get_register_mode_aware(static_cast<Register>(7));
     uint32_t eax=cpu.get_register_mode_aware(static_cast<Register>(0))&0xFFFFFFFF;
@@ -5704,7 +5699,7 @@ void handle_stosd(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     cpu.set_register_mode_aware(static_cast<Register>(7),edi+step);
     cpu.set_pc(pc+1); cpu.print_state("STOSD");
 }
-void handle_lodsb(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_lodsb(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc=cpu.get_pc(); auto& mem=cpu.get_memory();
     uint64_t esi=cpu.get_register_mode_aware(static_cast<Register>(6));
     int step=string_step(cpu); uint32_t si=esi&0xFFFFFFFF;
@@ -5714,7 +5709,7 @@ void handle_lodsb(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     cpu.set_register_mode_aware(static_cast<Register>(6),esi+step);
     cpu.set_pc(pc+1); cpu.print_state("LODSB");
 }
-void handle_lodsw(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_lodsw(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc=cpu.get_pc(); auto& mem=cpu.get_memory();
     uint64_t esi=cpu.get_register_mode_aware(static_cast<Register>(6));
     int step=string_step(cpu)*2; uint32_t si=esi&0xFFFFFFFF;
@@ -5724,7 +5719,7 @@ void handle_lodsw(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     cpu.set_register_mode_aware(static_cast<Register>(6),esi+step);
     cpu.set_pc(pc+1); cpu.print_state("LODSW");
 }
-void handle_lodsd(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_lodsd(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc=cpu.get_pc(); auto& mem=cpu.get_memory();
     uint64_t esi=cpu.get_register_mode_aware(static_cast<Register>(6));
     int step=string_step(cpu)*4; uint32_t si=esi&0xFFFFFFFF;
@@ -5738,7 +5733,7 @@ void handle_bt(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     uint32_t pc=cpu.get_pc(); uint32_t f=cpu.get_flags();
     if(pc+2<program.size()){uint8_t r=program[pc+1];uint8_t bit=program[pc+2];
     if(r<DemiEngine_Registers::TOTAL_REGISTERS){uint64_t v=cpu.get_register_mode_aware(static_cast<Register>(r));
-    uint64_t mask=cpu.get_operand_mask();uint8_t pos=bit&(cpu.is_32bit_mode()?0x1F:0x3F);
+    uint8_t pos=bit&(cpu.is_32bit_mode()?0x1F:0x3F);
     if(v&(1ULL<<pos))f|=FLAG_CARRY;else f&=~FLAG_CARRY;cpu.set_flags(f);}
     cpu.set_pc(pc+3);}else running=false;cpu.print_state("BT");}
 void handle_bts(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
@@ -5808,7 +5803,7 @@ void handle_xadd(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 
 // === Platform-Specific Opcodes ===
 #include <ctime>
-void handle_cpuid(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_cpuid(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc=cpu.get_pc();
     uint64_t eax=cpu.get_register_mode_aware(static_cast<Register>(0));
     uint32_t leaf=eax&0xFFFFFFFF;
@@ -5825,7 +5820,7 @@ void handle_cpuid(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     }
     cpu.set_pc(pc+1); cpu.print_state("CPUID");
 }
-void handle_rdtsc(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_rdtsc(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc=cpu.get_pc();
     static uint64_t counter=0; counter+=100;
     uint32_t edx_val=static_cast<uint32_t>(counter>>32);
@@ -5834,12 +5829,12 @@ void handle_rdtsc(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     cpu.set_register_mode_aware(static_cast<Register>(0),eax_val);
     cpu.set_pc(pc+1); cpu.print_state("RDTSC");
 }
-void handle_syscall(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_syscall(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc=cpu.get_pc();
     cpu.trigger_interrupt(0x80);
     cpu.set_pc(pc+1); cpu.print_state("SYSCALL");
 }
-void handle_sysenter(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
+void handle_sysenter(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
     uint32_t pc=cpu.get_pc();
     cpu.trigger_interrupt(0x80);
     cpu.set_pc(pc+1); cpu.print_state("SYSENTER");
@@ -5850,7 +5845,6 @@ void handle_enter(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
     uint32_t pc=cpu.get_pc();
     if(pc+3<program.size()){
         uint16_t frame_size=program[pc+1]|(static_cast<uint16_t>(program[pc+2])<<8);
-        uint8_t nesting=program[pc+3];
         // Push RBP
         uint64_t rbp=cpu.get_register_mode_aware(static_cast<Register>(5));
         uint64_t sp=cpu.get_sp()-4;
