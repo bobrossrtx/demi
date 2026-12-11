@@ -1,4 +1,4 @@
-# DemiEngine Documentation
+# Demi Documentation
 
 ## Quick Navigation
 
@@ -77,7 +77,7 @@ docs/
 
 ## Task-Based Guides
 
-**Learn DemiEngine**: [Main README](../README.md) → [Quick Reference](reference/QUICK_REFERENCE.md) → [Usage Guide](usage/README.md) → [Examples](../examples/README.md)
+**Learn Demi**: [Main README](../README.md) → [Quick Reference](reference/QUICK_REFERENCE.md) → [Usage Guide](usage/README.md) → [Examples](../examples/README.md)
 
 **Write Assembly**: [Usage Guide](usage/README.md) → [Quick Reference](reference/QUICK_REFERENCE.md) → [Example Programs](../examples/README.md) → [Test Programs](../tests/)
 

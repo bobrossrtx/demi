@@ -2,7 +2,7 @@
 
 ## Overview
 
-DemiEngine provides foundational SIMD capabilities for parallel data processing. SIMD operations allow you to perform the same operation on multiple data elements simultaneously, significantly improving performance for data-parallel workloads.
+Demi provides foundational SIMD capabilities for parallel data processing. SIMD operations allow you to perform the same operation on multiple data elements simultaneously, significantly improving performance for data-parallel workloads.
 
 ## SIMD Register Architecture
 
@@ -74,7 +74,7 @@ VADD
 ```assembly
 .test "vector addition" {
     .description "Test parallel addition of vector elements using VADD"
-    .author "DemiEngine Team"
+    .author "Demi Team"
     .category "SIMD"
     .tag "vector", "addition"
 
@@ -130,7 +130,7 @@ VMUL
 ```assembly
 .test "vector multiplication" {
     .description "Test parallel multiplication of vector elements using VMUL"
-    .author "DemiEngine Team"
+    .author "Demi Team"
     .category "SIMD"
     .tag "vector", "multiplication"
 
@@ -185,7 +185,7 @@ VDOT
 ```assembly
 .test "vector dot product" {
     .description "Test dot product of two vectors using VDOT"
-    .author "DemiEngine Team"
+    .author "Demi Team"
     .category "SIMD"
     .tag "vector", "dot-product"
 
@@ -265,7 +265,7 @@ VMAX
 ```assembly
 .test "vector max" {
     .description "Test finding maximum element in vector using VMAX"
-    .author "DemiEngine Team"
+    .author "Demi Team"
     .category "SIMD"
     .tag "vector", "max"
 
@@ -309,7 +309,7 @@ VBROADCAST
 ```assembly
 .test "vector broadcast" {
     .description "Test broadcasting scalar to vector using VBROADCAST"
-    .author "DemiEngine Team"
+    .author "Demi Team"
     .category "SIMD"
     .tag "vector", "broadcast"
 
@@ -354,7 +354,7 @@ PACKB
 ```assembly
 .test "packed byte operations" {
     .description "Test packing and unpacking bytes using PACKB and UNPACKB"
-    .author "DemiEngine Team"
+    .author "Demi Team"
     .category "SIMD"
     .tag "packed", "bytes"
 
@@ -539,7 +539,7 @@ VCMPGT
 
 ## Test Coverage
 
-DemiEngine includes comprehensive SIMD testing:
+Demi includes comprehensive SIMD testing:
 
 - 7 SIMD tests in `tests/simd.test.asm`
   (`./bin/demi-engine-debug -at tests/simd.test.asm`)

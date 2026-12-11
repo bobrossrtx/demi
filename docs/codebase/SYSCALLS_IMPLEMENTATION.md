@@ -2,7 +2,7 @@
 
 ## Summary
 
-DemiEngine now invokes **actual Linux kernel syscalls** instead of simulating them. When assembly code executes `INT 0x80`, the VM calls the real `syscall()` function from `<unistd.h>`, passing requests directly to the Linux kernel.
+Demi now invokes **actual Linux kernel syscalls** instead of simulating them. When assembly code executes `INT 0x80`, the VM calls the real `syscall()` function from `<unistd.h>`, passing requests directly to the Linux kernel.
 
 ## What Changed
 

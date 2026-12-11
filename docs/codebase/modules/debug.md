@@ -39,7 +39,7 @@ using namespace Logging;
 
 DebugHandler::instance().report(
     DebugCategory::CPU_EXECUTION,
-    "Starting DemiEngine execution",
+    "Starting Demi execution",
     DebugLevel::INFO);
 
 DebugHandler::instance().report(

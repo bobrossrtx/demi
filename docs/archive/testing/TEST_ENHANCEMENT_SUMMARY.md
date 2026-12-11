@@ -6,7 +6,7 @@
 
 ## Overview
 
-This document summarizes the recent enhancements to the DemiEngine test framework, including the implementation of negative tests and the groundwork for in-assembly test case support.
+This document summarizes the recent enhancements to the Demi test framework, including the implementation of negative tests and the groundwork for in-assembly test case support.
 
 ## Changes Implemented
 

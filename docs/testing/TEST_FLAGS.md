@@ -1,6 +1,6 @@
-# DemiEngine Test Flags Documentation
+# Demi Test Flags Documentation
 
-Complete guide to using DemiEngine's comprehensive test framework with command-line flags.
+Complete guide to using Demi's comprehensive test framework with command-line flags.
 
 ## Table of Contents
 
@@ -19,7 +19,7 @@ Complete guide to using DemiEngine's comprehensive test framework with command-l
 
 ## Overview
 
-DemiEngine provides a flexible test framework with **188 total tests** achieving **100% coverage**:
+Demi provides a flexible test framework with **188 total tests** achieving **100% coverage**:
 
 | Test Suite            | Count | Description                                               |
 | --------------------- | ----- | --------------------------------------------------------- |

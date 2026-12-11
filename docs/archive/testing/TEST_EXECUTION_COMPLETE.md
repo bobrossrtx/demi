@@ -7,7 +7,7 @@
 
 ## Summary
 
-Successfully implemented a full test execution system for in-assembly tests in DemiEngine. The system now **executes** tests (not just validates structure) and evaluates assertions against actual CPU state.
+Successfully implemented a full test execution system for in-assembly tests in Demi. The system now **executes** tests (not just validates structure) and evaluates assertions against actual CPU state.
 
 ## Results
 

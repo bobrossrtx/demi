@@ -1,6 +1,6 @@
-# DemiEngine Usage Documentation
+# Demi Usage Documentation
 
-This section provides user guides for programming the DemiEngine virtual computer. Learn how to write programs, use the instruction set, and interact with devices.
+This section provides user guides for programming the Demi virtual computer. Learn how to write programs, use the instruction set, and interact with devices.
 
 ## Table of Contents
 
@@ -20,7 +20,7 @@ This section provides user guides for programming the DemiEngine virtual compute
 
 ### Installation and Setup
 
-1. **Build DemiEngine**:
+1. **Build Demi**:
 
    ```bash
    make
@@ -139,7 +139,7 @@ Examples:
 
 ## Hex Programming
 
-DemiEngine programs are written in hexadecimal format with support for comments and labels. This section teaches you how to write effective hex programs.
+Demi programs are written in hexadecimal format with support for comments and labels. This section teaches you how to write effective hex programs.
 
 ### Program Format
 
@@ -246,7 +246,7 @@ FF                  # HALT
 
 ## Instruction Set Reference
 
-This section provides detailed information about each instruction in the DemiEngine architecture.
+This section provides detailed information about each instruction in the Demi architecture.
 
 ### Instruction Format
 
@@ -497,7 +497,7 @@ The stack grows downward from high memory. The Stack Pointer (SP) always points 
 
 ### I/O Operations
 
-DemiEngine uses port-based I/O to communicate with devices.
+Demi uses port-based I/O to communicate with devices.
 
 #### IN (0x30)
 
@@ -614,7 +614,7 @@ DemiEngine uses port-based I/O to communicate with devices.
 
 ## Device Programming
 
-DemiEngine's modular device system allows programs to interact with various virtual and real hardware components through port-mapped I/O.
+Demi's modular device system allows programs to interact with various virtual and real hardware components through port-mapped I/O.
 
 ### Available Devices
 
@@ -734,7 +734,7 @@ conditional jump to loop until the null byte is reached.
 
 ### Debug Directives
 
-DemiEngine defines 14 debug directives (`.print`, `.dump`, `.assert`,
+Demi defines 14 debug directives (`.print`, `.dump`, `.assert`,
 `.memdump`, `.log`, and others). The assembler accepts them and the native
 compiler skips them, but the VM no longer dispatches them as debug actions:
 opcode 0x42 was repurposed for the exception family (THROW/TRY) used by the
@@ -1040,7 +1040,7 @@ FF                  # HALT
 
 ### Memory Management
 
-DemiEngine provides a flat memory model, but you can implement your own memory management:
+Demi provides a flat memory model, but you can implement your own memory management:
 
 #### Simple Heap Allocator
 
@@ -1191,4 +1191,4 @@ target (`x86/`, `x64/`, `demi/`), and `tests/` for the assembly test suite:
 | 8     | Timer     | Timer interrupts            |
 | other | Available | For custom devices          |
 
-This completes the usage documentation for DemiEngine programming.
+This completes the usage documentation for Demi programming.

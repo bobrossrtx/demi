@@ -1,6 +1,6 @@
-# DemiEngine Troubleshooting Guide
+# Demi Troubleshooting Guide
 
-This guide helps you diagnose and fix common issues when using DemiEngine. For detailed error code references, see [Error Handling Implementation](../development/ERROR_HANDLING_IMPLEMENTATION.md).
+This guide helps you diagnose and fix common issues when using Demi. For detailed error code references, see [Error Handling Implementation](../development/ERROR_HANDLING_IMPLEMENTATION.md).
 
 ## Table of Contents
 
@@ -14,7 +14,7 @@ This guide helps you diagnose and fix common issues when using DemiEngine. For d
 
 ## Error Messages & Codes
 
-DemiEngine uses structured error codes for precise error identification:
+Demi uses structured error codes for precise error identification:
 
 ### Error Code Format
 
@@ -233,7 +233,7 @@ ls -la bin/demi-engine
 
 ### Using Debug Levels
 
-DemiEngine provides structured debug output with categories and levels (see
+Demi provides structured debug output with categories and levels (see
 [Debug Categories](../development/ERROR_HANDLING_IMPLEMENTATION.md)):
 
 **Enable Debug Output**:

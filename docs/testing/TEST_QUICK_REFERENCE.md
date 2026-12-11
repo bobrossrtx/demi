@@ -1,4 +1,4 @@
-# DemiEngine Test Commands - Quick Reference
+# Demi Test Commands - Quick Reference
 
 ## Quick Commands
 

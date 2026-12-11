@@ -61,14 +61,11 @@ graphify-out/
 *.lst
 
 # Local development files (never commit)
-*-subtasks.md
 AGENTS.md
 opencode.json
 .opencode/
 
-# Editor tooling (KDevelop, clangd)
+# Editor tooling (clangd)
 compile_commands.json
 .clangd/
 .clangd-*
-.kdev4/
-*.kdev4

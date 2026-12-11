@@ -11,7 +11,7 @@
 
 ## Summary
 
-Successfully implemented comprehensive error validation for the DemiEngine assembler and CPU, fixing all 20 negative test cases to properly detect and report errors.
+Successfully implemented comprehensive error validation for the Demi assembler and CPU, fixing all 20 negative test cases to properly detect and report errors.
 
 ## Changes Implemented
 
@@ -221,7 +221,7 @@ make clean && make
 
 ## Conclusion
 
-All negative tests are now functioning correctly, providing comprehensive validation of error conditions in the DemiEngine assembler and CPU. The system properly detects and reports:
+All negative tests are now functioning correctly, providing comprehensive validation of error conditions in the Demi assembler and CPU. The system properly detects and reports:
 
 - Memory access violations
 - Stack overflow/underflow

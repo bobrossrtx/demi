@@ -1,8 +1,8 @@
-# Real Linux Syscalls in DemiEngine
+# Real Linux Syscalls in Demi
 
 ## Overview
 
-DemiEngine now supports **real Linux system calls** via `INT 0x80`. When your assembly program executes `INT 0x80`, the VM invokes the actual Linux kernel `syscall()` function, not a simulation.
+Demi now supports **real Linux system calls** via `INT 0x80`. When your assembly program executes `INT 0x80`, the VM invokes the actual Linux kernel `syscall()` function, not a simulation.
 
 ## Verification
 
@@ -54,7 +54,7 @@ For the full dispatch table see the `switch (sc)` in `CPU::handle_syscall` in
 
 ## Register Conventions (Linux i386 INT 0x80)
 
-| Register | Purpose        | DemiEngine            |
+| Register | Purpose        | Demi            |
 | -------- | -------------- | --------------------- |
 | EAX (R0) | Syscall number | LOAD_IMM R0, <number> |
 | EBX (R3) | Argument 1     | LOAD_IMM R3, <arg1>   |
@@ -99,7 +99,7 @@ error_msg:
 
 ## Memory Translation
 
-When you pass a memory address (like a buffer pointer or filename), DemiEngine automatically translates VM memory addresses to host pointers. The syscall sees:
+When you pass a memory address (like a buffer pointer or filename), Demi automatically translates VM memory addresses to host pointers. The syscall sees:
 
 - **VM memory address**: Offset within VM's memory array
 - **Host pointer**: `&memory[vm_address]`

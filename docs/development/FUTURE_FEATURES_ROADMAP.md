@@ -1,4 +1,4 @@
-# DemiEngine Future Features Roadmap
+# Demi Future Features Roadmap
 
 > **Historical document.** Written as a session/plan record; not maintained.
 > For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
@@ -6,7 +6,7 @@
 
 ## Overview
 
-This document outlines future features and enhancements for DemiEngine, prioritized based on test coverage, user needs, and architectural importance.
+This document outlines future features and enhancements for Demi, prioritized based on test coverage, user needs, and architectural importance.
 
 ## Phase 1: Core CPU Enhancements (High Priority)
 

@@ -13,7 +13,7 @@
 
 ## Overview
 
-DemiEngine currently has **63 core opcodes** fully implemented and tested. These provide solid arithmetic, logic, memory, control flow, I/O, and stack operations. To enable seamless translation to native x86-64 code and support advanced computing applications, we're implementing **88 additional opcodes** across five categories.
+Demi currently has **63 core opcodes** fully implemented and tested. These provide solid arithmetic, logic, memory, control flow, I/O, and stack operations. To enable seamless translation to native x86-64 code and support advanced computing applications, we're implementing **88 additional opcodes** across five categories.
 
 ### Current Status (94 Opcodes - 100% Complete)
 

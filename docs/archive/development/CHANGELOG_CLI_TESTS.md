@@ -5,11 +5,11 @@
 > `roadmap.md`.
 
 **Date**: November 7, 2025  
-**Version**: DemiEngine v2.0 - Test Framework Enhancement Release
+**Version**: Demi v2.0 - Test Framework Enhancement Release
 
 ## Summary
 
-This release brings significant improvements to DemiEngine's command-line interface and test execution system, focusing on usability, performance insights, and better test organization.
+This release brings significant improvements to Demi's command-line interface and test execution system, focusing on usability, performance insights, and better test organization.
 
 ---
 
@@ -76,7 +76,7 @@ Assembly Tests: 79 passed / 79 total [403.6ms total, 5.11ms avg]
 Algorithms (5/5) [29.2ms]
 [INFO]   ✓ [7.6ms] fibonacci calculation
 [INFO]     Description: Calculates the 5th Fibonacci number
-[INFO]     Author: DemiEngine Team
+[INFO]     Author: Demi Team
 [INFO]     Tags: fibonacci, iterative, complex
 ...
 
@@ -134,7 +134,7 @@ Slowest test: call_stack_overflow [391.3ms]
 
 ```
 ┌──────────────────────────────────────────────────────┐
-│     Running All DemiEngine Tests                     │
+│     Running All Demi Tests                     │
 └──────────────────────────────────────────────────────┘
 
 ━━━━━━ Unit Tests ━━━━━━

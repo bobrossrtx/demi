@@ -227,4 +227,4 @@ uint32_t value = cpu.get_register(Register::R0);
 uint8_t byte = cpu.get_memory()[0x100];
 ```
 
-The CPU system forms the computational heart of DemiEngine, providing a full-featured virtual processor suitable for educational use, embedded simulation, and assembly language learning.
+The CPU system forms the computational heart of Demi, providing a full-featured virtual processor suitable for educational use, embedded simulation, and assembly language learning.

@@ -1,6 +1,6 @@
 # Development & Planning Documentation
 
-This directory contains development plans, roadmaps, and future feature specifications for DemiEngine.
+This directory contains development plans, roadmaps, and future feature specifications for Demi.
 
 ## Contents
 

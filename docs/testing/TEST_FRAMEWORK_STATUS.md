@@ -2,7 +2,7 @@
 
 ## Overview
 
-The DemiEngine test framework supports:
+The Demi test framework supports:
 
 - Unit tests written in C++
 - In-assembly tests embedded in `.asm` files via `.test { ... }`

@@ -1,8 +1,8 @@
 # Changelog
 
-All notable changes to DemiEngine will be documented in this file.
+All notable changes to Demi will be documented in this file.
 
-## [Unreleased] — dispatcher consolidation, native codegen fixes, measured performance
+## [0.1.0-alpha] — release gate, measured performance, debuggability
 
 ### 🚀 Performance (all measured on the 8-kernel benchmark suite,
 ### `benchmarks/results/`)
@@ -30,6 +30,18 @@ All notable changes to DemiEngine will be documented in this file.
   magic + version + size; the loader rejects stale or truncated images
 - Live opcode census: 222 of 256 opcodes dispatch (34 dead slots: AVX-packed
   family, MMX family, ENTER/REP/MODEFLAG)
+
+### 🐞 Debuggability (native fault handler + symbols)
+- Register dump on native faults: the hand-assembled SA_SIGINFO handler
+  prints rip + the full integer-register set (r8-r15/rdi/rsi/rbp/rbx/rdx/
+  rax/rcx/rsp in ucontext gregs order); dumped rip symbolizes against the
+  debug companion (gdb: `demi_main + N`)
+- Per-function ELF symbols: `_start` (the runtime entry), `demi_main`,
+  and one FUNC symbol per function boundary in `.symtab`
+- DWARF line info for Demi-compiled natives: source listing, line
+  breakpoints and source-annotated backtraces in gdb
+- Fixed en route: the crash blob was never mapped (p_filesz covered only
+  stub+code, so the old handler silently exited 139 printing nothing)
 
 ### 📚 Documentation + benchmarks
 - benchmarks/comparison.py: compiles kernels to native, times them against

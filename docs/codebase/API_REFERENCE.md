@@ -1,6 +1,6 @@
-# DemiEngine API Reference
+# Demi API Reference
 
-This document provides detailed API documentation for all classes, functions, and interfaces in the DemiEngine codebase.
+This document provides detailed API documentation for all classes, functions, and interfaces in the Demi codebase.
 
 ## Table of Contents
 
@@ -18,7 +18,7 @@ This document provides detailed API documentation for all classes, functions, an
 
 **File**: `src/engine/cpu.hpp`, `src/engine/cpu.cpp`
 
-The core CPU emulation class implementing the DemiEngine 32-bit architecture.
+The core CPU emulation class implementing the Demi 32-bit architecture.
 
 #### Constructor
 
@@ -480,6 +480,6 @@ Opcodes live in the `Opcode` enum in `src/assembler/opcodes.hpp`
 (256 defined values). Dispatch status per opcode is documented in
 `docs/reference/OPCODE_STATUS.md`.
 
-This API reference covers the main public interfaces of the DemiEngine
+This API reference covers the main public interfaces of the Demi
 codebase. When a signature here drifts from the header, trust the header and
 update this file.

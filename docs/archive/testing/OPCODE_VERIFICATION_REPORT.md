@@ -10,7 +10,7 @@
 
 ## Summary
 
-This report documents a comprehensive verification of all opcode references across the DemiEngine documentation to ensure they match the actual implementation in `src/engine/opcodes/opcode_registry.cpp`.
+This report documents a comprehensive verification of all opcode references across the Demi documentation to ensure they match the actual implementation in `src/engine/opcodes/opcode_registry.cpp`.
 
 ## Verification Process
 
@@ -231,5 +231,5 @@ All opcode references in documentation now correctly match the implementation in
 ---
 
 **Verification Complete**: November 7, 2025  
-**Verified By**: DemiEngine Documentation Review  
+**Verified By**: Demi Documentation Review  
 **Status**: ✅ All documentation opcode references verified and corrected

@@ -149,7 +149,7 @@ grep "REGISTER_COUNT = " src/engine/cpu_registers.hpp
 
 ## Accurate Feature Summary
 
-**What DemiEngine Actually Has**:
+**What Demi Actually Has**:
 
 - ✅ 134-register architecture (x86-64 style)
 - ✅ 63 implemented opcodes covering:
@@ -167,7 +167,7 @@ grep "REGISTER_COUNT = " src/engine/cpu_registers.hpp
 - ✅ Test framework with metadata
 - ✅ Memory management
 
-**What DemiEngine Does NOT Have** (despite documentation claims):
+**What Demi Does NOT Have** (despite documentation claims):
 
 - ❌ SIMD/SSE operations (0/26 implemented)
 - ❌ FPU operations (0/23 implemented)

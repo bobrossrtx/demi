@@ -7,7 +7,7 @@
 
 ## Overview
 
-Comprehensive test suite created for DemiEngine CPU, covering current functionality and future implementations.
+Comprehensive test suite created for Demi CPU, covering current functionality and future implementations.
 
 ## Test Statistics
 

@@ -6,7 +6,7 @@
 
 ## Status: Ready to Begin
 
-The DemiEngine codebase has been cleaned, documented, and prepared for interrupt system implementation.
+The Demi codebase has been cleaned, documented, and prepared for interrupt system implementation.
 
 ---
 

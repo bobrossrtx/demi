@@ -6,7 +6,7 @@
 
 ## Overview
 
-This session focused on improving DemiEngine's command-line interface, enhancing test output, and improving documentation. All tasks completed successfully.
+This session focused on improving Demi's command-line interface, enhancing test output, and improving documentation. All tasks completed successfully.
 
 ---
 

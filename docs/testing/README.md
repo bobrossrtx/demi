@@ -1,6 +1,6 @@
 # Testing Documentation
 
-This directory contains all testing-related documentation for DemiEngine, including test framework design, test writing guides, and testing status reports.
+This directory contains all testing-related documentation for Demi, including test framework design, test writing guides, and testing status reports.
 
 ## Contents
 

@@ -1,6 +1,6 @@
 # GFX — Virtual Display & 2D Graphics
 
-DemiEngine ships a virtual display device and a small 2D graphics library so
+Demi ships a virtual display device and a small 2D graphics library so
 Demi and DASM programs can render GUI applications. The design splits the
 work by tier, following the stdlib architecture:
 

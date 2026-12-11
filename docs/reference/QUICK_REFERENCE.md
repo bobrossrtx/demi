@@ -1,4 +1,4 @@
-# DemiEngine Instruction Set Quick Reference
+# Demi Instruction Set Quick Reference
 
 ## Overview
 

@@ -1,11 +1,11 @@
 # Main Application Entry Point
 
 **File:** `src/main.cpp`
-**Purpose:** Application entry point, command line argument parsing, and orchestration of DemiEngine components
+**Purpose:** Application entry point, command line argument parsing, and orchestration of Demi components
 
 ## Overview
 
-The main.cpp file serves as the central orchestrator for the DemiEngine virtual machine. It handles command line argument parsing, initializes subsystems, and manages the execution flow between different modes (assembly, hex execution, testing, GUI debugging).
+The main.cpp file serves as the central orchestrator for the Demi virtual machine. It handles command line argument parsing, initializes subsystems, and manages the execution flow between different modes (assembly, hex execution, testing, GUI debugging).
 
 ## Key Components
 
@@ -143,7 +143,7 @@ The main application implements comprehensive error handling:
 
 ### Build Integration
 
-The main.cpp compiles to the primary `bin/demi-engine-debug` (debug) or `bin/demi-engine-release` (release) executable and serves as the unified interface to all DemiEngine functionality.
+The main.cpp compiles to the primary `bin/demi-engine-debug` (debug) or `bin/demi-engine-release` (release) executable and serves as the unified interface to all Demi functionality.
 
 ### Usage Examples
 
@@ -164,4 +164,4 @@ The main.cpp compiles to the primary `bin/demi-engine-debug` (debug) or `bin/dem
 ./bin/demi-engine-debug -A program.dem -o my_program
 ```
 
-This file represents the primary user interface to DemiEngine and orchestrates all major subsystems while maintaining clean separation of concerns.
+This file represents the primary user interface to Demi and orchestrates all major subsystems while maintaining clean separation of concerns.

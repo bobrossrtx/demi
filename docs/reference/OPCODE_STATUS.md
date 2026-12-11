@@ -1,4 +1,4 @@
-# DemiEngine Opcode Implementation Status
+# Demi Opcode Implementation Status
 
 **Last Updated:** December 10, 2026
 **Total Opcodes Defined:** 256 (every byte value 0x00-0xFF is assigned; 0xDE = LEA_RODATA, 0xDF = WIDE)

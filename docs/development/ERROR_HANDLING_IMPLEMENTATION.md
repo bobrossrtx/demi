@@ -8,7 +8,7 @@
 
 ### Current Error Handling Architecture
 
-The DemiEngine now features a comprehensive, centralized error handling system implemented in `src/debug/error_handler.hpp` and `src/debug/error_handler.cpp`.
+The Demi now features a comprehensive, centralized error handling system implemented in `src/debug/error_handler.hpp` and `src/debug/error_handler.cpp`.
 
 #### 1.1 ErrorHandler Class
 
@@ -343,7 +343,7 @@ DEBUG_MEM(DebugCategory::MEM_ACCESS,
 - ✅ **Performance**: Zero-cost when disabled, thread-safe operations
 - 🚧 **Interactive Debugging**: Planned for future release
 
-The error handling and debug systems provide a solid foundation for development, debugging, and production use of the DemiEngine virtual machine.
+The error handling and debug systems provide a solid foundation for development, debugging, and production use of the Demi virtual machine.
 
 3. **Redundant/Vague Messages**
    - "Test execution failed: {e.what()}" - doesn't say which test

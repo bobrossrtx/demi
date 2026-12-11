@@ -7,7 +7,7 @@
 
 ## Overview
 
-Successfully added granular test execution flags to DemiEngine, allowing developers to run specific test suites independently for faster feedback and more efficient workflows.
+Successfully added granular test execution flags to Demi, allowing developers to run specific test suites independently for faster feedback and more efficient workflows.
 
 ## New Command-Line Flags
 

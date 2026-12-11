@@ -2,7 +2,7 @@
 
 ## Overview
 
-DemiEngine includes a full-featured Floating Point Unit (FPU) based on the x87 architecture, supporting both 32-bit (float) and 64-bit (double) precision floating-point operations.
+Demi includes a full-featured Floating Point Unit (FPU) based on the x87 architecture, supporting both 32-bit (float) and 64-bit (double) precision floating-point operations.
 
 For an end-to-end, self-checking example that exercises every currently native-compiled
 x87 opcode, see `examples/x86/features/fpu_showcase.asm`.
@@ -468,7 +468,7 @@ FSTP distance
 
 ## Test Coverage
 
-DemiEngine includes comprehensive FPU testing:
+Demi includes comprehensive FPU testing:
 
 - 7 FPU tests in `tests/fpu.test.asm` (run `./bin/demi-engine-debug -at tests/fpu.test.asm`)
 - All arithmetic operations tested

@@ -1,10 +1,10 @@
-# 🚀 DemiEngine → Demi Development Plan Update
+# 🚀 Demi → Demi Development Plan Update
 
 > **Historical document.** Written as a session/plan record; not maintained.
 > For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
 > `roadmap.md`.
 
-## ✅ **What's Complete: DemiEngine Backend (100%)**
+## ✅ **What's Complete: Demi Backend (100%)**
 
 **Solid Foundation Ready:**
 
@@ -21,7 +21,7 @@
 ### **Phase 1: Basic Demi Language (6 weeks)**
 
 1. **Core Language Design** - Define syntax, AST structure, error handling
-2. **Demi → D-ISA Compiler** - Convert .dem files to DemiEngine bytecode
+2. **Demi → D-ISA Compiler** - Convert .dem files to Demi bytecode
 3. **Development Tools** - `demi -I program.dem` interpretation mode
 
 ### **Phase 2: Revolutionary Customization (4 weeks)**
@@ -47,7 +47,7 @@
 ```
 src/
 ├── assembler/          ✅ D-ISA assembly (complete)
-├── vhardware/          ✅ DemiEngine VM (complete)
+├── vhardware/          ✅ Demi VM (complete)
 ├── debug/              ✅ Development tools (complete)
 ├── codegen/            🔧 Native compilation (foundation laid)
 └── demi/               🔜 Demi language (next priority)
@@ -61,7 +61,7 @@ src/
 
 ## 🎯 **Why This Order Makes Sense**
 
-1. **DemiEngine is rock-solid** - Backend infrastructure complete
+1. **Demi is rock-solid** - Backend infrastructure complete
 2. **Need real programs** - Demi language will provide test cases for native compilation
 3. **User value first** - Developers can start using Demi sooner
 4. **Better testing** - Real applications will validate native codegen properly

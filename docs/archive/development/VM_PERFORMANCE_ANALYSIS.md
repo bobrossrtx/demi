@@ -1,4 +1,4 @@
-# DemiEngine VM Performance Analysis
+# Demi VM Performance Analysis
 
 > **Historical document.** Written as a session/plan record; not maintained.
 > For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
@@ -12,7 +12,7 @@
 
 ## 🔍 **Executive Summary**
 
-DemiEngine's virtual machine implementation has **significant interpretation overhead** causing 5-20x performance penalty compared to native code execution. This analysis identifies specific bottlenecks and provides concrete optimization strategies with estimated performance improvements.
+Demi's virtual machine implementation has **significant interpretation overhead** causing 5-20x performance penalty compared to native code execution. This analysis identifies specific bottlenecks and provides concrete optimization strategies with estimated performance improvements.
 
 ---
 
@@ -20,7 +20,7 @@ DemiEngine's virtual machine implementation has **significant interpretation ove
 
 ### Current VM Architecture Metrics
 
-| Component         | Native x86  | DemiEngine VM | Overhead Factor   |
+| Component         | Native x86  | Demi VM | Overhead Factor   |
 | ----------------- | ----------- | ------------- | ----------------- |
 | **Simple ADD**    | 1 cycle     | 10-20 cycles  | **10-20x slower** |
 | **Memory Access** | 3-4 cycles  | 15-25 cycles  | **5-8x slower**   |
@@ -441,4 +441,4 @@ struct ColdCPUState {  // Less frequently accessed
 
 ---
 
-_This analysis provides the foundation for strategic performance optimization decisions in DemiEngine development._
+_This analysis provides the foundation for strategic performance optimization decisions in Demi development._

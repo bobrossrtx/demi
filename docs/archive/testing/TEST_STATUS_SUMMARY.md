@@ -17,7 +17,7 @@
 
 **Problem**: All register assertions were failing - registers appeared as 0 despite CPU showing correct values during execution.
 
-**Root Cause**: DemiEngine has two register systems:
+**Root Cause**: Demi has two register systems:
 
 - `legacy_registers[8]` (uint32_t) - where opcodes write
 - `registers[134]` (uint64_t) - where get_register() reads from

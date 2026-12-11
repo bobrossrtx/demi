@@ -1,4 +1,4 @@
-# DemiEngine Rename Manual Review Checklist
+# Demi Rename Manual Review Checklist
 
 ## 🔍 **Post-Rename Verification Steps**
 
@@ -61,8 +61,8 @@ These areas often require manual attention after automated rename:
 ### **Complex String Replacements**
 
 ```bash
-# Find remaining DemiEngine references that need context-aware fixes
-grep -r "DemiEngine" . --exclude-dir=.git | grep -v "# DemiEngine"
+# Find remaining Demi references that need context-aware fixes
+grep -r "Demi" . --exclude-dir=.git | grep -v "# Demi"
 
 # Check for any demi-engine in lowercase that might be missed
 grep -r "demi-engine" . --exclude-dir=.git | grep -v "demi-engine"
@@ -103,7 +103,7 @@ make clean && make -j4
 valgrind ./bin/demi-engine examples/simple_addition.asm
 
 # File reference check
-find . -name "*.cpp" -o -name "*.hpp" | xargs grep -l "demi-engine\|DemiEngine" | grep -v .git
+find . -name "*.cpp" -o -name "*.hpp" | xargs grep -l "demi-engine\|Demi" | grep -v .git
 ```
 
 ## 🎯 **Success Criteria**
@@ -112,9 +112,9 @@ The rename is successful when:
 
 - [x] Project builds without errors
 - [x] All tests pass
-- [x] No "demi-engine" or "DemiEngine" references remain (except in git history)
+- [x] No "demi-engine" or "Demi" references remain (except in git history)
 - [x] Binary runs and processes assembly files correctly
-- [x] Debug GUI opens with "DemiEngine" branding
+- [x] Debug GUI opens with "Demi" branding
 - [x] Help text shows "demi-engine" usage
 
 ## 📝 **Post-Rename Tasks**

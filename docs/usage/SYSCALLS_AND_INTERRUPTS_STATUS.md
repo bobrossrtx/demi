@@ -1,9 +1,9 @@
-# DemiEngine: Syscalls & Interrupts Status
+# Demi: Syscalls & Interrupts Status
 
 ## Syscalls
 
 - **Real Linux syscalls are supported via INT 0x80**
-  - DemiEngine calls the actual Linux kernel for supported syscall numbers
+  - Demi calls the actual Linux kernel for supported syscall numbers
   - Supported: sys_read, sys_write, sys_open, sys_close, sys_exit, sys_fork,
     sys_execve, sys_ioctl, sys_brk (simulated), plus lseek/stat/fstat,
     getcwd/getdents, mmap, and engine helpers (sys_time_ms, sys_random)

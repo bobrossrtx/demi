@@ -1,16 +1,16 @@
-# DemiEngine Register Architecture Implementation Notes
+# Demi Register Architecture Implementation Notes
 
 > **Historical document.** Written as a session/plan record; not maintained.
 > For the current state see `TODO.md`, `docs/reference/OPCODE_STATUS.md`, and
 > `roadmap.md`.
 
-> **Project**: DemiEngine Extended Register System
+> **Project**: Demi Extended Register System
 > **Goal**: Implement x64-style 64-bit register architecture with 50 total registers
 > **Status**: Foundation C### **Session 1 (July 17, 2025)**
 
 - ✅ Created comprehensive register architecture
 - ✅ Updated CPU class structure
-- ✅ Fixed namespace conflict (DemiEngine → DemiEngine_Registers)
+- ✅ Fixed namespace conflict (Demi → DemiEngine_Registers)
 - ✅ **CONFIRMED**: Register system compiles successfully
 - ✅ **CONFIRMED**: Memory expansion working (1MB memory allocation successful)
 - ✅ **FIXED**: CPU implementation - All register variable references updated
@@ -37,7 +37,7 @@
 
 ## 🎯 **OVERVIEW**
 
-Transforming DemiEngine from 8 simple 32-bit registers to a comprehensive x64-style register architecture with 50 64-bit registers. This is a critical foundation for making DemiEngine a proper virtual machine base for future programming language projects.
+Transforming Demi from 8 simple 32-bit registers to a comprehensive x64-style register architecture with 50 64-bit registers. This is a critical foundation for making Demi a proper virtual machine base for future programming language projects.
 
 ---
 
@@ -268,7 +268,7 @@ registers[static_cast<size_t>(Register::RFLAGS)] = 0;
 
 - ✅ Created comprehensive register architecture
 - ✅ Updated CPU class structure
-- ✅ Fixed namespace conflict (DemiEngine → DemiEngine_Registers)
+- ✅ Fixed namespace conflict (Demi → DemiEngine_Registers)
 - ✅ **CONFIRMED**: Register system compiles successfully
 - ✅ **CONFIRMED**: Memory expansion working (1MB memory allocation successful)
 - 🔴 **BLOCKED**: CPU implementation - ~20+ register variable references need updating

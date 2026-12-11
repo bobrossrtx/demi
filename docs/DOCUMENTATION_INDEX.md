@@ -1,8 +1,8 @@
-# DemiEngine Documentation Index
+# Demi Documentation Index
 
 ## 🧭 Complete Navigation Guide
 
-This documentation index provides a comprehensive guide to all DemiEngine documentation. Use the table and directory structure below to quickly locate any document, whether current, planned, or archived.
+This documentation index provides a comprehensive guide to all Demi documentation. Use the table and directory structure below to quickly locate any document, whether current, planned, or archived.
 
 - **Quick Navigation Table:** Jump to any major document by category.
 - **Directory Structure:** Visual map of all documentation files and folders.
@@ -114,7 +114,7 @@ docs/
 
 ### I want to...
 
-#### Learn DemiEngine
+#### Learn Demi
 
 1. Start with [Main README](../README.md)
 2. Read [Quick Reference](reference/QUICK_REFERENCE.md)

@@ -1,6 +1,6 @@
-# Embedding DemiEngine (`libdemi`)
+# Embedding Demi (`libdemi`)
 
-DemiEngine is designed to be a standalone, general-purpose Virtual Machine, but you can also safely host it inside parent applications to execute untrusted user code. A public Embedded API (`demi/engine.hpp`) is available for this purpose.
+Demi is designed to be a standalone, general-purpose Virtual Machine, but you can also safely host it inside parent applications to execute untrusted user code. A public Embedded API (`demi/engine.hpp`) is available for this purpose.
 
 ## Supported Languages and Bindings
 Currently, the core engine SDK exposes public headers under `include/demi/`:
@@ -24,7 +24,7 @@ All callbacks (hooks) execute synchronously on the calling thread, during the en
 
 ## Security Posture
 
-When hosting DemiEngine, it is highly recommended to instantiate the configuration with both Sandbox and Strict I/O enabled to prevent Remote Code Execution (RCE) and Denial of Service (DoS):
+When hosting Demi, it is highly recommended to instantiate the configuration with both Sandbox and Strict I/O enabled to prevent Remote Code Execution (RCE) and Denial of Service (DoS):
 
 ```cpp
 #include <demi/engine.hpp>
@@ -90,7 +90,7 @@ demi::Engine vm(config);
 
 ## Virtual Memory & VRAM Hooking
 
-If you are embedding DemiEngine in a game (for example a Minecraft mod), you map memory regions manually and intercept writes to implement "VRAM" or memory-mapped I/O:
+If you are embedding Demi in a game (for example a Minecraft mod), you map memory regions manually and intercept writes to implement "VRAM" or memory-mapped I/O:
 
 ```cpp
 vm.set_memory_write_hook(0xA000, 0xB000, [](uint64_t addr, uint8_t value) {
@@ -222,9 +222,9 @@ vm.set_syscall_hook([](uint32_t syscall_id, uint32_t arg1, uint32_t arg2, uint32
     if (syscall_id == 1) { // sys_exit (i386 convention used by the VM)
         my_custom_exit_logger();
         result = 0;
-        return true; // Bypass default DemiEngine processing
+        return true; // Bypass default Demi processing
     }
-    return false; // Let DemiEngine handle it (Sandbox/VFS logic)
+    return false; // Let Demi handle it (Sandbox/VFS logic)
 });
 ```
 

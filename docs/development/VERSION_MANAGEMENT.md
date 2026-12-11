@@ -1,6 +1,6 @@
-# DemiEngine Version Management
+# Demi Version Management
 
-This directory contains version management and changelog generation tools for DemiEngine.
+This directory contains version management and changelog generation tools for Demi.
 
 ## Files
 

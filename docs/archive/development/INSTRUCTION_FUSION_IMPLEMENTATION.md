@@ -6,7 +6,7 @@
 
 ## Overview
 
-Implemented instruction fusion optimization system for DemiEngine to detect and optimize common instruction patterns, reducing dispatch overhead and improving performance.
+Implemented instruction fusion optimization system for Demi to detect and optimize common instruction patterns, reducing dispatch overhead and improving performance.
 
 ## Implementation Status: ✅ COMPLETE
 

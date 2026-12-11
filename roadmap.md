@@ -1,4 +1,4 @@
-# DemiEngine Development Roadmap
+# Demi Development Roadmap
 
 > **Last Updated:** December 1, 2026
 > **Project Status:** Demi language expansion — the language frontend (REPL +
@@ -38,7 +38,7 @@ The DASM assembler now supports three backends from the same source:
 
 ## Project Overview
 
-DemiEngine is the backend for **Demi**, a programmable language with customizable syntax and execution models. The core infrastructure is complete (138 registers, 222 dispatchable opcodes of 256 defined including 8 custom SIMD operations, 26 SSE operations, and 23 FPU operations; 415 unit + 588 assembly tests with 0 failures), and the project has delivered **SIMD vector processing**, **FPU floating-point arithmetic**, **structured error handling**, **mode-aware architecture support (x86/x64)**, **native code generation**, **a sandboxed embedding C API**, and a **working Demi language frontend**.
+**Demi** is a programmable language with customizable syntax and execution models. The core infrastructure is complete (138 registers, 222 dispatchable opcodes of 256 defined including 8 custom SIMD operations, 26 SSE operations, and 23 FPU operations; 415 unit + 588 assembly tests with 0 failures), and the project has delivered **SIMD vector processing**, **FPU floating-point arithmetic**, **structured error handling**, **mode-aware architecture support (x86/x64)**, **native code generation**, **a sandboxed embedding C API**, and a **working Demi language frontend**.
 
 ### Current Status
 
@@ -390,7 +390,7 @@ class SystemDevice : public RealDevice {
 
 ---
 
-- **C++ and C Embedding API**: Public headers (`include/demi/engine.hpp`, `include/demi/engine_c_api.h`) allow safe embedding of DemiEngine in C++ and C applications.
+- **C++ and C Embedding API**: Public headers (`include/demi/engine.hpp`, `include/demi/engine_c_api.h`) allow safe embedding of Demi in C++ and C applications.
 - **Sandboxing and Strict I/O**: Configurable sandboxing, strict I/O, and root path jail for file/device access. All file I/O is routed through a Virtual File System (VFS) with directory traversal protection.
 - **Execution Quotas**: `max_execution_ticks` enforces watchdog timeouts to prevent infinite loop denial-of-service.
 - **Syscall and I/O Hooking**: Host applications can intercept syscalls, standard I/O, and memory-mapped I/O (VRAM) for deep integration and control.
@@ -466,7 +466,7 @@ deepening the surface (demi.toml customization, richer stdlib) — see
 
 - Total customization: control over language syntax and behavior
 - Project-specific dialects: language variants per project
-- Zero core dependencies: implementation on DemiEngine backend
+- Zero core dependencies: implementation on Demi backend
 - Dual-mode execution: interpretation (development) and native compilation (production)
 - Configuration: demi.toml controls language behavior
 
@@ -1320,7 +1320,7 @@ VSTORE [output], V2               ; Store once
 - **Phase 2A.6-10**: +40 advanced SIMD features
 - **Final Goal**: 93 total SIMD instructions providing comprehensive vector processing capabilities
 
-This extensive SIMD roadmap transforms DemiEngine into a professional-grade vectorized computing platform suitable for graphics, scientific computing, audio processing, and machine learning applications.
+This extensive SIMD roadmap transforms Demi into a professional-grade vectorized computing platform suitable for graphics, scientific computing, audio processing, and machine learning applications.
 
 ### 🧮 Phase 2B: Floating-Point Unit - **COMPLETED ✅**
 
@@ -1645,7 +1645,7 @@ The following 20 features have been integrated into the existing roadmap across 
 
 ## 🚀 **CUSTOM DUAL-MODE TOOLCHAIN ROADMAP**
 
-The following development plan builds DemiEngine into a complete custom toolchain for the Demi programming language:
+The following development plan builds Demi into a complete custom toolchain for the Demi programming language:
 
 ### 🔥 **Stage 1: Assembly Language Expansion** _(CURRENT - Q1 2026)_
 
@@ -1655,7 +1655,7 @@ Expand the instruction set to enable seamless native code generation and profess
 
 #### 🎯 **Immediate Development Priority: Implement 88 Planned Opcodes**
 
-**DemiEngine Core Status: ✅ COMPLETE**
+**Demi Core Status: ✅ COMPLETE**
 
 - ✅ **134-Register Architecture**: Full extended register system operational
 - ✅ **63 Core Opcodes**: Base instruction set fully implemented and tested
@@ -2831,7 +2831,7 @@ _Prioritizing interrupt system, then Demi REPL and native compilation polish_
    - 🔜 **Live Code Updates**: Hot-reload and dynamic modification
    - 🔜 **Command Interface**: Complete `demi` executable with all modes
 
-**DemiEngine Backend Status: ✅ COMPLETE**
+**Demi Backend Status: ✅ COMPLETE**
 
 - 134 registers, 79 opcodes implemented (151 defined), 379/379 tests passing
 - DASM cross-assembler: 59/59 instructions, native x86-64 ELF + L3.11 .so
@@ -3032,7 +3032,7 @@ _Prioritizing interrupt system, then Demi REPL and native compilation polish_
 - ✅ **Timer Device**: Periodic hardware interrupts (port 0x08), instruction-cycle-based, configurable interval
 - ✅ **Memory Expansion**: Increased from 256 bytes to 1MB with scalable architecture
 - ✅ **Development Tools**: Integrated build system, comprehensive documentation, and assembly language support
-- ✅ **Project Rebranding**: Successfully renamed from VirtComp to DemiEngine with executable rebranding
+- ✅ **Project Rebranding**: Successfully renamed from VirtComp to Demi with executable rebranding
 - ✅ **Native Compilation**: DISA → x86-64 ELF pipeline producing valid executables
 
 ### 🎯 **Actual Implementation Status (Verified July 2026):**
@@ -3149,7 +3149,7 @@ This project offers unique learning experiences in:
 | Extended Architecture    | 100%       | ~2,000        | 100%                              | Complete      |
 | Testing Framework        | 100%       | ~900          | 100%                              | Complete      |
 | Advanced Instruction Set | 100%       | ~1,600        | 100%                              | Complete      |
-| **DemiEngine Total**     | **95%**    | **~10,500**   | **95%**                           | **Complete**  |
+| **Demi Total**     | **95%**    | **~10,500**   | **95%**                           | **Complete**  |
 | Demi Frontend            | 0%         | 0             | 0%                                | Planning      |
 | D-ISA Specification      | 0%         | 0             | 0%                                | Planning      |
 | Native Code Generator    | 0%         | 0             | 0%                                | Planning      |
@@ -3214,7 +3214,7 @@ This project offers unique learning experiences in:
 ```json
 {
   "quickStart": {
-    "title": "Get Started with DemiEngine",
+    "title": "Get Started with Demi",
     "sections": [
       { "id": "installation", "title": "Installation", "content": "...", "code_examples": [...] },
       { "id": "first_program", "title": "Your First Program", "content": "...", "code_examples": [...] },
@@ -3222,7 +3222,7 @@ This project offers unique learning experiences in:
     ]
   },
   "apiReference": {
-    "title": "DemiEngine API Reference",
+    "title": "Demi API Reference",
     "categories": [
       {
         "name": "Core CPU",
@@ -3252,7 +3252,7 @@ This project offers unique learning experiences in:
 ```json
 {
   "hero": {
-    "title": "DemiEngine: Revolutionary Programming Language Platform",
+    "title": "Demi: Revolutionary Programming Language Platform",
     "subtitle": "134-register architecture, custom instruction set, native compilation",
     "highlights": [
       "Custom Syntax Control",
@@ -3357,7 +3357,7 @@ auto_updater.py:
 ```markdown
 WEBSITE DOCUMENTATION CONVERSION PROMPT:
 
-Transform the DemiEngine docs/ folder into user-friendly website content:
+Transform the Demi docs/ folder into user-friendly website content:
 
 GOALS:
 
@@ -3469,7 +3469,7 @@ _This roadmap is a living document that evolves with the project. For the latest
 
 ### 🚀 **Strategic Position for 2026**
 
-DemiEngine now has a **production-ready backend** that provides an exceptional foundation for:
+Demi now has a **production-ready backend** that provides an exceptional foundation for:
 
 1. **High-Performance VM**: Optimized interpretation with native code generation
 2. **Demi Language Implementation**: Proven backend for revolutionary language frontend

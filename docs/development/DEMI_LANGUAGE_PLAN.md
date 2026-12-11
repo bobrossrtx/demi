@@ -2,13 +2,13 @@
 
 ## 🎯 Next Phase: Demi Language Frontend
 
-Now that DemiEngine backend is solid (188/188 tests, 134 registers, 63 implemented opcodes with 88 planned), it's time to build the revolutionary Demi language on top of it.
+Now that Demi backend is solid (188/188 tests, 134 registers, 63 implemented opcodes with 88 planned), it's time to build the revolutionary Demi language on top of it.
 
 ## 📋 Immediate Development Priorities
 
 ### Phase 1: Basic Demi Language (4-6 weeks)
 
-**Goal**: Get simple Demi programs running on DemiEngine
+**Goal**: Get simple Demi programs running on Demi
 
 #### Week 1-2: Core Language Design
 
@@ -22,7 +22,7 @@ Now that DemiEngine backend is solid (188/188 tests, 134 registers, 63 implement
 - [ ] AST → D-ISA assembly translation
 - [ ] Symbol table management (variables, functions)
 - [ ] Type checking and semantic analysis
-- [ ] Integration with existing DemiEngine assembler
+- [ ] Integration with existing Demi assembler
 
 #### Week 5-6: Development Tools
 
@@ -86,7 +86,7 @@ src/
 │   ├── compiler.hpp/cpp
 │   ├── config.hpp/cpp
 │   └── repl.hpp/cpp
-├── vhardware/          # DemiEngine VM (existing)
+├── vhardware/          # Demi VM (existing)
 └── debug/              # Development tools (existing)
 ```
 
@@ -95,7 +95,7 @@ src/
 1. **Create** `src/demi/` directory structure
 2. **Design** basic Demi syntax (what should "Hello World" look like?)
 3. **Implement** Demi lexer for tokenizing .dem files
-4. **Test** with simple programs on DemiEngine VM
+4. **Test** with simple programs on Demi VM
 
 ## 💡 Key Design Questions to Answer
 

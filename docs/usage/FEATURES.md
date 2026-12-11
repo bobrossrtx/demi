@@ -1,6 +1,6 @@
-# DemiEngine Feature Overview
+# Demi Feature Overview
 
-Overview of features implemented in DemiEngine.
+Overview of features implemented in Demi.
 
 ## Table of Contents
 
@@ -18,7 +18,7 @@ Overview of features implemented in DemiEngine.
 
 ### Basic Operations
 
-DemiEngine implements a core set of CPU instructions modeled after x86 architecture:
+Demi implements a core set of CPU instructions modeled after x86 architecture:
 
 #### Arithmetic
 
@@ -67,7 +67,7 @@ DemiEngine implements a core set of CPU instructions modeled after x86 architect
 
 ### Overview
 
-DemiEngine includes a complete x87-style FPU with 23 instructions supporting both 32-bit float and 64-bit double precision arithmetic.
+Demi includes a complete x87-style FPU with 23 instructions supporting both 32-bit float and 64-bit double precision arithmetic.
 
 **Current Status**: ✅ 23 FPU opcodes implemented (0xA0-0xB6)  
 **Roadmap**: Additional FPU instructions and features planned before moving to SSE/AVX/MMX
@@ -187,7 +187,7 @@ Bits 0-5: Exception flags (Invalid, Denormal, Zero Divide, Overflow, Underflow, 
 
 ### Overview
 
-DemiEngine provides 8 foundational SIMD instructions for parallel data processing using XMM registers.
+Demi provides 8 foundational SIMD instructions for parallel data processing using XMM registers.
 
 **Current Status**: ✅ 8 SIMD opcodes implemented (0xD4-0xDB)  
 **Roadmap**: Additional SIMD vector operations planned before implementing SSE/AVX/MMX instruction sets
@@ -282,7 +282,7 @@ VADD
 
 ### Overview
 
-DemiEngine includes a comprehensive testing framework supporting built-in C++
+Demi includes a comprehensive testing framework supporting built-in C++
 unit tests and in-assembly tests. Run `./bin/demi-engine-debug -t` to see
 current counts; the suite is actively expanded, so printed numbers are the
 authoritative source.
@@ -321,7 +321,7 @@ authoritative source.
 ```assembly
 .test "test_name" {
     .description "What this test validates"
-    .author "DemiEngine Team"
+    .author "Demi Team"
     .category "Test Category"
     .tag "tag1", "tag2"
 
@@ -398,7 +398,7 @@ Current test coverage includes:
 
 ### Device Architecture
 
-DemiEngine uses a port-based I/O system with pluggable devices.
+Demi uses a port-based I/O system with pluggable devices.
 
 ### Port Mapping
 
@@ -465,7 +465,7 @@ OUT R1, 2               ; Reset to zero
 
 ### Overview
 
-DemiEngine includes an opt-in sandbox mode that restricts guest program access
+Demi includes an opt-in sandbox mode that restricts guest program access
 to the host system. By default, programs run with full user permissions. The
 `--sandbox` flag enables a VirtualFileSystem (VFS) jail.
 
@@ -519,11 +519,11 @@ demi-engine --sandbox --allow-read --allow-write --allow-exec -A app.asm
 
 ### Syntax Overview
 
-DemiEngine assembly supports both hex and mnemonic formats with modern features.
+Demi assembly supports both hex and mnemonic formats with modern features.
 
 ### Entry Point Behavior
 
-**Important**: DemiEngine assembly does NOT require a `main:` label or specific entry point. Execution begins at the first instruction in the file (address 0x00).
+**Important**: Demi assembly does NOT require a `main:` label or specific entry point. Execution begins at the first instruction in the file (address 0x00).
 
 - The `main:` label in example files is purely for readability and convention
 - You can start with any instruction - the CPU begins executing from the top
@@ -634,7 +634,7 @@ end:
 
 ### Step Debugger
 
-DemiEngine includes an interactive step-through debugger.
+Demi includes an interactive step-through debugger.
 
 #### Usage
 
@@ -648,7 +648,7 @@ completion, `r` to print registers, `q` to quit.
 
 ### Structured Error Handling
 
-DemiEngine provides comprehensive error handling with categorized error codes:
+Demi provides comprehensive error handling with categorized error codes:
 
 - **Error Codes**: Structured system (0x001-0x5FF) for precise error identification
 - **Debug Categories**: CPU, Memory, Assembler, I/O, Tests, and Device debugging

@@ -1,8 +1,8 @@
-# DemiEngine Codebase Documentation
+# Demi Codebase Documentation
 
-**Complete technical documentation for DemiEngine virtual machine developers**
+**Complete technical documentation for Demi virtual machine developers**
 
-Welcome to the DemiEngine codebase documentation. This guide provides comprehensive technical information for developers working on DemiEngine itself, including architecture details, API references, and development guidelines.
+Welcome to the Demi codebase documentation. This guide provides comprehensive technical information for developers working on Demi itself, including architecture details, API references, and development guidelines.
 
 ## Quick Navigation
 
@@ -22,7 +22,7 @@ Welcome to the DemiEngine codebase documentation. This guide provides comprehens
 
 ## Module Documentation
 
-DemiEngine is organized into clearly defined modules, each with comprehensive documentation:
+Demi is organized into clearly defined modules, each with comprehensive documentation:
 
 ### [📱 Main Application (`main.cpp`)](modules/main.md)
 
@@ -79,7 +79,7 @@ DemiEngine is organized into clearly defined modules, each with comprehensive do
 
 ## Architecture Overview
 
-DemiEngine follows a modular, layered architecture with clear separation of concerns:
+Demi follows a modular, layered architecture with clear separation of concerns:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -158,7 +158,7 @@ make test
 make install
 ```
 
-### Running DemiEngine
+### Running Demi
 
 ```bash
 # Execute hex bytecode
@@ -521,7 +521,7 @@ make test && ./bin/demi-engine-debug -at
 
 ### Architecture Evolution
 
-The DemiEngine architecture is designed for extensibility and long-term growth:
+The Demi architecture is designed for extensibility and long-term growth:
 
 - **Modular Design**: New components integrate without core changes
 - **Interface Stability**: Public APIs maintain backward compatibility
@@ -532,7 +532,7 @@ The DemiEngine architecture is designed for extensibility and long-term growth:
 
 ## Getting Started
 
-Ready to contribute to DemiEngine? Start here:
+Ready to contribute to Demi? Start here:
 
 1. **Read the [API Reference](API_REFERENCE.md)** for complete technical details
 2. **Explore [Module Documentation](#module-documentation)** for specific components

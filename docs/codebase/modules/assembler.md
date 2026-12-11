@@ -1,7 +1,7 @@
 # Assembly Language System
 
 **Files:** `src/assembler/` directory  
-**Purpose:** Complete assembly language toolchain for DemiEngine
+**Purpose:** Complete assembly language toolchain for Demi
 
 ## Overview
 
@@ -240,7 +240,7 @@ codegen pipeline (`-o`).
 
 ### Build System
 
-The assembler compiles into the main DemiEngine executable and is available via the `-A` flag:
+The assembler compiles into the main Demi executable and is available via the `-A` flag:
 
 ```bash
 ./bin/demi-engine-debug -A program.asm
@@ -285,4 +285,4 @@ ADD R99, R0                   ; Invalid register
 JMP undefined_label           ; Undefined symbol
 ```
 
-The assembly system provides a complete, robust toolchain for DemiEngine development, supporting educational use cases while maintaining professional-grade error handling and debugging capabilities.
+The assembly system provides a complete, robust toolchain for Demi development, supporting educational use cases while maintaining professional-grade error handling and debugging capabilities.

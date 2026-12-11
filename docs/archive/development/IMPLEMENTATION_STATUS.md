@@ -1,4 +1,4 @@
-# DemiEngine Implementation Status
+# Demi Implementation Status
 
 > **Historical snapshot (November 2025).** The opcode maps below reflect the
 > project as of Stage 1 and are superseded. The authoritative opcode status
@@ -7,7 +7,7 @@
 
 ## Opcode Implementation Overview
 
-This document provides the authoritative status of all implemented opcodes in DemiEngine, with correct opcode assignments as verified from the source code.
+This document provides the authoritative status of all implemented opcodes in Demi, with correct opcode assignments as verified from the source code.
 
 Last Updated: November 7, 2025
 
@@ -321,7 +321,7 @@ Last Updated: November 7, 2025
 
 ### Entry Point Behavior
 
-DemiEngine assembly does **NOT** require a `main:` label or specific entry point. Execution begins at the first instruction in the file (address 0x00).
+Demi assembly does **NOT** require a `main:` label or specific entry point. Execution begins at the first instruction in the file (address 0x00).
 
 - The `main:` label in example files is purely for readability
 - You can start with any instruction
@@ -380,4 +380,4 @@ end:
 ---
 
 Last verified: November 7, 2025  
-Version: DemiEngine 1.0 (Stage 1 Complete)
+Version: Demi 1.0 (Stage 1 Complete)

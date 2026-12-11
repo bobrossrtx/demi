@@ -1,11 +1,11 @@
 # Test Framework System
 
 **Files:** `src/test/test_framework.hpp`, `src/test/test.hpp`, `src/test/unit_tests.cpp`  
-**Purpose:** Comprehensive unit testing framework for DemiEngine components
+**Purpose:** Comprehensive unit testing framework for Demi components
 
 ## Overview
 
-The test framework provides a complete testing infrastructure for DemiEngine, including unit tests for all CPU instructions, assembly language features, device operations, and system integration. It ensures reliability and enables regression testing during development.
+The test framework provides a complete testing infrastructure for Demi, including unit tests for all CPU instructions, assembly language features, device operations, and system integration. It ensures reliability and enables regression testing during development.
 
 ## Test Framework Architecture
 
@@ -570,4 +570,4 @@ namespace TestPrograms {
 }
 ```
 
-The test framework ensures DemiEngine reliability through comprehensive testing of all components, from individual CPU instructions to complete program execution, supporting both automated regression testing and development validation.
+The test framework ensures Demi reliability through comprehensive testing of all components, from individual CPU instructions to complete program execution, supporting both automated regression testing and development validation.
