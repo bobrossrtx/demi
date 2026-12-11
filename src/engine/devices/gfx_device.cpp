@@ -1,6 +1,7 @@
 #include "gfx_device.hpp"
 #include "../../debug/debug_handler.hpp"
 
+#ifdef DEMI_HAVE_X11
 // Lenient X error handler: protocol errors (BadMatch/BadDrawable races with
 // the WM resizing the window mid-blit) must not exit the process via Xlib's
 // default handler. The error flag (g_x11_error) already reports failures to
@@ -8,6 +9,7 @@
 static int gfx_lenient_xerror_handler(Display*, XErrorEvent*) {
     return 0;
 }
+#endif
 
 #include <cstring>
 
@@ -428,12 +430,6 @@ void GfxDevice::write(uint8_t value) {
 
 GfxDevice::~GfxDevice() = default;
 
-static int g_x11_error = 0;
-static int x11_error_handler(Display*, XErrorEvent*) {
-    g_x11_error = 1;
-    return 0;
-}
-
 bool GfxDevice::ensure_display() { return false; }
 void GfxDevice::teardown_window() {}
 
@@ -449,83 +445,13 @@ int GfxDevice::present(const std::vector<uint8_t>& fb_data) {
     return -1;
 }
 
+int GfxDevice::set_resizable(bool /*lock*/) { return -1; }
+
 
 uint32_t GfxDevice::poll_mouse(int32_t& mouse_x, int32_t& mouse_y,
                                uint32_t& buttons, uint32_t& last_key) {
-    uint32_t event = EVENT_NONE;
-    XEvent ev;
-    while (XPending(display_) > 0) {
-        XNextEvent(display_, &ev);
-        switch (ev.type) {
-        case ClientMessage:
-            if (static_cast<Atom>(ev.xclient.data.l[0]) == wm_delete_) {
-                teardown_window();
-                window_open_ = false;
-                event = EVENT_QUIT;
-            }
-            break;
-        case DestroyNotify:
-            teardown_window();
-            window_open_ = false;
-            event = EVENT_QUIT;
-            break;
-        case KeyPress: {
-            char keys[8] = {0};
-            KeySym sym = 0;
-            XLookupString(&ev.xkey, keys, sizeof(keys), &sym, nullptr);
-            last_key_ = static_cast<uint32_t>(sym);
-            event = EVENT_KEY;
-            break;
-        }
-        case KeyRelease:
-            event = EVENT_NONE;  // key release: state only
-            break;
-        case ButtonPress:
-            if (ev.xbutton.button <= 3) {
-                buttons_ |= 1u << (ev.xbutton.button - 1);
-            }
-            mouse_x_ = ev.xbutton.x;
-            mouse_y_ = ev.xbutton.y;
-            event = EVENT_MDOWN;
-            break;
-        case ButtonRelease:
-            if (ev.xbutton.button <= 3) {
-                buttons_ &= ~(1u << (ev.xbutton.button - 1));
-            }
-            mouse_x_ = ev.xbutton.x;
-            mouse_y_ = ev.xbutton.y;
-            event = EVENT_MUP;
-            break;
-        case MotionNotify:
-            mouse_x_ = ev.xmotion.x;
-            mouse_y_ = ev.xmotion.y;
-            if (event != EVENT_MDOWN && event != EVENT_MUP) {
-                event = EVENT_MMOVE;
-            }
-            break;
-        case ConfigureNotify:
-            if (window_open_) {
-                win_w_ = static_cast<uint32_t>(ev.xconfigure.width);
-                win_h_ = static_cast<uint32_t>(ev.xconfigure.height);
-            }
-            break;
-        case Expose:
-            if (window_open_ && image_ != nullptr) {
-                XPutImage(display_, window_, gc_, image_, 0, 0, 0, 0,
-                    static_cast<int>(width_), static_cast<int>(height_));
-                XFlush(display_);
-            }
-            break;
-        default:
-            break;
-        }
-        if (event == EVENT_QUIT) break;
-    }
-    mouse_x = mouse_x_;
-    mouse_y = mouse_y_;
-    buttons = buttons_;
-    last_key = last_key_;
-    return event;
+    (void)mouse_x; (void)mouse_y; (void)buttons; (void)last_key;
+    return EVENT_NONE;
 }
 
 

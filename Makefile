@@ -83,9 +83,15 @@ LDFLAGS += -lstdc++fs -pthread
 
 # X11 — required by the GfxDevice virtual display (pkg-config resolves the
 # link path on non-standard prefixes; -lX11 alone covers the default case).
+# Set DEMI_NO_X11=1 to build the headless stub instead: gfx calls fail
+# gracefully at runtime with -1, and neither headers nor libX11 are needed.
 ifneq ($(PLATFORM),windows)
+ifeq ($(origin DEMI_NO_X11),undefined)
     X11_LIBS := $(shell pkg-config --libs x11 2>/dev/null || echo -lX11)
     LDFLAGS += $(X11_LIBS)
+else
+    CXXFLAGS += -DDEMI_NO_X11
+endif
 endif
 
 ifneq ($(PLATFORM),windows)
@@ -356,10 +362,21 @@ force-rebuild:
 # Install system prerequisites
 prereqs:
 	@echo "📦 Checking system prerequisites..."
-	@if ! dpkg -s build-essential pkg-config libx11-dev >/dev/null 2>&1; then \
+	@if ! command -v g++ >/dev/null 2>&1 || ! command -v make >/dev/null 2>&1 \
+		|| ! command -v pkg-config >/dev/null 2>&1 \
+		|| { ! pkg-config --exists x11 2>/dev/null && ! test -f /usr/include/X11/Xlib.h; }; then \
 		echo "🔧 Installing required system libraries..."; \
-		sudo apt-get -qq update && sudo apt-get -qq install -y \
-			build-essential pkg-config libx11-dev; \
+		if command -v apt-get >/dev/null 2>&1; then \
+			sudo apt-get -qq update && sudo apt-get -qq install -y \
+				build-essential pkg-config libx11-dev; \
+		else \
+			echo "❌ Missing build tools or X11 headers. Install them with your package manager:"; \
+			echo "   Debian/Ubuntu: sudo apt install build-essential pkg-config libx11-dev"; \
+			echo "   Fedora:        sudo dnf install gcc-c++ make pkgconf-pkg-config libX11-devel"; \
+			echo "   Arch:          sudo pacman -S base-devel pkgconf libx11"; \
+			echo "   (headless alternative: make DEMI_NO_X11=1 release)"; \
+			exit 1; \
+		fi; \
 	else \
 		echo "✅ All required system libraries are installed"; \
 	fi
@@ -907,7 +924,8 @@ uninstall:
 	@rm -rf $(DESTDIR)$(DATADIR)
 	@rm -rf $(DESTDIR)$(INCLUDEDIR)
 	@rm -f $(DESTDIR)$(LIBDIR)/libdemi*
-	@echo "✅ Uninstall complete"
+	@rm -rf $(HOME)/.local/lib/demi/libraries/stdlib
+	@echo "✅ Uninstall complete (the source checkout and ~/.local/lib/demi/libraries are kept)"
 
 # Generate compile_commands.json for clangd IntelliSense
 compile_commands.json: Makefile generate_compile_commands.py
