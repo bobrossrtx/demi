@@ -1,5 +1,6 @@
 #include "disa_compiler.hpp"
 #include "../isa/encoding.hpp"
+#include <algorithm>
 #include <cstring>
 #include <iostream>
 
@@ -139,14 +140,18 @@ std::vector<uint8_t> DISAToX86Compiler::compile_program(const std::vector<uint8_
                                   ? &disa_bytecode[current_bytecode_pos + 1]
                                   : nullptr;
 
-        // Record DWARF line entry for this instruction
+        // Record DWARF line entry for this instruction. The line map is
+        // sorted by bytecode offset (D2: the .dem pipeline backfills every
+        // instruction; the .asm pipeline appends per instruction), so the
+        // exact match is a binary search.
         if (bytecode_line_map) {
             uint64_t native_pos = encoder.size();
-            for (const auto& [bc_offset, line] : *bytecode_line_map) {
-                if (bc_offset == current_bytecode_pos) {
-                    dwarf_line_entries.push_back({native_pos, line});
-                    break;
-                }
+            auto it = std::lower_bound(
+                bytecode_line_map->begin(), bytecode_line_map->end(),
+                current_bytecode_pos,
+                [](const auto& p, uint64_t pos) { return p.first < pos; });
+            if (it != bytecode_line_map->end() && it->first == current_bytecode_pos) {
+                dwarf_line_entries.push_back({native_pos, it->second});
             }
         }
 

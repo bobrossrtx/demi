@@ -556,18 +556,17 @@ is broken at the last mile:
       shstrtab is now built programmatically (add_name helper returning
       offsets) so the class of bug is gone; readelf shows .text/.symtab/
       .debug_info/... and gdb resolves symbols.
-- [ ] 🟠 **D2. .dem -> native emits EMPTY debug info** -- all four DWARF
-      sections are size 0 in `fib.dem -g` output (verified). Root cause: the
-      bytecode->line map only exists in the DASM assembler
-      (demi_assembler.cpp:106); the IR generator produces no .dem-source
-      line map, so main.cpp:2398 passes nullptr and
-      disa_compiler.cpp:288-296 records nothing. Fix: IR generator emits a
-      bytecode-offset->line map; thread through compile_program. At minimum,
-      warn when -g produces empty debug info instead of failing silently.
-      PARTIAL IMPROVEMENT (G9, 2026-12-10): the .dem debug image now carries
-      a real .symtab with per-function FUNC symbols (fib, main, ...) and
-      rides the G9 split pair; the DWARF line/info sections remain stubs
-      until the IR generator tracks a line map.
+- [x] ✅ **D2. .dem -> native emits EMPTY debug info** -- RESOLVED
+      2026-12-11. The IR generator now records a bytecode-offset -> source
+      line map (one entry per generated VM instruction, backfilled per
+      statement from the AST's line stamps; sorted ascending) shipped in
+      CodegenResult::line_map and threaded through compile_program by
+      native_compiler.cpp. The disa DWARF lookup upgraded to a binary
+      search (full per-instruction coverage made the linear scan O(n^2)).
+      Verified: fib.dem -g produces non-empty .debug_line/.debug_info;
+      gdb resolves examples/demi/fib.dem lines (`list`, `break fib.dem:N`,
+      source-annotated backtraces `fib () at fib.dem:10` from
+      `main () at fib.dem:16`).
 - [x] ✅ **D3. One symbol for the whole image** -- RESOLVED 2026-12-10 (G9).
       The symtab now carries `_start` (the runtime stub, == the ELF entry
       point, so `break _start` breaks at the real entry), `demi_main` (the

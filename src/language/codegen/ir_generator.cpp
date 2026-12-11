@@ -383,6 +383,7 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
     exception_type_names_.clear();
     string_pool_index_.clear();
     struct_fields_.clear();
+    line_map_.clear();
     next_local_reg_ = 8;
     locals_watermark_ = 8;
     extern_ids_.clear();
@@ -579,6 +580,7 @@ CodegenResult IRGenerator::generate(const DemiModule& module) {
     result.entry_label = "main";
     result.symbol_offsets = std::move(symbols_);
     result.rodata = std::move(rodata_pool_);
+    result.line_map = std::move(line_map_);
     result.extern_symbols = std::move(extern_ids_result_);
     result.extern_libraries = std::move(extern_libraries_result_);
     return result;
@@ -875,6 +877,11 @@ void IRGenerator::generate_stmt(const DemiStmt& stmt) {
     // Temporaries don't live across statement boundaries — reclaim them so
     // long sequences of array ops don't exhaust the register windows.
     int stmt_start_reg = next_local_reg_;
+
+    // D2: remember where this statement's code starts; after generation,
+    // every bytecode offset it emitted is mapped to the statement's source
+    // line so the native DWARF line program covers full stepping.
+    const uint64_t stmt_start = code_.size();
 
     // Coalesce runs of console.print_i32(<int literal>) statements into a
     // single OUTSTR of the composed bytes: one write() syscall per run
@@ -1435,6 +1442,15 @@ done_stmt:
         }
         if (next_local_reg_ >= 31 && next_local_reg_ < 102) {
             next_local_reg_ = 102;
+        }
+    }
+
+    // D2: map every bytecode offset this statement emitted to its source
+    // line. Offsets are strictly ascending across statements (code_ only
+    // grows), so the map stays sorted for the native DWARF lookup.
+    if (stmt.line != 0) {
+        for (size_t off = stmt_start; off < code_.size(); ++off) {
+            line_map_.push_back({off, static_cast<uint32_t>(stmt.line)});
         }
     }
 }

@@ -341,7 +341,8 @@ bool compile_dem_to_native(const std::string& source_path,
         compiler.set_extern_library(std::move(lib->blob), std::move(lib->symbol_offsets),
                                     std::move(lib->undefined_relocs));
     }
-    auto native_code = compiler.compile_program(result.bytecode, 0, nullptr, true, &result.rodata);
+    auto native_code = compiler.compile_program(result.bytecode, 0,
+        include_debug_info ? &result.line_map : nullptr, true, &result.rodata);
 
     auto& diag = DemiLanguage::DiagnosticEngine::instance();
     if (native_code.empty()) {

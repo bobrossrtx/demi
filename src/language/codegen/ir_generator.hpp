@@ -17,6 +17,10 @@ struct CodegenResult {
     std::string entry_label;              // entry point label name
     std::unordered_map<std::string, uint32_t> symbol_offsets; // label → bytecode offset
     std::vector<uint8_t> rodata;          // string pool appended to the native image
+    // D2: bytecode offset -> 1-based source line, one entry per VM
+    // instruction, ascending. Feeds the native pipeline's DWARF line
+    // program (only consumed with -g).
+    std::vector<std::pair<size_t, uint32_t>> line_map;
     // Extern (stdlib) function export symbols in EXTCALL id order — e.g.
     // "console_print". The VM dlopens each symbol's library .so and dlsyms
     // it; the native pipeline embeds the stdlib blob and calls directly.
@@ -104,6 +108,10 @@ private:
     // offset map for LEA_RODATA emission. The pool ships in CodegenResult.
     std::vector<uint8_t> rodata_pool_;
     std::unordered_map<std::string, uint32_t> string_pool_offsets_;
+
+    // D2: bytecode offset -> 1-based source line, per generated VM
+    // instruction, ascending. Shipped in CodegenResult::line_map.
+    std::vector<std::pair<size_t, uint32_t>> line_map_;
 
     // Struct layouts: struct name → ordered field names. Field i lives at
     // byte offset i*4. Populated from the module before function codegen;
