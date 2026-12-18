@@ -2,3 +2,20 @@
 # gcc (Linux/WSL), and tests/*.sh must be executable from WSL on a Windows
 # host. text=auto keeps genuinely binary files untouched.
 * text=auto eol=lf
+
+# Explicit binary markers: content detection already classifies these as
+# binary, but the attribute removes the guesswork and keeps diff/merge
+# machinery from ever treating them as text.
+*.ttf binary
+benchmarks/baseline/calls binary
+benchmarks/baseline/collatz binary
+benchmarks/baseline/fib_rec binary
+benchmarks/baseline/mandel_int binary
+benchmarks/baseline/matrix binary
+benchmarks/baseline/primes binary
+benchmarks/baseline/sort_bubble binary
+benchmarks/baseline/while_loop binary
+examples/x64/shared/dasm-import/prog binary
+examples/x64/shared/hello-world/test_stub binary
+examples/x64/shared/math-lib/test_stub binary
+examples/x64/shared/return-42/test_stub binary
