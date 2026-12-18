@@ -46,7 +46,7 @@ src/program_data.hpp
 examples/embedding/*/*.hex
 examples/embedding/*/embedding_*
 
-# AI tool configs
+# Local tool configs
 AGENTS.md
 ai_subtasks*.md
 .coderabbit.yaml
@@ -56,7 +56,7 @@ sonar-project.properties
 # Editor artifacts
 .zed/
 
-# AI agent plugin artifact (literal "undefined" directory)
+# Stray tooling artifact (literal name: undefined)
 undefined/
 
 # Vendored dependencies (fetched by make on first build)

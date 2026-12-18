@@ -17,18 +17,6 @@ MAKEFLAGS += -j$(NPROCS)
 # Directory structure
 SRC_DIR := src
 INCLUDE_DIR := include
-# Object files are per-profile: switching BUILD_TYPE without a clean must
-# never link objects compiled under another profile's flags. Deferred (=, not
-# :=) so it tracks the profile selected from MAKECMDGOALS below.
-BUILD_DIR = build/$(BUILD_TYPE)
-BIN_DIR := bin
-EXTERN_DIR := extern
-DOC_DIR := docs
-TEST_DIR := tests
-
-# Build configuration
-BUILD_TYPE ?= debug
-CONFIG_FILE := .build_config
 # Auto-detect the build OS: Windows hosts build natively with mingw-w64
 # (PLATFORM=windows); Linux/WSL keeps the ELF toolchain. Override with
 # PLATFORM=linux|windows; cross-compile with CROSS_COMPILE=<prefix>.
@@ -37,6 +25,21 @@ ifeq ($(OS),Windows_NT)
 else
     PLATFORM ?= linux
 endif
+
+# Object files are per-platform AND per-profile: MinGW and gcc objects are
+# not interchangeable, and switching BUILD_TYPE must never link objects
+# compiled under another profile's flags. Each host keeps its own tree, so
+# switching hosts no longer requires make clean. Deferred (=, not :=) so it
+# tracks the profile selected from MAKECMDGOALS below.
+BUILD_DIR = build/$(PLATFORM)/$(BUILD_TYPE)
+BIN_DIR := bin
+EXTERN_DIR := extern
+DOC_DIR := docs
+TEST_DIR := tests
+
+# Build configuration
+BUILD_TYPE ?= debug
+CONFIG_FILE := .build_config
 
 # Selecting a profile as a goal (`make release`) switches the profile within
 # this same invocation instead of recursing into $(MAKE): a sub-make resets
@@ -455,7 +458,9 @@ check-deps:
 # =============================================================================
 
 # Benchmark build configurations
-BENCHMARK_BUILD_DIR := build-benchmark
+# The threaded benchmark compiles with -march=native, so its objects are
+# host-specific too and live outside the per-profile BUILD_DIR.
+BENCHMARK_BUILD_DIR := build-benchmark/$(PLATFORM)
 BENCHMARK_THREADED_TARGET := $(BIN_DIR)/demi-engine-threaded
 BENCHMARK_FALLBACK_TARGET := $(BIN_DIR)/demi-engine-fallback
 
