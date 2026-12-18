@@ -192,7 +192,11 @@ TEST_CASE(guest_fd_policy, "syscalls") {
 
     // An fd the ENGINE (test process) holds open: the guest may not touch
     // it even though the host kernel would happily serve it.
+#ifdef _WIN32
+    int engine_fd = ::open("NUL", O_RDONLY); // no /dev/null on Windows
+#else
     int engine_fd = ::open("/dev/null", O_RDONLY);
+#endif
     ctx.assert_eq(true, engine_fd >= 3, "engine-owned test fd (>= 3)");
 
     // Also place a recognizable string in guest memory to prove refused

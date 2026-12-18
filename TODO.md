@@ -173,6 +173,11 @@ here is the deferred list.
         only for v0.1.0; mingw path in tree, unsupported"), CONTRIBUTING.md
         install notes, bug-report issue template. Mingw path stays in the
         tree, marked unsupported; not deleted.
+      - UPDATE 2026-12-18: superseded - Windows (MSYS2/MinGW-w64, native
+        g++) brought to full unit/assembly test parity; wording updated in
+        README Status + CONTRIBUTING install notes. Linux-only surfaces
+        (VM-mode stdlib .so, gfx/X11, regression scripts, install.sh)
+        unchanged.
       - scripts/pentest_c_api.py: repo-relative engine path (bin/ next to
         scripts/), overridable via DEMI_ENGINE; was hardcoded ~/demi/bin.
       - main.cpp arg phases: the four duplicated per-phase name allowlists

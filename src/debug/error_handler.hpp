@@ -79,6 +79,9 @@ enum class ErrorCode {
  */
 enum class ErrorSeverity {
     WARNING,    ///< Non-fatal, operation may continue
+#ifdef _WIN32
+#undef ERROR  // wingdi.h defines ERROR 0; the enumerator name must win here
+#endif
     ERROR,      ///< Fatal error, operation must stop
     FATAL,      ///< Critical error, program must terminate
 };

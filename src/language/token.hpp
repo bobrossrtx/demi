@@ -117,6 +117,9 @@ enum class TokenType {
 
     // Special
     END_OF_FILE,
+#ifdef _WIN32
+#undef ERROR  // wingdi.h defines ERROR 0; the enumerator name must win here
+#endif
     ERROR,
 };
 

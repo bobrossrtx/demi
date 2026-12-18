@@ -1,6 +1,27 @@
 #include "library_manager.hpp"
 #include "stdlib_loader.hpp"
+#ifdef _WIN32
+#include <windows.h>
+// Minimal dlfcn shim over LoadLibrary/GetProcAddress: extern stdlib loading
+// works against .dll builds on Windows; RTLD flags are Linux-only semantics.
+#ifndef RTLD_NOW
+#define RTLD_NOW 0
+#endif
+#ifndef RTLD_LOCAL
+#define RTLD_LOCAL 0
+#endif
+static void* dlopen(const char* path, int) {
+    return reinterpret_cast<void*>(::LoadLibraryA(path));
+}
+static void* dlsym(void* handle, const char* name) {
+    return reinterpret_cast<void*>(::GetProcAddress(static_cast<HMODULE>(handle), name));
+}
+[[maybe_unused]] static int dlclose(void* handle) {
+    return ::FreeLibrary(static_cast<HMODULE>(handle)) ? 0 : -1;
+}
+#else
 #include <dlfcn.h>
+#endif
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -118,7 +139,7 @@ std::optional<std::vector<void*>> load_library_symbols(
                 fs::path alt = fs::path(manifest->root) / "build" / manifest->native;
                 if (fs::exists(alt)) so = alt;
             }
-            handle = dlopen(so.c_str(), RTLD_NOW | RTLD_LOCAL);
+            handle = dlopen(so.string().c_str(), RTLD_NOW | RTLD_LOCAL);
         } else if (!lib.empty() && (lib.find('/') != std::string::npos ||
                                     lib.find(".so") != std::string::npos)) {
             // A bare shared-object path or system library name

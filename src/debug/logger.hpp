@@ -20,6 +20,9 @@ enum class LogLevel {
     SUCCESS,    ///< Success messages (green)
     INFO,       ///< Informational messages (cyan) - filtered by verbose mode
     WARNING,    ///< Warning messages (yellow)
+#ifdef _WIN32
+#undef ERROR  // wingdi.h defines ERROR 0; the enumerator name must win here
+#endif
     ERROR,      ///< Error messages (red) - always shown
     DEBUG,      ///< Debug messages (orange) - filtered by debug mode
     RUNNING,    ///< Process status messages (blue)

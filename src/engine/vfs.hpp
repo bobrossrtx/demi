@@ -34,9 +34,13 @@ public:
         fs::path req(requested_path);
 
         fs::path normalized_req = req.lexically_normal();
-        fs::path relative_req = normalized_req.is_absolute()
-            ? normalized_req.relative_path()
-            : normalized_req;
+        // Treat root-directory-only paths ("/foo.txt"; not is_absolute() on
+        // Windows) like drive-absolute ones: strip to relative so the
+        // request can only land inside the jail, never at a filesystem root.
+        fs::path relative_req =
+            (normalized_req.is_absolute() || normalized_req.has_root_directory())
+                ? normalized_req.relative_path()
+                : normalized_req;
 
         fs::path absolute_target = jail_root_ / relative_req;
 

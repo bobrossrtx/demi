@@ -29,7 +29,14 @@ TEST_DIR := tests
 # Build configuration
 BUILD_TYPE ?= debug
 CONFIG_FILE := .build_config
-PLATFORM ?= linux
+# Auto-detect the build OS: Windows hosts build natively with mingw-w64
+# (PLATFORM=windows); Linux/WSL keeps the ELF toolchain. Override with
+# PLATFORM=linux|windows; cross-compile with CROSS_COMPILE=<prefix>.
+ifeq ($(OS),Windows_NT)
+    PLATFORM ?= windows
+else
+    PLATFORM ?= linux
+endif
 
 # Selecting a profile as a goal (`make release`) switches the profile within
 # this same invocation instead of recursing into $(MAKE): a sub-make resets
@@ -53,8 +60,15 @@ SHARED_EXT := .so
 ifeq ($(PLATFORM),windows)
     EXE_EXT := .exe
     SHARED_EXT := .dll
-    # Change compiler to mingw for windows cross-compilation if requested
-    CXX := x86_64-w64-mingw32-g++
+    # Native g++ on a Windows host; cross-compile only when a prefix is
+    # given (e.g. CROSS_COMPILE=x86_64-w64-mingw32- from a Linux host).
+    ifneq ($(CROSS_COMPILE),)
+        CXX := $(CROSS_COMPILE)g++
+    else ifeq ($(OS),Windows_NT)
+        CXX := g++
+    else
+        CXX := x86_64-w64-mingw32-g++
+    endif
 endif
 
 # =============================================================================
@@ -97,8 +111,14 @@ LDFLAGS := -fsanitize=address,undefined,leak
 BUILD_SUFFIX := -sanitize
 endif
 
-# Common linker flags
-LDFLAGS += -lstdc++fs -pthread
+# Common linker flags. mingw-w64 does not ship libstdc++fs (std::filesystem
+# lives in libstdc++ since GCC 9) and links winpthreads automatically.
+ifeq ($(PLATFORM),windows)
+SYSLIBS :=
+else
+SYSLIBS := -lstdc++fs -pthread
+endif
+LDFLAGS += $(SYSLIBS)
 
 # X11 — required by the GfxDevice virtual display (pkg-config resolves the
 # link path on non-standard prefixes; -lX11 alone covers the default case).
@@ -137,6 +157,11 @@ CXXFLAGS += -I$(INCLUDE_DIR)
 
 # Find all source files (cached for performance)
 MAIN_SRCS := $(shell find $(SRC_DIR) -name '*.cpp' -not -name 'test_assembler.cpp' -not -name 'test_level2.cpp')
+ifeq ($(PLATFORM),windows)
+# The REPL is disabled in v0.1.0 (G6) and its line editor is POSIX-termios;
+# run_repl() is declared but never called, so the TU is Linux-only.
+MAIN_SRCS := $(filter-out $(SRC_DIR)/repl.cpp,$(MAIN_SRCS))
+endif
 TEST_SRCS := $(shell find $(SRC_DIR)/test -name 'test_assembler.cpp' -type f 2>/dev/null)
 ALL_SRCS := $(MAIN_SRCS) $(TEST_SRCS)
 
@@ -201,7 +226,7 @@ build: all
 $(TARGET): $(MAIN_TARGET_OBJS) $(FMT_OBJS) | $(BIN_DIR)
 	@echo "🔗 Linking $(notdir $@)..."
 	@$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
-        @echo "✅ Build complete: $@"
+	@echo "✅ Build complete: $@"
 
 # Library targets
 lib-all: $(LIB_STATIC) $(LIB_SHARED)
@@ -376,6 +401,19 @@ force-rebuild:
 	@$(MAKE) all
 
 # Install system prerequisites
+ifeq ($(PLATFORM),windows)
+prereqs:
+	@echo "📦 Checking system prerequisites (Windows/MSYS2)..."
+	@if ! command -v g++ >/dev/null 2>&1 || ! command -v make >/dev/null 2>&1 \
+		|| ! command -v git >/dev/null 2>&1; then \
+		echo "❌ Missing build tools. Install MSYS2 and put its bin dirs on PATH:"; \
+		echo "   winget install MSYS2.MSYS2"; \
+		echo "   pacman -S mingw-w64-ucrt-x86_64-gcc make"; \
+		exit 1; \
+	else \
+		echo "✅ Build tools present"; \
+	fi
+else
 prereqs:
 	@echo "📦 Checking system prerequisites..."
 	@if ! command -v g++ >/dev/null 2>&1 || ! command -v make >/dev/null 2>&1 \
@@ -396,6 +434,7 @@ prereqs:
 	else \
 		echo "✅ All required system libraries are installed"; \
 	fi
+endif
 	@if [ ! -d $(FMT_DIR) ]; then \
 		echo "📥 Cloning FMT library..."; \
 		git clone --depth=1 --branch=10.1.1 https://github.com/fmtlib/fmt.git $(FMT_DIR); \
@@ -443,7 +482,7 @@ $(BENCHMARK_BUILD_DIR)/threaded/fmt/%.o: $(FMT_DIR)/src/%.cc
 
 $(BENCHMARK_THREADED_TARGET): $(BENCHMARK_THREADED_OBJS) $(BENCHMARK_THREADED_FMT) | $(BIN_DIR)
 	@echo "🚀 Linking threaded benchmark..."
-	@$(CXX) -O3 -DNDEBUG -flto -march=native -o $@ $^ -lstdc++fs -pthread
+	@$(CXX) -O3 -DNDEBUG -flto -march=native -o $@ $^ $(SYSLIBS)
 	@echo "✅ Threaded benchmark built: $@"
 
 # Fallback benchmark build (with sanitizer)
@@ -461,7 +500,7 @@ $(BENCHMARK_BUILD_DIR)/fallback/fmt/%.o: $(FMT_DIR)/src/%.cc
 
 $(BENCHMARK_FALLBACK_TARGET): $(BENCHMARK_FALLBACK_OBJS) $(BENCHMARK_FALLBACK_FMT) | $(BIN_DIR)
 	@echo "🔍 Linking fallback benchmark..."
-	@$(CXX) -O2 -g -fsanitize=address -o $@ $^ -lstdc++fs -pthread -fsanitize=address
+	@$(CXX) -O2 -g -fsanitize=address -o $@ $^ $(SYSLIBS) -fsanitize=address
 	@echo "✅ Fallback benchmark built: $@"
 
 # Build both benchmark targets

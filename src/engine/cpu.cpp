@@ -1,4 +1,9 @@
-#include <sys/wait.h>
+#ifdef _WIN32
+    // mingw has no <sys/wait.h>; the SYS_WAITPID/FORK/EXECVE handlers below
+    // return -ENOSYS on Windows (host process control is Linux-only).
+#else
+    #include <sys/wait.h>
+#endif
 #include <sys/stat.h>
 #include <cstring>
 #include <algorithm>
@@ -14,6 +19,7 @@
 #include <fcntl.h>
 #ifdef _WIN32
     #include <io.h>
+    #include <direct.h>
     // Dummy syscall implementation for Windows compatibility
     template<typename... Args>
     inline long syscall(long number, Args... args) {
@@ -1336,6 +1342,9 @@ void CPU::handle_syscall(bool& running) {
                     }
 
 #ifdef _WIN32
+                    // Windows has no /dev device directory: map the POSIX
+                    // device path guests rely on to its Win32 equivalent.
+                    if (final_path == "/dev/null") final_path = "NUL";
                     result = ::_open(final_path.c_str(), arg2, arg3);
 #else
                     // SC-004: silent masking is the worst policy — guests pass
@@ -1457,11 +1466,15 @@ void CPU::handle_syscall(bool& running) {
                 set_register_32(Register::RAX, static_cast<uint32_t>(-EBADF));
                 return;
             }
+#ifdef _WIN32
+            long result_gd = -ENOSYS;
+#else
             long result_gd = syscall(SYS_getdents, static_cast<unsigned int>(arg1), &memory[arg2], static_cast<unsigned int>(arg3));
             // Standard syscall error check: -1 means error, any other value is
             // a valid byte count. cppcheck cannot determine the return value
             // statically — this check is intentional, not always-true dead code.
             if (result_gd == -1) result_gd = -errno;
+#endif
             set_register_32(Register::RAX, static_cast<uint32_t>(result_gd));
             return;
         }
@@ -1473,10 +1486,14 @@ void CPU::handle_syscall(bool& running) {
             return;
         }
         case Syscall::SYS_WAITPID: {
+#ifdef _WIN32
+            set_register_32(Register::RAX, static_cast<uint32_t>(-ENOSYS));
+#else
             int status = 0;
             long result_wp = waitpid(static_cast<pid_t>(arg1), &status, static_cast<int>(arg3));
             if (result_wp == -1) result_wp = -errno;
             set_register_32(Register::RAX, static_cast<uint32_t>(result_wp));
+#endif
             return;
         }
         case Syscall::SYS_STAT: {
@@ -1552,7 +1569,11 @@ void CPU::handle_syscall(bool& running) {
                 result = ok ? 0 : -ENOENT;
             } else {
                 long r = (syscall_num == static_cast<uint32_t>(Syscall::SYS_MKDIR))
+#ifdef _WIN32
+                    ? ::_mkdir(path)
+#else
                     ? ::mkdir(path, 0755)
+#endif
                     : ::rmdir(path);
                 if (r == -1) r = -errno;
                 result = r;
@@ -1572,9 +1593,13 @@ void CPU::handle_syscall(bool& running) {
             // sandbox (VFS-jailed when --sandbox is active). No TOCTOU risk:
             // the path is read from guest memory once and the VM is
             // single-threaded — no concurrent modification possible.
+#ifdef _WIN32
+            long result_rl = -ENOSYS;
+#else
             long result_rl = readlink(reinterpret_cast<const char*>(&memory[arg1]), reinterpret_cast<char*>(&memory[arg2]), arg3 - 1);
             if (result_rl == -1) { result_rl = -errno; }
             else { memory[arg2 + result_rl] = 0; }
+#endif
             set_register_32(Register::RAX, static_cast<uint32_t>(result_rl));
             return;
         }
@@ -1694,10 +1719,14 @@ void CPU::handle_syscall(bool& running) {
             break;
             
         case Syscall::SYS_FORK:
+#ifdef _WIN32
+            result = -ENOSYS;
+#else
             result = ::fork();
             if (result == 0) {
                 register_vm_fd(0);  // child shares stdin
             }
+#endif
             Logging::DebugHandler::instance().report(
                 Logging::DebugCategory::CPU_EXECUTION,
                 fmt::format("[SYSCALL] {}() = {}", sc_name, result),
@@ -1705,6 +1734,9 @@ void CPU::handle_syscall(bool& running) {
             break;
 
         case Syscall::SYS_EXECVE:
+#ifdef _WIN32
+            result = -ENOSYS;
+#else
             if (arg1 < memory.size()) {
                 size_t max_len = memory.size() - arg1;
                 const char* pathname = reinterpret_cast<const char*>(&memory[arg1]);
@@ -1727,6 +1759,7 @@ void CPU::handle_syscall(bool& running) {
             } else {
                 result = -EFAULT;
             }
+#endif
             Logging::DebugHandler::instance().report(
                 Logging::DebugCategory::CPU_EXECUTION,
                 fmt::format("[SYSCALL] {}({}) = {}", sc_name,

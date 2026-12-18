@@ -3,7 +3,9 @@
 #include <string>
 #include <functional>
 #include <unordered_map>
-#include <execinfo.h>
+#ifndef _WIN32
+#include <execinfo.h>  // glibc backtrace(); mingw has no execinfo
+#endif
 #include <cxxabi.h>
 #include <cstdlib>
 #include <fstream>
@@ -51,7 +53,9 @@ namespace fs = std::experimental::filesystem;
 
 // For POSIX process execution instead of system()
 #include <sys/types.h>
+#ifndef _WIN32
 #include <sys/wait.h>
+#endif
 #include <unistd.h>
 
 // Native code generation
@@ -1190,7 +1194,7 @@ public:
             "Default iterations per benchmark (default 10)", "Testing",
             [this](const std::string& value) {
                 try {
-                    Config::benchmark_default_iterations = std::max(static_cast<size_t>(1), std::stoul(value));
+                    Config::benchmark_default_iterations = std::max(static_cast<size_t>(1), static_cast<size_t>(std::stoul(value)));
                 } catch (const std::exception&) {
                     std::cerr << "Error: Invalid --benchmark-iterations value '" << value << "'" << std::endl;
                     exit(1);
@@ -1202,7 +1206,7 @@ public:
             "Default warmup iterations per benchmark (default 3)", "Testing",
             [this](const std::string& value) {
                 try {
-                    Config::benchmark_default_warmup = std::max(static_cast<size_t>(1), std::stoul(value));
+                    Config::benchmark_default_warmup = std::max(static_cast<size_t>(1), static_cast<size_t>(std::stoul(value)));
                 } catch (const std::exception&) {
                     std::cerr << "Error: Invalid --benchmark-warmup value '" << value << "'" << std::endl;
                     exit(1);
@@ -1243,7 +1247,7 @@ public:
             "Maximum benchmarks to run in one invocation (default 50)", "Testing",
             [this](const std::string& value) {
                 try {
-                    Config::benchmark_max = std::max(static_cast<size_t>(1), std::stoul(value));
+                    Config::benchmark_max = std::max(static_cast<size_t>(1), static_cast<size_t>(std::stoul(value)));
                 } catch (const std::exception&) {
                     std::cerr << "Error: Invalid --benchmark-max value '" << value << "'" << std::endl;
                     exit(1);
@@ -1528,6 +1532,13 @@ public:
 
         std::cout << "Building standalone executable..." << std::endl;
 
+#ifdef _WIN32
+        // fork/execvp/waitpid are POSIX-only, and this legacy generator
+        // references the pre-rename vhardware/ sources, so it cannot work
+        // on Windows builds regardless of process creation.
+        std::cerr << "Error: standalone executable generation is not supported on Windows" << std::endl;
+        return false;
+#else
         pid_t pid = fork();
         if (pid == -1) {
             std::cerr << "Failed to fork for compile" << std::endl;
@@ -1549,6 +1560,7 @@ public:
         if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
             return false;
         }
+#endif
 
         // Make the executable file executable
         fs::permissions(output_name,
@@ -2629,6 +2641,7 @@ public:
             }
         } catch (const std::exception& e) {
             std::cerr << "Runtime error: " << e.what() << std::endl;
+#ifndef _WIN32
             void* callstack[128];
             int frames = backtrace(callstack, 128);
             char** strs = backtrace_symbols(callstack, frames);
@@ -2637,6 +2650,7 @@ public:
                 std::cerr << "  " << strs[i] << std::endl;
             }
             free(strs);
+#endif
             Config::error_count++;
         }
     }

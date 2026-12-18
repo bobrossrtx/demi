@@ -53,6 +53,12 @@ ai_subtasks*.md
 .platform
 sonar-project.properties
 
+# Editor artifacts
+.zed/
+
+# AI agent plugin artifact (literal "undefined" directory)
+undefined/
+
 # Vendored dependencies (fetched by make on first build)
 extern/
 

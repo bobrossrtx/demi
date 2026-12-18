@@ -17,7 +17,7 @@ A short, descriptive summary of the bug (what happened, where, and when).
 ## Environment
 
 - demi version / commit SHA:
-- Platform / OS and architecture (v0.1.0 is Linux-only; e.g., Ubuntu 24.04 x86_64):
+- Platform / OS and architecture (Linux x86-64 primary; Windows x86-64 via MSYS2/MinGW-w64 also supported):
 - Compiler / Toolchain versions (e.g., gcc/clang version, Python version if used):
 - How you installed demi (from source, release artifact, package manager, etc.):
 - Any relevant build flags, environment variables or CI environment:

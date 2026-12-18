@@ -59,8 +59,10 @@ sudo apt install g++ make git
 **Installation on other platforms**:
 
 - **macOS**: Use Homebrew to install dependencies
-- **Windows**: v0.1.0 is Linux-only; the mingw build path exists in the tree but is unsupported
+- **Windows**: Install [MSYS2](https://www.msys2.org/), open the **UCRT64** shell, and run `pacman -S mingw-w64-ucrt-x86_64-gcc make git`. The Makefile auto-detects Windows (`OS=Windows_NT`) and builds natively with MinGW-w64 (override with `PLATFORM=linux|windows`; cross-compile from Linux with `CROSS_COMPILE=x86_64-w64-mingw32-`).
 - **Other Linux**: Use your distribution's package manager
+
+**Windows support notes**: the VM, DASM assembler, language frontend, unit/assembly tests, and native ELF cross-compilation all work on Windows (the ELF output runs on Linux). Linux-only surfaces: VM-mode stdlib loading (`libdemi_stdlib.so`), the shared stdlib build (`make stdlib`), the gfx/X11 device, `tests/regression_*.sh`, and `install.sh`.
 
 ### Building from Source
 
