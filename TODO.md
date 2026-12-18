@@ -624,3 +624,32 @@ Decompiler suitability: VM bytecode IS the IR (trivially analyzable:
 --hexdump, debugger disassemble, DBC1 provenance + .comment marker). Native
 ELFs decompile as one blob until D3/D4 land; callee prologues (push
 rbp/mov rsp,rbp) make function boundaries pattern-recoverable.
+
+---
+
+## 18. WINDOWS PLATFORM SUPPORT 🟡 (started 2026-12-18, post v0.1.0-alpha)
+
+Design note for slices 2-3: docs/development/WINDOWS_PLATFORM_PLAN.md
+(ABI boundary analysis B1-B5, COFF64 writer spec, work breakdowns).
+Version scoping (v0.1.x vs later) is a maintainer call.
+
+- [x] ✅ **Slice 0: MSYS2/MinGW-w64 build + test parity** -- DONE 2026-12-18
+      (cf85b0a): Makefile OS auto-detect, syscall -ENOSYS stubs, /dev/null
+      -> NUL, VFS root-directory jail fix, dlfcn shim over LoadLibrary,
+      ERROR enum guards, docs wording. Gate: -t 447/447 + -at 571+17skip/588
+      on both Windows and WSL2 (gcc 13.3), zero warnings on Linux.
+- [x] ✅ **Slice 1: Windows CI + per-platform build dirs** -- DONE
+      2026-12-18: .github/workflows/windows.yml (MSYS2 UCRT64, -ut/-at with
+      the same summary parsing as test.yml, vacuous-pass guard); objects
+      moved to build/<platform>/<profile> so hosts build side by side;
+      develop added to workflow triggers. First Actions run pending push.
+- [ ] 🟠 **Slice 2: VM-mode stdlib on Windows** -- ABI fixes (B1/B2: the
+      call_extern_shim MS-callee-saved hazard, SysV-entry thunks for the
+      ABI block) MUST land before any .dll; then COFF64 object writer,
+      make stdlib -> .dll, library resolution portability (.dll/.so,
+      USERPROFILE, ; separator) folded with the CWD-resolution fix (D6).
+- [ ] 🔵 **Slice 3: native Windows executable output (PE)** -- route A
+      (COFF .obj + MinGW link + MS stub C file) recommended first;
+      self-contained PE emitter (route B) only if standalone-ness is
+      required. INT 0x80 runtime needs a Win32 lowering or -ENOSYS parity.
+- [ ] 🔵 **Slice 4: gfx via Win32 GDI; regression scripts portable**.

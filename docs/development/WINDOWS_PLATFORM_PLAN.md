@@ -1,0 +1,190 @@
+# Windows platform plan: VM-mode stdlib, ABI boundaries, native output
+
+> Design note, 2026-12-18 (post `cf85b0a`, before any slice-2/3 implementation).
+> Scope: the two remaining Linux-only runtime surfaces — VM-mode stdlib loading
+> (EXTCALL via the shared stdlib object) and native Windows executable output —
+> plus the shared prerequisite (COFF64 object emission). Slice 1 (MSYS2 build +
+> CI, `.github/workflows/windows.yml`) is handled separately.
+> Line references are against `develop` at this date; re-verify before acting.
+
+---
+
+## 1. Where the host↔guest boundaries actually are
+
+All Demi-compiled x86-64 code (the stdlib blob, every natively compiled `.dem`)
+uses the **SysV convention** (`src/codegen/disa_compiler.cpp:566`: RDI/RSI/RDX/RCX
+carry the first four arguments; RSI doubles as the VM memory base). A Windows
+host binary is compiled by MinGW-w64 g++ with the **MS x64 convention**
+(RCX/RDX/R8/R9; shadow space). The pipelines cross between the two exactly here:
+
+| # | Direction | Site | Mechanism |
+|---|---|---|---|
+| B1 | VM host → stdlib blob | `src/engine/cpu.cpp:1058` `call_extern_shim` | register-asm call, SysV arg regs, r14 = ABI block, r15 = VM memory base |
+| B2 | stdlib blob → engine | `stdlib/src/common.asm:19-30` `stdlib_emit` | `JMP R10` through `[r14+0]` (RDI=host ptr, RSI=len) and `[r14+8]` f32 formatter (`src/language/codegen/stdlib_loader.cpp:18`) |
+| B3 | native program → stdlib blob | `src/codegen/disa_compiler.cpp:2467` `emit_extern_call` | blob-to-blob; both sides disa-SysV; r14 = NULL, r15 = VM memory base |
+| B4 | stdlib blob → kernel | `stdlib/src/common.asm:31-35` `stdlib_emit_raw` | raw `SYSCALL` (SYS_write) — Linux-only, must never execute on Windows |
+| B5 | native program → kernel | `src/codegen/disa_compiler.cpp:2519` `emit_int80_runtime` | raw `syscall` instructions — Linux-only lowering |
+
+### Pre-emptive bug: B1 is not MS-ABI-safe (fix before the .dll lands)
+
+`call_extern_shim` (`cpu.cpp:1061-1068`) binds RDI ("D") and RSI ("S") as
+asm **inputs** and clobbers only r8-r11 + memory. Under SysV, RDI/RSI are
+caller-saved, so the blob may trash them freely. Under MS x64 they are
+**callee-saved**, so the shim's callers (all of the engine, compiled by MinGW)
+rely on them surviving — and GCC will not save them because they are declared
+inputs, not clobbers. A working .dll would still corrupt host state across
+every EXTCALL.
+
+Fix (single function, works on both platforms — clobbering extra registers is
+harmless under SysV): drop the input constraints for RDI/RSI/RDX/RCX; pass the
+four args as stack/local operands and load them inside the asm; declare
+`"rdi","rsi","rdx","rcx"` clobbered; save/restore RDI and RSI around the call;
+maintain the SysV invariant `rsp % 16 == 0` immediately before
+`call *fn` (the blob's SSE code, e.g. the `_dl_open movdqa` class noted at
+`disa_compiler.cpp:2484-2488`, depends on it). r14/r15 stay hard-register
+bindings — they are callee-saved in both conventions and the blob preserves
+them (`common.asm:9`).
+
+### B2 fix: SysV-entry thunks in front of the engine ABI block
+
+`stdlib_abi_block()` (`stdlib_loader.cpp:27-35`) stores addresses of two
+MS-ABI C++ functions (`stdlib_emit_stdout`, `stdlib_format_f32_bits`); the
+blob invokes both with SysV args. On `_WIN32`, the block must store
+inline-asm **SysV-entry thunks** that shuffle to MS and call the real
+functions:
+
+- emit: entry RDI=host, RSI=len → `mov rcx, rdi; mov rdx, rsi; sub rsp, 0x28; call real; add rsp, 0x28; ret`
+- format: entry RDI=bits, RSI=buf, RDX=cap → `mov r8, rdx; mov rdx, rsi; mov rcx, rdi; sub rsp, 0x28; call real; add rsp, 0x28; ret`
+
+No additional register saves are needed in the thunks: MS-nonvolatile
+(RBX,RBP,RDI,RSI,R12-R15) is a superset of the SysV callee-saved set the blob
+relies on, and RAX is the return register in both conventions. The `POP RBP`
++ `JMP R10` tail-call in `stdlib_emit` is convention-agnostic (both ABIs see
+`rsp % 16 == 8` at function entry), so the blob's side needs no change.
+
+Note the existing comment "the auto-inserted prologue pushed rbp — undo it"
+(`common.asm:27-29`): this tail-jump contract must survive the .dll build
+unchanged — it is pinned by behavior, not by a struct.
+
+### B4/B5 on Windows
+
+`stdlib_emit_raw` executes a raw `SYSCALL` with Linux numbers; on Windows user
+mode this is undefined behavior (stable syscall numbers do not exist). The
+engine already installs the ABI block whenever externs resolve
+(`src/main.cpp:2155`), so VM mode is safe once the block entries are
+MS-callable. For native PE output, `emit_extern_call` must stop hard-coding
+r14 = NULL (`disa_compiler.cpp:2480`) and load r14 from a fixed
+image-relative slot that the PE entry stub writes at startup — the stub's
+emitter pointer replaces the raw-write fallback.
+
+---
+
+## 2. COFF64 object writer (slice-2 keystone)
+
+Mirror `Assembler::ELF64ObjectWriter::write_object`
+(`src/assembler/elf64_writer.hpp:11-18`, `elf64_writer.cpp:195`) over the same
+`IRProgram` / `IRRelocation` model (`src/assembler/ir.hpp:18-40`). Same
+sections (Text/Data/Bss/Rodata → `.text` RX, `.data` RW, `.rdata` R, `.bss`
+RW-NODATA), same symbol bindings (Local/Global/External), same relocations —
+but the COFF encoding differs:
+
+| `IRRelocationKind` | ELF64 | COFF x64 |
+|---|---|---|
+| Absolute64 | R_X86_64_64 | `ADDR64` (type 1) |
+| Absolute32 | R_X86_64_32 | `ADDR32` (type 6) |
+| Absolute32S | R_X86_64_32S | **no direct equivalent** — see below |
+| PcRelative32 | R_X86_64_PC32 | `REL32` (type 20) |
+| PcRelative8/64 | R_X86_64_PC8/… | not expressible (REL32_1.._5 only adjust addends) |
+| SectionRelative | R_X86_64_DTPOFF32-class | `SECREL` (type 11) |
+
+The Absolute32S gap: COFF x64 has no signed-absolute-32 relocation type. The
+emit sites using `Absolute32S` ("preferred for x86-64", `ir.hpp:34`) must be
+audited during implementation and either switched to `ADDR64` (correct, larger)
+or converted to RIP-relative `REL32` where the encoding allows. This is the
+main correctness risk of the writer and should be covered by byte-level
+structural tests before anything is linked.
+
+Emission checklist for `src/assembler/coff64_writer.{cpp,hpp}`: COFF header
+(machine 0x8664, ≤32k sections), section table with correct characteristics
+and 16-byte alignments, symbol table with aux records for section symbols,
+per-section relocation tables. Keep it relocatable-object-only — the same
+object feeds both the `--shared` link (slice 2) and the future `.exe` link
+(slice 3), exactly like the ELF `.o` does today.
+
+---
+
+## 3. Slice 2 — VM-mode stdlib on Windows (work breakdown)
+
+Ordered; each step keeps `-t` + `-at` at 0 failures.
+
+- **T1 — B1/B2 ABI safety** (`cpu.cpp`, `stdlib_loader.cpp`): the shim fix and
+  the two `_WIN32` thunk entries. Tests: unit tests that install host-compiled
+  stub externs through `set_extern_symbols` and call them via EXTCALL (output +
+  no-crash on both hosts); the real-blob path is covered by T5.
+- **T2 — COFF64 writer** (`src/assembler/coff64_writer.{cpp,hpp}`): structural
+  unit tests — header fields, section characteristics, symbol table shape,
+  every relocation kind the lowering emits (golden: assemble
+  `stdlib/src/stdlib.asm` → COFF, parse and assert byte-structurally).
+- **T3 — `--shared` on Windows** (`src/main.cpp:2254-2292` branch + `Makefile`
+  `stdlib` target at 351-354): write the COFF `.obj`, link with
+  `gcc -shared -o libdemi_stdlib.dll obj`. Verify mingw auto-export of the
+  blob's `.global` symbols; fall back to an explicit `.def` file if not.
+- **T4 — library resolution portability** (`library_manager.cpp`): try `.dll`
+  then `.so` for the manifest's `native` field (do not fork the manifest
+  itself); `DEMI_LIBRARY_PATH` `;` separator on Windows (`:71`); `USERPROFILE`
+  fallback for `HOME` (`:80`); bare-path matching recognizes `.dll`
+  (`:144-147`). Fold in the CWD-dependent resolution bug
+  (`native_compiler.cpp:56-70`, TODO D6/§v0.1.1) — same subsystem, one change.
+- **T5 — end-to-end**: `examples/demi/fib.dem` runs on the Windows VM with
+  real console output; add a gated regression (deterministic skip when
+  `stdlib/build/libdemi_stdlib.dll` is absent) so CI on both runners exercises
+  it whenever the stdlib is built.
+
+Docs after slice 2: README "Linux-only surfaces" row loses the VM-stdlib entry
+(gfx, regression scripts, install.sh remain); AGENTS.md platform matrix;
+`docs/CROSS_REFERENCE.md` row for the loader; TODO.md new workstream §18
+entries (Windows platform support) with status markers — append, never rewrite.
+
+## 4. Slice 3 — native Windows executables
+
+- **Route A (recommended first): COFF `.obj` + MinGW link.** New
+  `AssemblyTarget::X86Pe64` (`src/config.hpp:75-79`); DASM dispatch; a small
+  stub C file (MS `_start`: GetStdHandle/WriteFile for stdout, ExitProcess,
+  argv plumbed into the VM+0x1FF0 protocol `cpu.hpp:515-519`, r14 ABI slot
+  written before entry). The platform linker produces correct PE headers and
+  CRT conventions — same "hand it to the linker" precedent as `--shared`.
+- **INT 0x80 runtime on PE**: lower the syscall subset the stdlib and examples
+  actually use (write/exit/open/read/...) to Win32 API calls in the stub;
+  everything else returns the same `-ENOSYS` policy as VM mode. Mirror the
+  documented-gap style of the port (AGENTS.md platform matrix).
+- **`-g` on PE**: warn/error initially — hand-emitted DWARF plus the G9
+  `.gnu_debuglink` split do not map to PDB conventions.
+- **Crash stub**: the D5 `rt_sigaction` blob is Linux-only. Out of v0.1.1
+  scope (documented gap); a `SetUnhandledExceptionFilter` in the stub C file
+  is a cheap later win.
+- **Route B (deferred)**: fully self-contained PE64 emitter with a kernel32
+  IAT (GetStdHandle/WriteFile/ExitProcess), mirroring `elf_emitter.cpp` —
+  only if producing executables without any external toolchain becomes a
+  requirement.
+
+## 5. Risks
+
+1. `Absolute32S` → COFF gap (§2): audit before the writer lands; wrong
+   sign-extension semantics silently corrupt addresses.
+2. Stack alignment across the shim → blob → thunk chain (SSE `movdqa`
+   requirements on both sides).
+3. MinGW `-shared` export policy (auto-export vs `.def`).
+4. Manifest `native` field is a single string — keep resolution logic in
+   `library_manager`, not per-platform manifests.
+5. GitHub Windows runner build time (~4 cores; full rebuild may take 10-20
+   min) — `windows.yml` timeout is 45 min; measure on first run.
+6. The CRLF worktree on this host (autocrlf=true) — regression scripts run
+   from WSL break until the separate `.gitattributes` renormalization lands.
+
+## 6. Open questions for the maintainer
+
+- PE route A (linker-assisted) vs B (self-contained): recommend A for
+  v0.1.x, revisit B only with a concrete standalone-distribution requirement.
+- SEH-based crash dump: in or out of v0.1.1? Recommended: out, documented.
+- Should `install.sh` get a Windows counterpart (`install.ps1`) in slice 2
+  or defer to packaging?
