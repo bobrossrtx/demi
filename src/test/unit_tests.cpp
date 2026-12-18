@@ -47,6 +47,70 @@ TEST_CASE(execution_tail_padding_clean_halt, "cpu") {
                   "PC at image end + full padding");
 }
 
+// EXTCALL ABI boundary: the shim must deliver SysV-placed arguments to the
+// callee and survive a callee that trashes every SysV caller-saved register
+// (the real stdlib blob does exactly that). The stub is naked SysV — like
+// the blob — so the test is ABI-correct on MS x64 hosts too, where rdi/rsi
+// are callee-saved and a broken shim would corrupt host state.
+extern "C" {
+uint64_t extcall_stub_r14;
+uint64_t extcall_stub_r15;
+uint64_t extcall_stub_arg2;
+uint64_t extcall_stub_arg3;
+}
+
+__attribute__((naked)) static void extcall_stub_sysv() {
+    __asm__ volatile(
+        "movq %r14, extcall_stub_r14(%rip)\n\t"
+        "movq %r15, extcall_stub_r15(%rip)\n\t"
+        "movq %rdx, extcall_stub_arg2(%rip)\n\t"
+        "movq %rcx, extcall_stub_arg3(%rip)\n\t"
+        "movq %rdi, %rax\n\t"
+        "addq %rsi, %rax\n\t"
+        "xorq %rdi, %rdi\n\t"
+        "xorq %rsi, %rsi\n\t"
+        "xorq %rdx, %rdx\n\t"
+        "xorq %rcx, %rcx\n\t"
+        "xorq %r8, %r8\n\t"
+        "xorq %r9, %r9\n\t"
+        "xorq %r10, %r10\n\t"
+        "xorq %r11, %r11\n\t"
+        "ret\n\t");
+}
+
+TEST_CASE(extcall_shim_sysv_boundary, "cpu") {
+    CPU cpu;
+    cpu.resize_memory(64 * 1024);
+
+    static void* abi_slots[2] = {
+        reinterpret_cast<void*>(0x1111),
+        reinterpret_cast<void*>(0x2222),
+    };
+    cpu.set_extern_symbols({reinterpret_cast<void*>(&extcall_stub_sysv)});
+    cpu.set_abi_block(abi_slots);
+
+    const uint64_t a0 = 0x00000000DEADBEEFULL, a1 = 0x0000000000000042ULL;
+    const uint64_t a2 = 0x00000000CAFEBABEULL, a3 = 0x0000000012345678ULL;
+    cpu.set_register_64(Register::RAX, a0);
+    cpu.set_register_64(Register::RCX, a1);
+    cpu.set_register_64(Register::RDX, a2);
+    cpu.set_register_64(Register::RBX, a3);
+    cpu.set_register_64(Register::RSI, 0);  // extern id 0
+
+    bool running = true;
+    cpu.handle_extcall(running);
+
+    ctx.assert_eq(true, running, "extern call must not halt execution");
+    ctx.assert_eq(a0 + a1, cpu.get_register_64(Register::RAX),
+                  "SysV args delivered, return value in RAX");
+    ctx.assert_eq(a2, extcall_stub_arg2, "arg2 (rdx) reaches the callee");
+    ctx.assert_eq(a3, extcall_stub_arg3, "arg3 (rcx) reaches the callee");
+    ctx.assert_eq(reinterpret_cast<uint64_t>(abi_slots), extcall_stub_r14,
+                  "r14 carries the ABI block pointer");
+    ctx.assert_eq(reinterpret_cast<uint64_t>(cpu.get_memory().data()),
+                  extcall_stub_r15, "r15 carries the VM memory base");
+}
+
 TEST_CASE(cpu_reset, "cpu") {
     // Test that CPU reset works properly
     ctx.cpu.reset();

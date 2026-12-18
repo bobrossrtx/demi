@@ -1055,6 +1055,11 @@ void CPU::restore_interrupt_state() {
 // loaded immediately before the asm and the asm vars are true hard-register
 // bindings (a register-asm variable used as an operand reserves its register
 // from general allocation in the same statement).
+// The four argument registers are declared in+out, not plain inputs: under
+// MS x64 (Windows hosts) rdi/rsi are callee-saved, and the SysV callee is
+// free to trash them — GCC must assume they are modified or it may re-read
+// the stale input values afterwards. Under SysV they are caller-saved, so
+// the same declaration changes nothing.
 static uint64_t call_extern_shim(void* fn, void* abi_block, void* mem_base,
                                  uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
     uint64_t ret;
@@ -1062,9 +1067,8 @@ static uint64_t call_extern_shim(void* fn, void* abi_block, void* mem_base,
     register void* r15_in __asm__("r15") = mem_base;
     __asm__ volatile(
         "call *%[fn]"
-        : "=a"(ret)
-        : [fn] "r"(fn), "D"(a0), "S"(a1), "d"(a2), "c"(a3),
-          "r"(r14_in), "r"(r15_in)
+        : "=a"(ret), "+D"(a0), "+S"(a1), "+d"(a2), "+c"(a3)
+        : [fn] "r"(fn), "r"(r14_in), "r"(r15_in)
         : "r8", "r9", "r10", "r11", "memory");
     return ret;
 }
