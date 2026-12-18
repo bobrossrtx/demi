@@ -1,0 +1,81 @@
+name: Windows Tests
+
+permissions:
+  contents: read
+
+# Mirrors the trigger contract of test.yml. A separate workflow file keeps
+# the Windows job's semantics and iteration independent from the Linux job;
+# the Linux-only regression suites stay in test.yml.
+on:
+  push:
+    branches: [main, v0.1.0-alpha, develop]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - '.codacy.yml'
+  pull_request:
+    branches: [main, v0.1.0-alpha, develop]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Unit + assembly suites (MSYS2 UCRT64)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: git make mingw-w64-ucrt-x86_64-gcc
+
+      - name: Install build dependencies
+        run: make prereqs
+
+      - name: Build (debug)
+        run: make debug -j$(nproc)
+
+      - name: Run unit tests
+        id: unit
+        run: |
+          OUTPUT=$(./bin/demi-engine-debug -ut 2>&1)
+          echo "$OUTPUT"
+          PASSED=$(echo "$OUTPUT" | grep -oP 'Unit Tests:\s+\K\d+(?= passed)' || echo 0)
+          TOTAL=$(echo "$OUTPUT" | grep -oP 'Unit Tests:\s+\d+ passed / \K\d+' || echo 0)
+          # If the summary line is not matched (e.g. a future msys2 image ships
+          # grep without PCRE support), the parses fall back to 0 and a failing
+          # suite would pass vacuously — refuse to report success on TOTAL == 0.
+          if [ "$TOTAL" -eq 0 ]; then
+            echo "unit suite summary not parsed — failing instead of passing vacuously" >&2
+            exit 1
+          fi
+          FAILED=$((TOTAL - PASSED))
+          echo "unit_passed=$PASSED" >> $GITHUB_OUTPUT
+          echo "unit_total=$TOTAL" >> $GITHUB_OUTPUT
+          echo "unit_failed=$FAILED" >> $GITHUB_OUTPUT
+          if [ "$FAILED" -gt 0 ]; then exit 1; fi
+
+      - name: Run assembly tests
+        id: asm
+        run: |
+          OUTPUT=$(./bin/demi-engine-debug -at 2>&1)
+          echo "$OUTPUT"
+          PASSED=$(echo "$OUTPUT" | grep -oP 'Assembly Tests:\s+\K\d+(?= passed)' || echo 0)
+          TOTAL=$(echo "$OUTPUT" | grep -oP 'Assembly Tests:\s+\d+ passed / \K\d+' || echo 0)
+          if [ "$TOTAL" -eq 0 ]; then
+            echo "assembly suite summary not parsed — failing instead of passing vacuously" >&2
+            exit 1
+          fi
+          SKIPPED=$(echo "$OUTPUT" | grep -oP '\K\d+(?= test\(s\) skipped)' || echo 0)
+          FAILED=$((TOTAL - PASSED - SKIPPED))
+          echo "asm_total=$TOTAL" >> $GITHUB_OUTPUT
+          echo "asm_passed=$PASSED" >> $GITHUB_OUTPUT
+          echo "asm_failed=$FAILED" >> $GITHUB_OUTPUT
+          if [ "$FAILED" -gt 0 ]; then exit 1; fi
