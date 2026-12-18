@@ -5,9 +5,9 @@ permissions:
 
 on:
   push:
-    branches: ["main", "v0.1.0-alpha"]
+    branches: ["main", "v0.1.0-alpha", "develop"]
   pull_request:
-    branches: ["main", "v0.1.0-alpha"]
+    branches: ["main", "v0.1.0-alpha", "develop"]
 jobs:
   build:
     runs-on: ubuntu-latest

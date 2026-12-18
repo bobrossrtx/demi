@@ -2,13 +2,13 @@ name: Test Suite
 
 on:
   push:
-    branches: [main, v0.1.0-alpha]
+    branches: [main, v0.1.0-alpha, develop]
     paths-ignore:
       - 'docs/**'
       - '**.md'
       - '.codacy.yml'
   pull_request:
-    branches: [main, v0.1.0-alpha]
+    branches: [main, v0.1.0-alpha, develop]
   workflow_dispatch:
 
 jobs:
