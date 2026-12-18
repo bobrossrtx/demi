@@ -1,0 +1,4 @@
+# LF everywhere: the same checkout is built by MSYS2/MinGW (Windows) and
+# gcc (Linux/WSL), and tests/*.sh must be executable from WSL on a Windows
+# host. text=auto keeps genuinely binary files untouched.
+* text=auto eol=lf
