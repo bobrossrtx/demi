@@ -300,6 +300,7 @@ private:
         return true;
         #else
         // Windows validation would go here
+        (void)path;
         return true;
         #endif
     }

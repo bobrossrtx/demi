@@ -310,7 +310,6 @@ int run_in_assembly_tests(int* out_passed = nullptr, int* out_total = nullptr) {
     Config::grouped_assembly_output = true;
     Testing::TestExecutor executor;
     std::vector<Testing::TestResult> all_results;
-    int total_files = 0;
 
     for (const auto& file : test_files) {
         // Check if file exists
@@ -324,10 +323,6 @@ int run_in_assembly_tests(int* out_passed = nullptr, int* out_total = nullptr) {
 
         // Execute tests from this file (streaming suppressed in grouped mode)
         auto results = executor.execute_tests_from_file(file);
-
-        if (!results.empty()) {
-            total_files++;
-        }
 
         all_results.insert(all_results.end(), results.begin(), results.end());
     }

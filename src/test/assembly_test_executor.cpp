@@ -1214,7 +1214,6 @@ void TestExecutor::print_results(const std::vector<TestResult>& results) {
 
     int passed = 0, failed = 0, skipped = 0;
     std::vector<std::string> skipped_names;
-    size_t total_assertions = 0, passed_assertions = 0;
 
     // Show-mode filter (mirrors unit-test behavior): ALL shows everything,
     // FAILS/SUCCESS restrict the displayed tree but not the summary counts.
@@ -1241,8 +1240,6 @@ void TestExecutor::print_results(const std::vector<TestResult>& results) {
         } else {
             ++failed;
         }
-        total_assertions += result.assertions.size();
-        passed_assertions += result.get_passed_count();
 
         if (!matches_show_mode(result)) continue;
 
