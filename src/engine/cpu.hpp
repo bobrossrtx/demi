@@ -58,6 +58,7 @@ public:
     // frames with the default 1 MiB memory.
     static constexpr size_t MAX_CALL_DEPTH = 65536;
     static constexpr uint32_t DEFAULT_STACK_LIMIT = 64; // Default minimum SP (enough for 16 pushes) before overflow detection
+    static constexpr int kFirstVirtualFd = 1000;        // synthetic vdisk fds start above any host fd the guest could guess
 
     // ── Addressing model ─────────────────────────────────────────────
     // All VM memory addresses are 64-bit (uint64_t) end to end. The memory
@@ -542,6 +543,17 @@ public:
 
     void register_vm_fd(int fd) { vm_opened_fds_.insert(fd); }
     bool is_vm_fd(int fd) const { return vm_opened_fds_.count(fd) > 0; }
+
+    // Synthetic vdisk fds must never collide with a live mapping: fd ids
+    // are recycled ids from the lowest free slot (1000+), not size()-based
+    // -- open, open, close, open would otherwise re-issue the id of a
+    // still-open mapping and silently repoint its handle.
+    int allocate_virtual_fd(int vd_handle) {
+        int fd = kFirstVirtualFd;
+        while (virtual_fds_.count(fd) != 0) ++fd;
+        virtual_fds_[fd] = vd_handle;
+        return fd;
+    }
 
     // G5: classification for guest fd access, shared by every fd-taking
     // syscall (read/write/close/lseek/ioctl/fstat/getdents). The guest may

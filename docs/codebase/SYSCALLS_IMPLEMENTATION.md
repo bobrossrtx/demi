@@ -42,6 +42,7 @@ The `write(1, "Hello, World!\n", 14) = 14` is a **real Linux kernel syscall**, n
 | 3      | sys_read  | ✅ Real        | Reads into VM memory           |
 | 4      | sys_write | ✅ Real        | Writes from VM memory          |
 | 5      | sys_open  | ✅ Real        | Opens real files               |
+| 8      | sys_creat | ✅ Real        | creat(path, mode); vdisk container is the jail |
 | 6      | sys_close | ✅ Real        | Closes file descriptors        |
 | 45     | sys_brk   | ⚠️ Simulated   | Returns current VM memory size |
 | 54     | sys_ioctl | ✅ Real        | Pass-through to kernel         |
@@ -159,9 +160,9 @@ Assembly examples live in `examples/x64/syscalls/`:
 
 Potential additions:
 
-- [ ] File creation/deletion (unlink, mkdir, rmdir)
-- [ ] File seeking (lseek)
-- [ ] File status (stat, fstat)
+- [x] File creation (sys_creat, 2026-12-19) / deletion (unlink) /
+      directory ops (mkdir, rmdir) -- implemented; see TODO.md §5.
+- [x] File seeking (lseek), file status (stat, fstat) -- implemented.
 - [ ] Socket operations (socket, connect, send, recv)
 - [ ] Process operations (fork, execve - complex!)
 - [ ] Signal handling

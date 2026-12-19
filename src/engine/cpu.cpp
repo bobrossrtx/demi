@@ -1317,8 +1317,7 @@ void CPU::handle_syscall(bool& running) {
                         auto* vd = io_vfs_->get_virtual_disk();
                         int handle = vd->open(std::string(pathname), static_cast<int>(arg2));
                         if (handle >= 0) {
-                            int synth_fd = 1000 + static_cast<int>(virtual_fds_.size());
-                            virtual_fds_[synth_fd] = handle;
+                            int synth_fd = allocate_virtual_fd(handle);
                             result = synth_fd;
                         } else {
                             // VirtualDisk open failed: POSIX reports ENOENT for
@@ -1401,6 +1400,64 @@ void CPU::handle_syscall(bool& running) {
                 result = -EFAULT;
             }
             break;
+
+        case Syscall::SYS_CREAT: {
+            // POSIX creat(path, mode): open(path, O_CREAT|O_WRONLY|O_TRUNC,
+            // mode), returning an fd. arg1 = path, arg2 = permission mode.
+            // Same posture as the other mutation syscalls: the vdisk
+            // container is the jail; without one, the host path mirrors
+            // MKDIR/UNLINK and the fd is registered so SC-003 lets the
+            // guest close only what it opened.
+            if (arg1 >= memory.size()) {
+                set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
+                return;
+            }
+            const char* path = reinterpret_cast<const char*>(&memory[arg1]);
+            if (strnlen(path, memory.size() - arg1) == memory.size() - arg1) {
+                // Unterminated path string — refuse rather than scan past memory
+                set_register_32(Register::RAX, static_cast<uint32_t>(-EFAULT));
+                return;
+            }
+            if (io_vfs_ && io_vfs_->has_virtual_disk()) {
+                // Guest ABI carries Linux flag values (x86: O_CREAT=0100,
+                // O_TRUNC=01000); VirtualDisk::open applies the access mask
+                // and O_TRUNC from the same raw bits.
+                constexpr int kGuestO_WRONLY = 0x1;
+                constexpr int kGuestO_CREAT = 0x40;
+                constexpr int kGuestO_TRUNC = 0x200;
+                auto* vd = io_vfs_->get_virtual_disk();
+                int handle = vd->open(std::string(path),
+                                      kGuestO_CREAT | kGuestO_WRONLY | kGuestO_TRUNC);
+                if (handle >= 0) {
+                    result = allocate_virtual_fd(handle);
+                } else {
+                    // Mirrors SYS_OPEN's vdisk-failure mapping (ENOENT for
+                    // unresolvable paths; the container itself is the jail).
+                    result = -ENOENT;
+                }
+            } else {
+#ifdef _WIN32
+                // UCRT _creat validates pmode and returns EINVAL for the
+                // POSIX octal the guest ABI uses (0644 -> EINVAL). It only
+                // understands _S_IREAD/_S_IWRITE: translate the POSIX
+                // owner-write bit (0200) -- anything else creates read-only.
+                constexpr int kPosixOwnerWrite = 0200; // S_IWUSR
+                int crt_mode = (arg2 & kPosixOwnerWrite) ? _S_IWRITE : _S_IREAD;
+                result = ::_creat(path, crt_mode);
+#else
+                result = ::creat(path, static_cast<mode_t>(arg2));
+#endif
+                if (result == -1) result = -errno;
+                if (result >= 0) {
+                    register_vm_fd(result);
+                }
+            }
+            Logging::DebugHandler::instance().report(
+                Logging::DebugCategory::CPU_EXECUTION,
+                fmt::format("[SYSCALL] {}('{}') = {}", sc_name, path, result),
+                Logging::DebugLevel::INFO);
+            break;
+        }
 
         case Syscall::SYS_CLOSE:
             if (is_virtual_fd(arg1)) {

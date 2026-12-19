@@ -371,7 +371,18 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
 
 ## 5. SYSCALLS -- MISSING 🟡 (docs/codebase/SYSCALLS_IMPLEMENTATION.md:162)
 
-- [ ] File creation (SYS_CREAT = 8 -- enum'd, no handler)
+- [x] ✅ File creation (SYS_CREAT = 8, 2026-12-19) -- to_syscall mapped 8
+      to SYS_UNSUPPORTED and no handler existed (-ENOSYS). Implemented:
+      POSIX creat(path, mode) = open(O_CREAT|O_WRONLY|O_TRUNC, mode);
+      vdisk container is the jail (same posture as MKDIR/RMDIR in
+      sandbox_policy), host path registers the fd (SC-003). Windows
+      wrinkle: UCRT _creat rejects POSIX mode 0644 with EINVAL -- the
+      owner-write bit (0200) is translated to _S_IWRITE/_S_IREAD.
+      Side fix: synthetic vdisk fds were allocated as 1000 + map size,
+      which collides after close-then-open (open, open, close, open
+      re-issues the id of a live mapping and repoints its handle);
+      allocate_virtual_fd() now recycles the lowest free id
+      (regression pinned in syscall_creat).
 - [x] ✅ File deletion (SYS_UNLINK via vdisk when sandboxed)
 - [x] ✅ Directory ops (SYS_MKDIR 39 / SYS_RMDIR 40, 87bf112)
 - [x] ✅ File seeking (SYS_LSEEK 19; the bug was to_syscall() missing 19/39/40)
@@ -550,12 +561,10 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
 9. v0.1.1-alpha (first patch; work on develop, merge to main + tag):
    dynamic-array defect (R3 -- DONE 2026-12-19, record below),
    CWD-dependent library resolution (DONE 2026-12-19 -- T4, TODO 18),
-   native codegen gaps (HALT exit, .data loading, I/O opcodes, PUSH/POP
-   VM-stack parity, array growth parity -- native keeps exact-size grow
-   copies, no geometric slack; HALT exit and .data loading verified
-   already working 2026-12-19, records below), DEBUG 0x42 migration,
-   SYS_CREAT + FPU constant loads, DASM Stage 2 + directive parity audit
-   (VM vs native), section-7 P1 coverage push.
+   native codegen gaps (DONE 2026-12-19 -- records below), DEBUG 0x42
+   migration, SYS_CREAT (DONE 2026-12-19, §5) + FPU constant loads, DASM
+   Stage 2 + directive parity audit (VM vs native), section-7 P1
+   coverage push.
    Detailed plan: ~/Documents/demi/v0.1.1-alpha-roadmap.md (not in
    repo; not present on this machine as of 2026-12-19 -- R3 was done
    repro-first).

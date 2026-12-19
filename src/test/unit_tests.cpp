@@ -2,10 +2,12 @@
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
+#include <fstream>
 #include "../engine/cpu_flags.hpp"
 #include "../engine/system_info.hpp"
 #include "../engine/device_manager.hpp"
 #include "../engine/devices/counter_device.hpp"
+#include "../engine/vfs.hpp"
 #include "../codegen/x86_encoder.hpp"
 #include "../codegen/register_allocator.hpp"
 #include "../codegen/disa_compiler.hpp"
@@ -385,6 +387,111 @@ TEST_CASE(syscall_heap_64bit, "syscalls") {
     ctx.assert_eq(static_cast<uint64_t>(0xFFFFFFF2U),
                   static_cast<uint64_t>(ctx.cpu.get_register_64(Register::RAX) & 0xFFFFFFFFULL),
                   "SYS_MEMSET OOM returns -EFAULT (low dword)");
+}
+
+TEST_CASE(syscall_creat, "syscalls") {
+    // SYS_CREAT (8) was enum'd but unhandled: to_syscall mapped 8 to
+    // SYS_UNSUPPORTED and the guest got -ENOSYS. POSIX creat(path, mode)
+    // == open(path, O_CREAT|O_WRONLY|O_TRUNC, mode). The vdisk container
+    // is the jail; the host path registers the fd so SC-003 lets the
+    // guest close only what it opened.
+    CPU cpu;
+    cpu.resize_memory(64 * 1024);
+    ctx.cpu = std::move(cpu);
+    ctx.cpu.reset();
+
+    auto run_syscall = [&](uint64_t num, uint64_t a1, uint64_t a2 = 0, uint64_t a3 = 0) -> uint64_t {
+        auto emit_load_imm64 = [&](uint8_t reg, uint64_t v) {
+            std::vector<uint8_t> bytes = {0x53, reg};
+            for (int i = 0; i < 8; i++) bytes.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFF));
+            return bytes;
+        };
+        std::vector<uint8_t> prog;
+        auto append = [&](std::vector<uint8_t> b) { prog.insert(prog.end(), b.begin(), b.end()); };
+        append(emit_load_imm64(0, num));   // RAX = syscall number
+        append(emit_load_imm64(3, a1));    // RBX = arg1
+        append(emit_load_imm64(1, a2));    // RCX = arg2
+        append(emit_load_imm64(2, a3));    // RDX = arg3
+        prog.push_back(0x2C);              // SYSCALL
+        prog.push_back(0xFF);              // HALT
+        ctx.cpu.set_pc(0);
+        for (int steps = 0; steps < 64; steps++) {
+            if (!ctx.cpu.step(prog)) break;
+        }
+        return ctx.cpu.get_register_64(Register::RAX);
+    };
+    // set_register_32 zero-extends: a -errno result arrives as 0xFFFFFFxx,
+    // never with bit 63 set. Host fds also never reach 2^31.
+    auto is_err = [&](uint64_t r) { return (r & 0xFFFFFFFFULL) >= 0x80000000ULL; };
+
+    const uint64_t path = 0x2000;
+    const uint64_t buf = 0x3000;
+    const char* tmp_name = "demi_creat_test_tmp.txt";
+    const char* content = "hello";
+
+    // Host path: create, write through the fd, read back, clean up.
+    std::memcpy(&ctx.cpu.get_memory()[path], tmp_name, std::strlen(tmp_name) + 1);
+    std::memcpy(&ctx.cpu.get_memory()[buf], content, 6);
+    uint64_t fd = run_syscall(8, path, 0644);
+    ctx.assert_eq(true, !is_err(fd), "SYS_CREAT returns an fd");
+    ctx.assert_eq(static_cast<uint64_t>(5), run_syscall(4, fd, buf, 5),
+                  "SYS_WRITE through the created fd");
+    ctx.assert_eq(static_cast<uint64_t>(0), run_syscall(6, fd), "SYS_CLOSE the created fd");
+
+    uint64_t fd2 = run_syscall(5, path, 0 /*O_RDONLY*/);
+    ctx.assert_eq(true, !is_err(fd2), "SYS_OPEN reopens the created file");
+    ctx.assert_eq(static_cast<uint64_t>(5), run_syscall(3, fd2, buf, 16),
+                  "SYS_READ returns the written bytes");
+    ctx.assert_eq(0, std::memcmp(&ctx.cpu.get_memory()[buf], content, 5),
+                  "content round-trips through creat + write + read");
+    ctx.assert_eq(static_cast<uint64_t>(0), run_syscall(6, fd2));
+    ctx.assert_eq(static_cast<uint64_t>(0), run_syscall(10, path), "SYS_UNLINK cleans up");
+
+    // Missing parent directory: -ENOENT, not a crash or silent ok.
+    std::memcpy(&ctx.cpu.get_memory()[path], "no_such_dir_zz/x.txt", 21);
+    ctx.assert_eq(static_cast<uint64_t>(static_cast<uint32_t>(-2)),
+                  run_syscall(8, path, 0644), "SYS_CREAT under a missing dir is -ENOENT");
+
+    // Vdisk container is the jail: fds are synthetic (1000+), the file
+    // lands inside the container (never on the host), and synthetic ids
+    // are recycled lowest-free -- open, open, close, open must NOT
+    // re-issue the id of the still-open second mapping.
+    const char* vdisk_container = "demi_creat_test.vfs";
+    std::remove(vdisk_container);
+    {
+        auto vfs = std::make_unique<demi::sandbox::VirtualFileSystem>("/tmp/demi_vfs", false);
+        auto vd = std::make_unique<demi::sandbox::VirtualDisk>();
+        ctx.assert_eq(true, vd->mount(vdisk_container), "vdisk container mounts");
+        vfs->set_virtual_disk(std::move(vd));
+        ctx.cpu.set_sandbox_environment(nullptr, vfs.get());
+
+        std::memcpy(&ctx.cpu.get_memory()[path], "a.txt", 6);
+        uint64_t vfd1 = run_syscall(8, path, 0644);
+        ctx.assert_eq(true, !is_err(vfd1) && vfd1 >= 1000, "vdisk creat returns a synthetic fd");
+
+        std::memcpy(&ctx.cpu.get_memory()[path], "b.txt", 6);
+        uint64_t vfd2 = run_syscall(8, path, 0644);
+        ctx.assert_eq(true, !is_err(vfd2) && vfd2 > vfd1, "second vdisk creat gets the next fd");
+
+        run_syscall(6, vfd1);
+        std::memcpy(&ctx.cpu.get_memory()[path], "c.txt", 6);
+        uint64_t vfd3 = run_syscall(8, path, 0644);
+        ctx.assert_eq(vfd1, vfd3, "closed synthetic fd id is recycled, not collided");
+
+        // Round-trip through the container and prove nothing hit the host.
+        run_syscall(6, vfd2);
+        std::memcpy(&ctx.cpu.get_memory()[path], "b.txt", 6);
+        uint64_t rb = run_syscall(5, path, 0);
+        ctx.assert_eq(true, !is_err(rb), "vdisk file reopens after close");
+        ctx.assert_eq(static_cast<uint64_t>(0), run_syscall(3, rb, buf, 16),
+                      "never-written vdisk file reads empty");
+        run_syscall(6, rb);
+        std::ifstream host_probe("b.txt");
+        ctx.assert_eq(false, host_probe.good(), "vdisk creat never touched the host FS");
+
+        ctx.cpu.set_sandbox_environment(nullptr, nullptr);
+    }
+    std::remove(vdisk_container);
 }
 
 TEST_CASE(io_port_register_semantics, "syscalls") {

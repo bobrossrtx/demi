@@ -58,6 +58,7 @@ public:
             case DemiEngine::Syscall::SYS_UNLINK:
             case DemiEngine::Syscall::SYS_MKDIR:
             case DemiEngine::Syscall::SYS_RMDIR:
+            case DemiEngine::Syscall::SYS_CREAT:
                 // Same posture as WRITE: with --allow-write the host
                 // filesystem is reachable; without it these are handled
                 // internally against the VirtualDisk container (when one is
