@@ -7,6 +7,6 @@
 .include "shapes.asm"
 .include "text.asm"
 .include "blit.asm"
-.include "con.asm"
+.include "console.asm"
 .include "image.asm"
 .include "win.asm"

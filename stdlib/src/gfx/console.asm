@@ -1,4 +1,4 @@
-; con.asm — console character cell rendering (hot path only)
+; console.asm — console character cell rendering (hot path only)
 ;
 ; The console is a character grid over a framebuffer. The GRID logic
 ; (cursor movement, newline wrapping, scrolling) composes these
@@ -154,7 +154,7 @@ gfx_con_finish:
     RET
 
 ; thunk in the same module as the call site: both the call and this JMP
-; resolve within con.asm's address stream, so the estimate/emission drift
+; resolve within console.asm's address stream, so the estimate/emission drift
 ; (if any) is self-consistent. gfx_font_char lives in text.asm.
 gfx_font_char_thunk:
     JMP gfx_font_char
