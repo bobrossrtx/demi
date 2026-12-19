@@ -643,6 +643,11 @@ Version scoping (v0.1.x vs later) is a maintainer call.
       the same summary parsing as test.yml, vacuous-pass guard); objects
       moved to build/<platform>/<profile> so hosts build side by side;
       develop added to workflow triggers. First Actions run pending push.
+      UPDATE 2026-12-19: first push ran all four workflows -- Windows Tests
+      failed at checkout: stdlib/src/gfx/con.asm is a reserved DOS device
+      name (CON), uncreatable by stock Win32 git, so every fresh Windows
+      clone/runner was broken. Renamed to console.asm (9480774); all other
+      suites (C/C++ CI, Test Suite, flawfinder) green on 4b08fd6.
 - [ ] 🟠 **Slice 2: VM-mode stdlib on Windows** -- ABI fixes (B1/B2: the
       call_extern_shim MS-callee-saved hazard, SysV-entry thunks for the
       ABI block) MUST land before any .dll; then COFF64 object writer,
