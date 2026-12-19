@@ -69,7 +69,17 @@ warn() { printf '\033[1;33m%s\033[0m\n' "$*" >&2; }
 die()  { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
 
 # ── Platform gate ───────────────────────────────────────────────────────────
-[ "$(uname -s)" = "Linux" ] || die "Demi currently supports Linux only (detected: $(uname -s))."
+UNAME_S="$(uname -s)"
+case "$UNAME_S" in
+    Linux) ;;
+    *MINGW*|*MSYS*|*CYGWIN*)
+        # POSIX sh is available (Git Bash/MSYS) but the build needs the
+        # MSYS2 toolchain; the PowerShell installer handles that host.
+        die "Windows detected: use the PowerShell installer instead:
+  irm https://raw.githubusercontent.com/$REPO_NAME/main/install.ps1 | iex"
+        ;;
+    *) die "Demi currently supports Linux only (detected: $UNAME_S)." ;;
+esac
 case "$(uname -m)" in
     x86_64|amd64) ;;
     *) die "Demi currently supports x86-64 only (detected: $(uname -m))." ;;

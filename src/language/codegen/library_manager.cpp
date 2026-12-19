@@ -66,9 +66,16 @@ std::optional<LibraryManifest> find_library(const std::string& name) {
     std::vector<fs::path> roots;
     if (const char* env = std::getenv("DEMI_LIBRARY_PATH")) {
         std::string paths = env;
+#ifdef _WIN32
+        // Windows list convention is ';': splitting on ':' would break
+        // drive-letter entries (C:\...).
+        const char separator = ';';
+#else
+        const char separator = ':';
+#endif
         size_t start = 0;
         while (start <= paths.size()) {
-            size_t end = paths.find(':', start);
+            size_t end = paths.find(separator, start);
             std::string dir = end == std::string::npos
                 ? paths.substr(start) : paths.substr(start, end - start);
             if (!dir.empty()) roots.push_back(fs::path(dir) / name);
@@ -77,9 +84,20 @@ std::optional<LibraryManifest> find_library(const std::string& name) {
         }
     }
     roots.emplace_back(name);  // development tree: ./stdlib
-    if (const char* home = std::getenv("HOME")) {
+    const char* home = std::getenv("HOME");
+#ifdef _WIN32
+    if (!home) home = std::getenv("USERPROFILE");
+#endif
+    if (home) {
         roots.emplace_back(fs::path(home) / ".local/lib/demi/libraries" / name);
     }
+#ifdef _WIN32
+    // The `make install` root: per-user, no admin, and independent of
+    // MSYS2 (HOME is unset in plain cmd/PowerShell sessions).
+    if (const char* local = std::getenv("LOCALAPPDATA")) {
+        roots.emplace_back(fs::path(local) / "Demi" / "lib" / "libraries" / name);
+    }
+#endif
     for (const auto& root : roots) {
         auto conf = read_library_conf((root / "library.conf").string());
         if (conf && conf->name == name) return conf;

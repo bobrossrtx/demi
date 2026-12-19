@@ -33,11 +33,19 @@ Measured 2026-12-11 on Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz, gcc 13.3.0, medi
 
 ## Quick Start
 
-Install with one command (Linux x86-64; builds from source into `~/.local`,
+Install with one command (builds from source into your home directory,
 no root required):
+
+Linux x86-64:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bobrossrtx/demi/main/install.sh | sh
+```
+
+Windows (PowerShell, installs to `%LOCALAPPDATA%\Demi`):
+
+```powershell
+irm https://raw.githubusercontent.com/bobrossrtx/demi/main/install.ps1 | iex
 ```
 
 Then:
@@ -124,7 +132,7 @@ Run it in the VM with `-A` or compile it natively with `-o`. `sys.*` and `array.
 | **Opcodes** | 222/256 dispatchable - the 34 remaining are the AVX-packed and MMX families plus ENTER/REP/MODEFLAG ([details](docs/reference/OPCODE_STATUS.md)) |
 | **Tests** | 452 unit + 588 assembly, 0 failing (17 skip without `--sandbox`) |
 | **Platform** | Linux/x86-64 primary, CI-verified; Windows x86-64 supported via MSYS2/MinGW-w64 (VM, assembler, language frontend, unit/assembly tests, native ELF cross-compilation) |
-| **Linux-only surfaces** | the stdlib X11/gfx module (excluded from Windows `.dll` builds), the gfx/X11 device, `tests/regression_*.sh`, `install.sh` |
+| **Linux-only surfaces** | the stdlib X11/gfx module (excluded from Windows `.dll` builds), the gfx/X11 device, `tests/regression_*.sh`, `install.sh` (Windows uses `install.ps1`) |
 | **Known gaps** | try/catch is VM-only (native compiles it to a graceful trap); debug directives misfire in VM mode pending an opcode migration; no JIT or custom linker yet ([roadmap](roadmap.md)) |
 
 ## Contributing

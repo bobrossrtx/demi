@@ -171,6 +171,24 @@ Ordered; each step keeps `-t` + `-at` at 0 failures.
   PARTIAL 2026-12-19 (rode with T3): `.dll`-preferred manifest resolution
   and bare-path `.dll` matching landed; `;` separator, `USERPROFILE`
   fallback, and the D6 fold remain.
+  DONE 2026-12-19: `find_library` roots are now complete — Windows
+  splits `DEMI_LIBRARY_PATH` on `;` (a `:` split breaks drive letters),
+  falls back `HOME` → `USERPROFILE`, and searches the `make install`
+  root `%LOCALAPPDATA%\Demi\lib\libraries`; `make install` on Windows
+  targets the same per-user prefix (`PREFIX` forward-slashified —
+  unquoted backslashes in recipes are escape characters for the sh
+  that runs them, which mangled `C:\Users\...` into a phantom
+  drive-relative path). `install-stdlib` copies `stdlib/src` recursively
+  (native compilation needs the sub-namespace .asm files) and installs
+  `$(STDLIB_NATIVE)` (.so/.dll). D6 folded in: the native compiler's
+  `find_library_source` shares these roots, so `demi -A prog.dem -o out`
+  resolves the installed stdlib from any CWD (proven from `C:\`).
+  `install.ps1` gives Windows the curl-flow installer (ASCII-only: PS 5.1
+  reads BOM-less files in the ANSI codepage and multi-byte punctuation
+  breaks tokenization); `install.sh` redirects Windows users to it.
+  Fixed en route: the `.dem` native-compile path discarded
+  `compile_dem_to_native`'s return value, so failures exited 0 —
+  `had_failure_` is now set (E501 exits 1).
 - **T5 — end-to-end**: `examples/demi/fib.dem` runs on the Windows VM with
   real console output; add a gated regression (deterministic skip when
   `stdlib/build/libdemi_stdlib.dll` is absent) so CI on both runners exercises

@@ -159,13 +159,21 @@ CXXFLAGS += -I$(INCLUDE_DIR)
 # =============================================================================
 
 # Find all source files (cached for performance)
-MAIN_SRCS := $(shell find $(SRC_DIR) -name '*.cpp' -not -name 'test_assembler.cpp' -not -name 'test_level2.cpp')
+# Portable recursive source discovery (pure make, no external tools).
+# $(shell find ...) resolved to Windows' System32 find.exe on hosts whose
+# PATH lists System32 ahead of the MSYS2 tools (bare PowerShell), failing
+# with "File not found - *.cpp"; $(wildcard) recursion has no PATH
+# sensitivity. sort keeps the object list deterministic across hosts.
+rwildcard = $(foreach d,$(wildcard $(1)*),$(call rwildcard,$(d)/,$(2))$(filter $(subst *,%,$(2)),$(d)))
+MAIN_SRCS := $(sort $(call rwildcard,$(SRC_DIR)/,*.cpp))
+MAIN_SRCS := $(filter-out $(SRC_DIR)/test/test_assembler.cpp,$(MAIN_SRCS))
+MAIN_SRCS := $(filter-out $(SRC_DIR)/test/test_level2.cpp,$(MAIN_SRCS))
 ifeq ($(PLATFORM),windows)
 # The REPL is disabled in v0.1.0 (G6) and its line editor is POSIX-termios;
 # run_repl() is declared but never called, so the TU is Linux-only.
 MAIN_SRCS := $(filter-out $(SRC_DIR)/repl.cpp,$(MAIN_SRCS))
 endif
-TEST_SRCS := $(shell find $(SRC_DIR)/test -name 'test_assembler.cpp' -type f 2>/dev/null)
+TEST_SRCS := $(wildcard $(SRC_DIR)/test/test_assembler.cpp)
 ALL_SRCS := $(MAIN_SRCS) $(TEST_SRCS)
 
 # Generate object file paths
@@ -366,29 +374,29 @@ stdlib:
 # Install the stdlib into the user library directory so #include resolves
 # from anywhere: ~/.local/lib/demi/libraries/stdlib/
 install-stdlib: stdlib
-	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/io
-	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/fs
-	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/math
-	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/memory
-	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/text
-	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/net
-	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/crypto
-	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/gfx
-	@cp stdlib/library.conf $(HOME)/.local/lib/demi/libraries/stdlib/
-	@cp stdlib/*.demh $(HOME)/.local/lib/demi/libraries/stdlib/
-	@cp stdlib/io/console.demh $(HOME)/.local/lib/demi/libraries/stdlib/io/
-	@cp stdlib/io/file.demh $(HOME)/.local/lib/demi/libraries/stdlib/io/
-	@cp stdlib/fs/dir.demh $(HOME)/.local/lib/demi/libraries/stdlib/fs/
-	@cp stdlib/math/math.demh $(HOME)/.local/lib/demi/libraries/stdlib/math/
-	@cp stdlib/memory/block.demh $(HOME)/.local/lib/demi/libraries/stdlib/memory/
-	@cp stdlib/text/str.demh $(HOME)/.local/lib/demi/libraries/stdlib/text/
-	@cp stdlib/net/socket.demh $(HOME)/.local/lib/demi/libraries/stdlib/net/
-	@cp stdlib/crypto/hash.demh $(HOME)/.local/lib/demi/libraries/stdlib/crypto/
-	@cp stdlib/gfx/draw.demh $(HOME)/.local/lib/demi/libraries/stdlib/gfx/
-	@cp stdlib/build/libdemi_stdlib.so $(HOME)/.local/lib/demi/libraries/stdlib/
-	@mkdir -p $(HOME)/.local/lib/demi/libraries/stdlib/src
-	@cp stdlib/src/*.asm $(HOME)/.local/lib/demi/libraries/stdlib/src/
-	@echo "✅ stdlib installed to $(HOME)/.local/lib/demi/libraries/stdlib"
+	@mkdir -p $(DEMI_LIB_ROOT)/stdlib/io
+	@mkdir -p $(DEMI_LIB_ROOT)/stdlib/fs
+	@mkdir -p $(DEMI_LIB_ROOT)/stdlib/math
+	@mkdir -p $(DEMI_LIB_ROOT)/stdlib/memory
+	@mkdir -p $(DEMI_LIB_ROOT)/stdlib/text
+	@mkdir -p $(DEMI_LIB_ROOT)/stdlib/net
+	@mkdir -p $(DEMI_LIB_ROOT)/stdlib/crypto
+	@mkdir -p $(DEMI_LIB_ROOT)/stdlib/gfx
+	@cp stdlib/library.conf $(DEMI_LIB_ROOT)/stdlib/
+	@cp stdlib/*.demh $(DEMI_LIB_ROOT)/stdlib/
+	@cp stdlib/io/console.demh $(DEMI_LIB_ROOT)/stdlib/io/
+	@cp stdlib/io/file.demh $(DEMI_LIB_ROOT)/stdlib/io/
+	@cp stdlib/fs/dir.demh $(DEMI_LIB_ROOT)/stdlib/fs/
+	@cp stdlib/math/math.demh $(DEMI_LIB_ROOT)/stdlib/math/
+	@cp stdlib/memory/block.demh $(DEMI_LIB_ROOT)/stdlib/memory/
+	@cp stdlib/text/str.demh $(DEMI_LIB_ROOT)/stdlib/text/
+	@cp stdlib/net/socket.demh $(DEMI_LIB_ROOT)/stdlib/net/
+	@cp stdlib/crypto/hash.demh $(DEMI_LIB_ROOT)/stdlib/crypto/
+	@cp stdlib/gfx/draw.demh $(DEMI_LIB_ROOT)/stdlib/gfx/
+	@cp stdlib/build/$(STDLIB_NATIVE) $(DEMI_LIB_ROOT)/stdlib/
+	@mkdir -p $(DEMI_LIB_ROOT)/stdlib/src
+	@cp -r stdlib/src/. $(DEMI_LIB_ROOT)/stdlib/src/
+	@echo "✅ stdlib installed to $(DEMI_LIB_ROOT)/stdlib"
 
 # Simple test alias
 test: unit-test
@@ -919,7 +927,20 @@ endif
 # DESTDIR is for staged installs (packaging): make install DESTDIR=/tmp/staging
 # =============================================================================
 
-PREFIX     ?= /usr/local
+ifeq ($(PLATFORM),windows)
+# Per-user install, no admin: the standard Windows per-app location. The
+# VM loader searches this root (library_manager find_library), so an
+# installed stdlib resolves from any working directory.
+# $(subst) forward-slashifies: recipes run through sh, where unquoted
+# backslashes are escape characters -- LOCALAPPDATA arrives as
+# C:\Users\..., and mkdir would resolve the mangled result drive-
+# relatively to a phantom directory.
+PREFIX       ?= $(subst \,/,$(if $(LOCALAPPDATA),$(LOCALAPPDATA),$(USERPROFILE)\AppData\Local))/Demi
+DEMI_LIB_ROOT ?= $(PREFIX)/lib/libraries
+else
+PREFIX       ?= /usr/local
+DEMI_LIB_ROOT ?= $(HOME)/.local/lib/demi/libraries
+endif
 BINDIR     ?= $(PREFIX)/bin
 LIBDIR     ?= $(PREFIX)/lib
 INCLUDEDIR ?= $(PREFIX)/include/demi
@@ -934,9 +955,14 @@ install: install-bin install-headers install-examples
 	@echo "═══════════════════════════════════════════"
 	@echo "  DEMI Engine installed successfully"
 	@echo "═══════════════════════════════════════════"
-	@echo "  binary  : $(BINDIR)/demi"
-	@echo "  examples: $(DATADIR)/examples/"
-	@echo "  headers : $(INCLUDEDIR)/"
+	@echo "  prefix   : $(PREFIX)"
+ifeq ($(PLATFORM),windows)
+	@echo "  binary   : $(BINDIR)/demi.exe"
+else
+	@echo "  binary   : $(BINDIR)/demi"
+endif
+	@echo "  examples : $(DATADIR)/examples/"
+	@echo "  headers  : $(INCLUDEDIR)/"
 	@echo ""
 	@echo "  Run 'demi -h' for help."
 	@echo "  Uninstall with: make uninstall"
@@ -945,11 +971,20 @@ install: install-bin install-headers install-examples
 # ── Main binary ─────────────────────────────────────────────────────────────
 install-bin: $(TARGET)
 	@echo "📦 Installing DEMI Engine binary..."
-	@install -d $(DESTDIR)$(BINDIR)
+	@mkdir -p $(DESTDIR)$(BINDIR)
+ifeq ($(PLATFORM),windows)
+# ln -s is unreliable on Windows (needs privileges or winsymlinks); the
+# alias is a plain copy under both entry-point names.
+	@cp -f $(TARGET) $(DESTDIR)$(BINDIR)/demi.exe
+	@cp -f $(TARGET) $(DESTDIR)$(BINDIR)/demi-engine.exe
+	@echo "   $(BINDIR)/demi.exe"
+	@echo "   $(BINDIR)/demi-engine.exe"
+else
 	@install -m 755 $(TARGET) $(DESTDIR)$(BINDIR)/demi
 	@ln -sf demi $(DESTDIR)$(BINDIR)/demi-engine
 	@echo "   $(BINDIR)/demi"
 	@echo "   $(BINDIR)/demi-engine → demi"
+endif
 
 # ── Libraries (optional: make install-libs) ─────────────────────────────────
 install-libs: $(LIB_SHARED) $(LIB_STATIC)
@@ -988,10 +1023,12 @@ uninstall:
 	@echo "🧹 Uninstalling DEMI Engine..."
 	@rm -f $(DESTDIR)$(BINDIR)/demi
 	@rm -f $(DESTDIR)$(BINDIR)/demi-engine
+	@rm -f $(DESTDIR)$(BINDIR)/demi.exe
+	@rm -f $(DESTDIR)$(BINDIR)/demi-engine.exe
 	@rm -rf $(DESTDIR)$(DATADIR)
 	@rm -rf $(DESTDIR)$(INCLUDEDIR)
 	@rm -f $(DESTDIR)$(LIBDIR)/libdemi*
-	@rm -rf $(HOME)/.local/lib/demi/libraries/stdlib
+	@rm -rf $(DEMI_LIB_ROOT)/stdlib
 	@echo "✅ Uninstall complete (the source checkout and ~/.local/lib/demi/libraries are kept)"
 
 # Generate compile_commands.json for clangd IntelliSense

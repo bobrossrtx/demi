@@ -2110,7 +2110,10 @@ public:
                 std::string output_name = Config::output_name.empty()
                     ? fs::path(Config::assembly_file).stem().string()
                     : Config::output_name;
-                compile_dem_to_native(Config::assembly_file, output_name, result, Config::debug_info);
+                if (!compile_dem_to_native(Config::assembly_file, output_name,
+                                           result, Config::debug_info)) {
+                    had_failure_ = true;
+                }
                 return;
             }
             
