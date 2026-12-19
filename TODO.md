@@ -633,6 +633,12 @@ rbp/mov rsp,rbp) make function boundaries pattern-recoverable.
 Design note for slices 2-3: docs/development/WINDOWS_PLATFORM_PLAN.md
 (ABI boundary analysis B1-B5, COFF64 writer spec, work breakdowns).
 Version scoping (v0.1.x vs later) is a maintainer call.
+UPDATE 2026-12-19: roadmap.md now has a "Recent Milestone: Windows
+Platform Support" section summarizing slices 0-2 (shipped, with commit
+hashes and gate numbers) and planning slices 3-6 (PE executables, gfx
+via GDI, syscall parity matrix, release engineering) with scope,
+acceptance criteria, and dependencies. Section 18 stays the append-only
+record of what actually landed; the design note stays the spec.
 
 - [x] ✅ **Slice 0: MSYS2/MinGW-w64 build + test parity** -- DONE 2026-12-18
       (cf85b0a): Makefile OS auto-detect, syscall -ENOSYS stubs, /dev/null

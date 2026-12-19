@@ -1,16 +1,135 @@
 # Demi Development Roadmap
 
-> **Last Updated:** December 1, 2026
+> **Last Updated:** December 19, 2026
 > **Project Status:** Demi language expansion — the language frontend (REPL +
-> native compilation), DASM cross-assembler (x86/x64 ELF), and sandboxed
-> embedding C API are functional. VM dispatches 222 of 256 defined opcodes
-> (see `docs/reference/OPCODE_STATUS.md`); the remaining 34 are the
-> AVX-packed and MMX families plus ENTER/REP/MODEFLAG.
+> native compilation), DASM cross-assembler (x86/x64 ELF + COFF64), and
+> sandboxed embedding C API are functional. VM dispatches 222 of 256 defined
+> opcodes (see `docs/reference/OPCODE_STATUS.md`); the remaining 34 are the
+> AVX-packed and MMX families plus ENTER/REP/MODEFLAG. Windows is a supported
+> build/test/install platform through VM + stdlib (see the milestone below);
+> native PE output is the next platform slice. Gates: 453 unit +
+> 571+17skip/588 assembly tests, 0 failures, on Windows and Linux CI.
 
 > **Note:** the phase sections below are historical records with their
 > original dates and counts; test/opcode numbers in them are not maintained.
 
 ---
+
+## Recent Milestone: Windows Platform Support (slices 0-2 shipped)
+
+> Started 2026-12-18, post v0.1.0-alpha. Details: `TODO.md` section 18
+> (dated log of what landed), `docs/development/WINDOWS_PLATFORM_PLAN.md`
+> (design and ABI analysis), `AGENTS.md` + `README.md` (platform matrix).
+
+Windows (MSYS2/MinGW-w64, UCRT g++) is now a supported build, test, and
+install platform. Shipped to date:
+
+| Slice | Scope | Status |
+|---|---|---|
+| 0 | Build parity (Makefile OS auto-detect, `build/<platform>/<profile>`); syscall `-ENOSYS` stubs; `/dev/null` → `NUL`; VFS root-jail fix; dlfcn shim over `LoadLibraryA` | ✅ 2026-12-18 (cf85b0a) |
+| 1 | Windows CI (`windows.yml`, MSYS2 UCRT64, same summary parsing as Linux); all four workflows green | ✅ 2026-12-19 (eb1f06e) |
+| 2 | VM-mode stdlib: EXTCALL ABI thunks, MS-x64-safe (B1/B2, 97373f3); COFF64 relocatable writer (T2, 0b4fd88); `--shared` → `libdemi_stdlib.dll` with 282 auto-exported symbols (T3, d33ac10); loader roots + per-user `make install` to `%LOCALAPPDATA%\Demi` + `install.ps1` (T4, c389648); gated end-to-end fib regression on the VM (T5, ed9d3ca) | ✅ 2026-12-19 |
+
+Gates at close of slice 2: **453 unit + 571+17skip/588 assembly, 0 failures**
+on Windows and WSL2 (gcc 13.3 = CI compiler), zero warnings; Linux artifacts
+byte-identical (`.so` rebuild `cmp`-verified). `alg_fib_iter.dem` prints
+`done` on the Windows VM through `LoadLibraryA` + the EXTCALL thunks.
+
+### Remaining Windows roadmap
+
+**Slice 3: Native Windows executables (PE)**
+
+**Priority: HIGH** | **Status: Next**
+
+Produce runnable `.exe` output: `demi -A prog.asm -o prog.exe` and the
+`.dem`-to-native path on Windows. Route A (linker-assisted), per the
+design note's slice 3 section:
+
+- New `AssemblyTarget::X86Pe64` (`src/config.hpp:75-79`) + DASM dispatch;
+  `X86Backend::emit_executable`'s COFF hard-error (the T3 guard) becomes the
+  route-A link flow: COFF `.obj` (T2 writer) + MinGW `gcc` link, the same
+  "hand it to the platform linker" precedent as `--shared`.
+- A small stub C file provides the MS entry contract: `_start` with
+  GetStdHandle/WriteFile stdout, ExitProcess, argv plumbed into the
+  VM+0x1FF0 protocol (`cpu.hpp:515-519`), r14 ABI slot written before entry.
+- INT 0x80 runtime on PE: lower the syscall subset the stdlib and examples
+  actually use (write/exit/open/read) to Win32 API in the stub; everything
+  else keeps the VM-mode `-ENOSYS` policy, documented like the port.
+- `-g` on PE warns initially (DWARF/`.gnu_debuglink` does not map to PDB).
+- Static link (`-static`) so the exe has no redistributable dependency;
+  packaging decision to confirm in implementation.
+- Later wins: `SetUnhandledExceptionFilter` crash stub (replaces the
+  Linux-only D5 `rt_sigaction` blob); route B (self-contained PE64 emitter
+  with kernel32 IAT, the old "PEFormat" sketch below) only if standalone
+  distribution without a toolchain becomes a requirement.
+- Acceptance: hello.asm and fib.dem compile to `.exe` and run on a bare
+  Windows box; PE structure unit tests; CI artifact smoke step.
+- Dependency: v0.1.1 native-codegen gaps (HALT exit, `.data` loading, I/O
+  opcodes) land first or together; they gate native output on every
+  platform.
+
+**Slice 4: gfx via Win32 GDI; regression portability**
+
+**Priority: MEDIUM** | **Status: Planned**
+
+- `stdlib/src/gfx/win32.asm`: GDI backend replacing the Linux-only X11
+  module (RegisterClass/CreateWindowEx, DIB-section framebuffer, message
+  loop, BitBlt present). The `.demh` API is unchanged: core/shapes/text/
+  blit already operate on the platform-neutral state block; only the
+  window/present backend differs. `gfx.asm` includes it under the same
+  `__PLATFORM_WINDOWS__` guard pattern T3 introduced (mirrored).
+- `tests/regression_*.sh` get a portable runner (Python) so both CI
+  runners execute the same suites; land the `.gitattributes` CRLF
+  renormalization first (design note section 5.6 risk).
+- Acceptance: gfx examples run on Windows; regression suites green on
+  both runners from one source.
+
+**Slice 5: Syscall parity matrix**
+
+**Priority: MEDIUM** | **Status: Planned**
+
+Today Windows returns `-ENOSYS` for fork/execve/waitpid/getdents/readlink.
+Plan the full inventory: per syscall, choose a Win32 equivalent
+(execve → CreateProcess, getdents → FindFirstFileEx, readlink →
+GetFinalPathNameByHandle), an emulation, or a permanent documented
+`-ENOSYS` (fork has no sane equivalent). Ordered by what the stdlib and
+examples actually call; the payoff is the stdlib fs module (`dir.asm`)
+working natively. Deliverable: implemented equivalents + an explicit
+support matrix in `docs/codebase/SYSCALLS_IMPLEMENTATION.md`.
+
+**Slice 6: Release engineering & distribution**
+
+**Priority: LOW** | **Status: Later** (maintainer calls)
+
+- GitHub release artifacts: a Windows zip mirroring the install layout
+  (demi.exe, demi-engine.exe, stdlib tree, headers).
+- winget manifest / scoop bucket after artifacts exist.
+- Platform-tagged benchmark stamping: Windows numbers stamped separately
+  from Linux results, never mixed (provable-claims doctrine: one machine,
+  one date, one JSON per platform).
+- Optional: code signing, PE versioninfo resource.
+
+### Cross-cutting constraints
+
+- `_WIN32` guards stub/map (`-ENOSYS`, `NUL`); Linux behavior stays
+  byte-identical; WSL2 (gcc 13.3) is the CI-parity and Linux-artifact gate.
+- Stack alignment across the shim → blob → thunk chain (SSE `movdqa` on
+  both ABIs) is the standing ABI hazard from slice 2; keep the naked-thunk
+  discipline.
+- Windows runner build time (~4 cores): keep `windows.yml` within its
+  45-min timeout; measure any added step.
+- MinGW ld auto-export works for the stdlib (282 symbols); an explicit
+  `.def` fallback remains known-good if a future module needs selective
+  exports.
+
+### Notes on the historical phases below
+
+The "Output Format Support" sketch and Phase 5.5 (PE and Mach-O) in the
+phase sections predate the port. Slice 3 route A reaches the PE goal by
+delegating container generation to the platform linker; a self-contained
+PE emitter (route B) is the direct descendant of that sketch, deferred
+until standalone distribution without a toolchain is required. Mach-O
+stays out of scope until macOS is a target.
 
 ## Recent Milestone: DASM Cross-Assembler (major progress)
 
@@ -18,11 +137,12 @@ The DASM assembler now supports three backends from the same source:
 
 | Backend | Output | Status |
 |---|---|---|
-| `demi-bytecode` | Demi VM bytecode (default) | Mature, 284 unit tests |
+| `demi-bytecode` | Demi VM bytecode (default) | Mature |
 | `x86-elf32` | ELF32 relocatable `.o` files | 23 instructions, full operand coverage |
-| `x86-elf64` | ELF64 relocatable `.o` files | Full parity with x86-32, REX.W support |
+| `x86-elf64` | ELF64 relocatable `.o` files (also `.so` via `--shared`) | Full parity with x86-32, REX.W support |
+| `x86-elf64` + COFF64 | COFF64 relocatable `.obj` (`--shared` on Windows, `libdemi_stdlib.dll`) | 282-symbol stdlib `.dll` link verified end-to-end |
 
-**Stage 2 remaining:** ~32 VM opcodes still unimplemented (81.7% → 100% coverage)
+**Stage 2 remaining (2026-12-01 snapshot):** ~32 VM opcodes still unimplemented (81.7% → 100% coverage). The current authoritative count is `docs/reference/OPCODE_STATUS.md`: 222 of 256 dispatchable; 34 remaining (AVX-packed + MMX families, ENTER/REP/MODEFLAG).
 **Stage 3 remaining:** 59 gaps to production assembler quality (see research note)
 
 **Completed this cycle:**
