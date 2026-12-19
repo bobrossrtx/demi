@@ -648,6 +648,14 @@ Version scoping (v0.1.x vs later) is a maintainer call.
       ABI block) MUST land before any .dll; then COFF64 object writer,
       make stdlib -> .dll, library resolution portability (.dll/.so,
       USERPROFILE, ; separator) folded with the CWD-resolution fix (D6).
+      UPDATE 2026-12-19: B1/B2 EXTCALL ABI hardening landed (97373f3).
+      T2 COFF64 relocatable object writer DONE (0b4fd88): X86ObjectFormat
+      (ELF | COFF, ELF default), COFF64ObjectWriter + section_payload.hpp
+      hoist, 2 unit tests (COFF structure + PcRelative8 rejection). REL32
+      addend convention verified against MinGW GAS and an end-to-end gcc
+      link; ELF64/ELF32 output byte-identical A/B on WSL (8+2 examples).
+      Remaining: T3 (--shared -> .dll, CLI/main.cpp seam), T4 (library
+      resolution portability, folds D6), T5 (end-to-end fib.dem).
 - [ ] 🔵 **Slice 3: native Windows executable output (PE)** -- route A
       (COFF .obj + MinGW link + MS stub C file) recommended first;
       self-contained PE emitter (route B) only if standalone-ness is
