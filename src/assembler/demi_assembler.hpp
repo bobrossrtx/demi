@@ -2,6 +2,7 @@
 #include "assembler.hpp"
 #include "ir.hpp"
 #include "preprocessor.hpp"
+#include "x86_backend.hpp"
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -72,6 +73,10 @@ public:
     void set_base_address(uint32_t base) { base_address_ = base; }
     void set_target(AssemblyTarget target) { target_ = target; }
     AssemblyTarget get_target() const { return target_; }
+    // Object container for native x86 output (ELF default; COFF for the
+    // Windows-hosted --shared/.dll link). Ignored for DemiBytecode.
+    void set_object_format(X86ObjectFormat format) { object_format_ = format; }
+    X86ObjectFormat get_object_format() const { return object_format_; }
 
     // Get bytecode-to-source-line mapping (for DWARF debug info)
     const std::vector<std::pair<size_t, uint32_t>>& get_line_map() const { return bytecode_line_map; }
@@ -96,6 +101,7 @@ private:
     std::string entry_point_symbol = "_start"; // Entry point symbol name
     uint32_t base_address_ = 0; // Base address for label resolution (ASM! splice)
     AssemblyTarget target_ = AssemblyTarget::DemiBytecode;
+    X86ObjectFormat object_format_ = X86ObjectFormat::ELF;
     std::vector<std::pair<size_t, uint32_t>> bytecode_line_map;
     
     void collect_errors(const std::vector<std::string>& errors);

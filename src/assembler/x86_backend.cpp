@@ -718,6 +718,15 @@ BackendArtifact X86Backend::emit(const IRProgram& program_in) {
 }
 
 BackendArtifact X86Backend::emit_executable(const IRProgram& program) {
+    if (object_format_ == X86ObjectFormat::COFF) {
+        // The executable emitters produce ELF images only; COFF image output
+        // is slice 3 (native PE). The --shared path consumes the relocatable
+        // .obj via the platform linker instead.
+        BackendArtifact artifact;
+        artifact.errors.push_back("COFF executable output is not supported (relocatable .obj only; link with the platform linker)");
+        return artifact;
+    }
+
     auto reloc = emit(program);
     if (!reloc.ok()) return reloc;
 

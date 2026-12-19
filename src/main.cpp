@@ -2175,6 +2175,13 @@ public:
         Assembler::DemiAssembler assembler;
         assembler.set_entry_point_symbol(Config::entry_point_symbol);
         assembler.set_target(Config::assembly_target);
+#ifdef _WIN32
+        // MinGW consumes COFF objects natively; the ELF64 .o would need a
+        // cross linker. Linux keeps ELF for the gcc -shared .so link.
+        if (Config::shared_library) {
+            assembler.set_object_format(Assembler::X86ObjectFormat::COFF);
+        }
+#endif
         auto bytecode = assembler.assemble_file(Config::assembly_file);
 
         if (assembler.has_errors()) {
@@ -2250,7 +2257,11 @@ public:
             std::string output_name;
             if (Config::output_name.empty()) {
                 fs::path input_path(Config::assembly_file);
+#ifdef _WIN32
+                output_name = input_path.stem().string() + ".dll";
+#else
                 output_name = input_path.stem().string() + ".so";
+#endif
             } else {
                 output_name = sanitize_filename(Config::output_name);
                 if (output_name.empty()) {
@@ -2274,7 +2285,12 @@ public:
                 objfile.write(reinterpret_cast<const char*>(bytecode.data()),
                               static_cast<std::streamsize>(bytecode.size()));
             }
+#ifdef _WIN32
+            // cmd.exe (std::system's shell) does not honor single quotes.
+            std::string cmd = "gcc -shared -o \"" + abs_out.string() + "\" \"" + obj_tmp + "\"";
+#else
             std::string cmd = "gcc -shared -o '" + abs_out.string() + "' '" + obj_tmp + "'";
+#endif
             int rc = std::system(cmd.c_str());
             // KEEP-OBJ (debug): std::remove(obj_tmp.c_str());
             if (rc != 0) {

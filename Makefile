@@ -351,10 +351,17 @@ test-dynamics:
 	@bash tests/regression_dynamics.sh
 
 # Build the DASM-implemented standard library into a shared object
+# MinGW links a .dll (COFF); Linux links the ELF .so.
+ifeq ($(PLATFORM),windows)
+STDLIB_NATIVE := libdemi_stdlib.dll
+else
+STDLIB_NATIVE := libdemi_stdlib.so
+endif
+
 stdlib:
 	@mkdir -p stdlib/build
-	@./bin/demi-engine$(BUILD_SUFFIX) -A stdlib/src/stdlib.asm --assembly-target x86-elf64 --shared -o stdlib/build/libdemi_stdlib.so
-	@echo "✅ Standard library built: stdlib/build/libdemi_stdlib.so"
+	@./bin/demi-engine$(BUILD_SUFFIX) -A stdlib/src/stdlib.asm --assembly-target x86-elf64 --shared -o stdlib/build/$(STDLIB_NATIVE)
+	@echo "✅ Standard library built: stdlib/build/$(STDLIB_NATIVE)"
 
 # Install the stdlib into the user library directory so #include resolves
 # from anywhere: ~/.local/lib/demi/libraries/stdlib/

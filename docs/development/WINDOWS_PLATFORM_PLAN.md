@@ -148,12 +148,29 @@ Ordered; each step keeps `-t` + `-at` at 0 failures.
   `stdlib` target at 351-354): write the COFF `.obj`, link with
   `gcc -shared -o libdemi_stdlib.dll obj`. Verify mingw auto-export of the
   blob's `.global` symbols; fall back to an explicit `.def` file if not.
+  DONE 2026-12-19: `DemiAssembler::set_object_format` threads COFF through
+  the `X86_64` backend (`emit_executable` hard-errors for COFF — image
+  output is slice 3); main.cpp selects COFF under `_WIN32` only, defaults
+  the output to `.dll`, and double-quotes the linker command (cmd.exe does
+  not honor single quotes). Auto-export confirmed: 282 symbols, no `.def`
+  needed. One stdlib source change was required: `gfx/win.asm` externs
+  `dlopen`/`dlsym` with no Windows loader equivalent and a PE DLL cannot
+  carry undefined symbols — the preprocessor now predefines
+  `__PLATFORM_WINDOWS__`/`__PLATFORM_LINUX__` and `gfx.asm` skips the X11
+  module on Windows (Linux `.so` byte-identical, verified by rebuild+cmp).
+  VM side: the loader prefers the `.dll` variant of the manifest's
+  `native` name (a stale ELF `.so` under `build/` must not shadow it).
+  Acceptance: `alg_fib_iter.dem` prints `done` on the Windows VM through
+  `LoadLibraryA`+`GetProcAddress` and the EXTCALL ABI thunks (97373f3).
 - **T4 — library resolution portability** (`library_manager.cpp`): try `.dll`
   then `.so` for the manifest's `native` field (do not fork the manifest
   itself); `DEMI_LIBRARY_PATH` `;` separator on Windows (`:71`); `USERPROFILE`
   fallback for `HOME` (`:80`); bare-path matching recognizes `.dll`
   (`:144-147`). Fold in the CWD-dependent resolution bug
   (`native_compiler.cpp:56-70`, TODO D6/§v0.1.1) — same subsystem, one change.
+  PARTIAL 2026-12-19 (rode with T3): `.dll`-preferred manifest resolution
+  and bare-path `.dll` matching landed; `;` separator, `USERPROFILE`
+  fallback, and the D6 fold remain.
 - **T5 — end-to-end**: `examples/demi/fib.dem` runs on the Windows VM with
   real console output; add a gated regression (deterministic skip when
   `stdlib/build/libdemi_stdlib.dll` is absent) so CI on both runners exercises

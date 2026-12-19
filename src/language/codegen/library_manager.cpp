@@ -139,9 +139,38 @@ std::optional<std::vector<void*>> load_library_symbols(
                 fs::path alt = fs::path(manifest->root) / "build" / manifest->native;
                 if (fs::exists(alt)) so = alt;
             }
+#ifdef _WIN32
+            // The manifest names the Linux artifact (libdemi_stdlib.so);
+            // MinGW builds the same library as a .dll. Prefer the .dll —
+            // a stale Linux .so under build/ exists but cannot load as a
+            // PE image, so it must not shadow the native variant.
+            {
+                std::string native = manifest->native;
+                const size_t dot = native.rfind(".so");
+                std::vector<fs::path> candidates;
+                if (dot != std::string::npos) {
+                    std::string dll_native = native;
+                    dll_native.replace(dot, 3, ".dll");
+                    candidates.push_back(fs::path(manifest->root) / dll_native);
+                    candidates.push_back(fs::path(manifest->root) / "build" / dll_native);
+                }
+                candidates.push_back(so);
+                candidates.push_back(fs::path(manifest->root) / "build" / native);
+                for (const auto& candidate : candidates) {
+                    if (fs::exists(candidate)) {
+                        so = candidate;
+                        break;
+                    }
+                }
+            }
+#endif
             handle = dlopen(so.string().c_str(), RTLD_NOW | RTLD_LOCAL);
         } else if (!lib.empty() && (lib.find('/') != std::string::npos ||
-                                    lib.find(".so") != std::string::npos)) {
+                                    lib.find(".so") != std::string::npos
+#ifdef _WIN32
+                                    || lib.find(".dll") != std::string::npos
+#endif
+                                    )) {
             // A bare shared-object path or system library name
             // ([dynamic("libc.so.6")], [dynamic("/path/libfoo.so")]).
             handle = dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL);

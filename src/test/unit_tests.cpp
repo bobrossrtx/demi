@@ -6160,4 +6160,53 @@ TEST_CASE(assembler_elf32_rejects_dq_symbol_operand, "assembler") {
     ctx.assert_eq(true, reported, "expected ELF32 .dq-symbol rejection error");
 }
 
+// T3: DemiAssembler::set_object_format selects the container for native
+// x86 output. The Windows --shared route needs COFF (MinGW links it
+// natively); the ELF default must stay intact for every existing path.
+TEST_CASE(assembler_demi_assembler_object_format_switch, "assembler") {
+    const std::string source =
+        ".text\n"
+        "global _start\n"
+        "_start:\n"
+        "MOV RAX, 1\n"
+        "RET\n";
+
+    // The executable conversion at the end of assemble_internal keys off
+    // this global; object-format selection is only observable for the
+    // relocatable-object path.
+    const bool saved_compile_only = Config::compile_only;
+    Config::compile_only = false;
+    struct Restore {
+        bool* flag;
+        bool value;
+        ~Restore() { *flag = value; }
+    } restore{&Config::compile_only, saved_compile_only};
+
+    Assembler::DemiAssembler coff_assembler;
+    coff_assembler.set_target(AssemblyTarget::X86Elf64);
+    coff_assembler.set_object_format(Assembler::X86ObjectFormat::COFF);
+    auto coff_bytes = coff_assembler.assemble_string(source);
+    if (coff_assembler.has_errors()) {
+        std::string msg = "COFF-format assemble failed:";
+        for (const auto& error : coff_assembler.get_errors()) msg += "\n  " + error;
+        throw std::runtime_error(msg);
+    }
+    ctx.assert_eq(true, coff_bytes.size() > 2 &&
+                        coff_read_u16(coff_bytes, 0) == 0x8664,
+                  "COFF object format yields machine 0x8664");
+
+    Assembler::DemiAssembler elf_assembler;
+    elf_assembler.set_target(AssemblyTarget::X86Elf64);
+    auto elf_bytes = elf_assembler.assemble_string(source);
+    if (elf_assembler.has_errors()) {
+        std::string msg = "ELF-format assemble failed:";
+        for (const auto& error : elf_assembler.get_errors()) msg += "\n  " + error;
+        throw std::runtime_error(msg);
+    }
+    ctx.assert_eq(true, elf_bytes.size() > 4 &&
+                        elf_bytes[0] == 0x7F && elf_bytes[1] == 'E' &&
+                        elf_bytes[2] == 'L' && elf_bytes[3] == 'F',
+                  "ELF default format yields ELF magic");
+}
+
 

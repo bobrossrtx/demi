@@ -122,9 +122,9 @@ std::vector<uint8_t> DemiAssembler::assemble_internal(const std::string& source,
 
     std::unique_ptr<AssemblerBackend> backend;
     if (target_ == AssemblyTarget::X86Elf32) {
-        backend = std::make_unique<X86Backend>(X86BackendMode::X86_32);
+        backend = std::make_unique<X86Backend>(X86BackendMode::X86_32, object_format_);
     } else {
-        backend = std::make_unique<X86Backend>(X86BackendMode::X86_64);
+        backend = std::make_unique<X86Backend>(X86BackendMode::X86_64, object_format_);
     }
 
     auto artifact = backend->emit(ir_program);

@@ -14,6 +14,13 @@ Preprocessor::Preprocessor() : current_line(0) {
     // Add some predefined macros
     define_macro("__DEMI_ENGINE__", "1");
     define_macro("__DEMI_VERSION__", "1.0");
+    // Platform guards for asm sources: gfx/win.asm externs dlopen/dlsym,
+    // which have no Windows loader equivalent (LoadLibrary is not dlopen).
+#ifdef _WIN32
+    define_macro("__PLATFORM_WINDOWS__", "1");
+#else
+    define_macro("__PLATFORM_LINUX__", "1");
+#endif
 }
 
 std::string Preprocessor::preprocess(const std::string& source, const std::string& base_path) {
