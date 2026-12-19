@@ -385,6 +385,73 @@ TEST_CASE(syscall_heap_64bit, "syscalls") {
                   "SYS_MEMSET OOM returns -EFAULT (low dword)");
 }
 
+TEST_CASE(syscall_array_growth_interleaved, "syscalls") {
+    // R3 repro: grow-on-null appends to two arrays in alternation. The
+    // copy path (non-last allocation) bumps a fresh (i+1)-slot array and
+    // leaks the old one on every write, so heap demand is quadratic:
+    // 2 * sum((k+1)*4+4) ~ 4N^2 bytes, which exhausts the 1MB heap near
+    // N~490 interleaved entries -- the envelope the benchmark kernels
+    // are sized under. Geometric capacity turns this into O(N) heap and
+    // O(N log N) work.
+    CPU cpu;
+    cpu.resize_memory(1024 * 1024);
+    ctx.cpu = std::move(cpu);
+    ctx.cpu.reset();
+
+    auto run_syscall = [&](uint64_t num, uint64_t a1, uint64_t a2 = 0, uint64_t a3 = 0) {
+        auto emit_load_imm64 = [&](uint8_t reg, uint64_t v) {
+            std::vector<uint8_t> bytes = {0x53, reg};
+            for (int i = 0; i < 8; i++) bytes.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFF));
+            return bytes;
+        };
+        std::vector<uint8_t> prog;
+        auto append = [&](std::vector<uint8_t> b) { prog.insert(prog.end(), b.begin(), b.end()); };
+        append(emit_load_imm64(0, num));
+        append(emit_load_imm64(3, a1));
+        append(emit_load_imm64(1, a2));
+        append(emit_load_imm64(2, a3));
+        prog.push_back(0x2C);
+        prog.push_back(0xFF);
+        ctx.cpu.set_pc(0);
+        for (int steps = 0; steps < 64; steps++) {
+            if (!ctx.cpu.step(prog)) break;
+        }
+    };
+
+    run_syscall(208, 0);
+    uint32_t arr_a = static_cast<uint32_t>(ctx.cpu.get_register_64(Register::RAX));
+    run_syscall(208, 0);
+    uint32_t arr_b = static_cast<uint32_t>(ctx.cpu.get_register_64(Register::RAX));
+    ctx.assert_eq(true, arr_a >= 0x10000 && arr_b >= 0x10000, "both arrays allocated on the heap");
+
+    const uint32_t N = 10000; // 20x past the old ~494 OOM cliff
+    for (uint32_t i = 0; i < N; i++) {
+        run_syscall(210, arr_a, i, i);
+        uint32_t ra = static_cast<uint32_t>(ctx.cpu.get_register_64(Register::RAX) & 0xFFFFFFFFULL);
+        if (ra == 0xFFFFFFFFU) {
+            throw AssertionFailure("interleaved append a[" + std::to_string(i) +
+                                   "] OOM (quadratic heap envelope)");
+        }
+        arr_a = ra ? ra : arr_a;  // adoption contract: R0 = moved address
+        run_syscall(210, arr_b, i, i);
+        uint32_t rb = static_cast<uint32_t>(ctx.cpu.get_register_64(Register::RAX) & 0xFFFFFFFFULL);
+        if (rb == 0xFFFFFFFFU) {
+            throw AssertionFailure("interleaved append b[" + std::to_string(i) +
+                                   "] OOM (quadratic heap envelope)");
+        }
+        arr_b = rb ? rb : arr_b;
+    }
+
+    auto get = [&](uint32_t arr, uint32_t i) {
+        run_syscall(209, arr, i);
+        return static_cast<uint32_t>(ctx.cpu.get_register_64(Register::RAX) & 0xFFFFFFFFULL);
+    };
+    for (uint32_t i = 0; i < N; i += 97) {
+        ctx.assert_eq(i, get(arr_a, i), "a[" + std::to_string(i) + "] survives adoption");
+        ctx.assert_eq(i, get(arr_b, i), "b[" + std::to_string(i) + "] survives adoption");
+    }
+}
+
 TEST_CASE(memory_flag_honored_by_version_info, "config") {
     // --memory parses into Config (SystemInfo::parse_memory_size); the
     // constants feeding --version match the enforced CPU limits.

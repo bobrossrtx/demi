@@ -548,12 +548,36 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
    fully cleared: G1-G9 done.
 8. Post-alpha: §1a DEBUG migration -> §4 stdlib Phase 3 -> §11 demi.toml
 9. v0.1.1-alpha (first patch; work on develop, merge to main + tag):
-   dynamic-array defect (R3), CWD-dependent library resolution (DONE
-   2026-12-19 -- T4, TODO 18), native
-   codegen gaps (HALT exit, .data loading, I/O opcodes), DEBUG 0x42
-   migration, SYS_CREAT + FPU constant loads, DASM Stage 2 + directive
-   parity audit (VM vs native), section-7 P1 coverage push.
-   Detailed plan: ~/Documents/demi/v0.1.1-alpha-roadmap.md (not in repo).
+   dynamic-array defect (R3 -- DONE 2026-12-19, record below),
+   CWD-dependent library resolution (DONE 2026-12-19 -- T4, TODO 18),
+   native codegen gaps (HALT exit, .data loading, I/O opcodes, array
+   growth parity -- native keeps exact-size grow copies, no geometric
+   slack), DEBUG 0x42 migration, SYS_CREAT + FPU constant loads, DASM
+   Stage 2 + directive parity audit (VM vs native), section-7 P1
+   coverage push.
+   Detailed plan: ~/Documents/demi/v0.1.1-alpha-roadmap.md (not in
+   repo; not present on this machine as of 2026-12-19 -- R3 was done
+   repro-first).
+   R3 DONE (2026-12-19, repro-first): VM grow-on-null appends copied
+   the whole array to a fresh bump allocation on every out-of-bounds
+   write and leaked the old block -- ~4N^2 heap bytes, OOM at a[494]
+   interleaved in the 1MB heap (repro syscall_array_growth_interleaved,
+   red at a[494]). Fix: geometric capacity host-side
+   (CPU::array_capacity_, data addr -> reserved slots; the [arr-4]
+   header stays the logical length, so GET/LEN/for-in readers and the
+   native backend's header layout are untouched). Writes inside the
+   reserved slack are in-place with no allocation; growth beyond cap
+   doubles, with an exact-size fallback when the geometric size would
+   not fit, so the old reach is never lost. Interleaved appends now
+   copy O(log n) times per array (~4KB per array at N=600, was OOM at
+   494); the measured envelope moves from ~494 to ~49,100 interleaved
+   entries in the 1MB heap (probe: N=50000 OOMs at b[49118]); the
+   committed test pins N=10000. Native keeps exact-size growth (tracked
+   in the native-gaps item above). Gates: Windows + WSL2 -t 454/454, -at
+   571+17skip/588, zero warnings; regression_demi 38/38 (VM + native),
+   regression_dynamics 8/8. Benchmark kernel comments (alg_matrix,
+   alg_sort_bubble) updated; kernel sizes unchanged (native parity +
+   stamped-results comparability).
    Still out: stdlib Phase 3 (v0.1.2), demi.toml (v0.1.3+), SIMD, REPL.
 
 ---

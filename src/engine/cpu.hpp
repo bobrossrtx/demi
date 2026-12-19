@@ -5,6 +5,7 @@
 #include <string>
 #include <stdexcept>
 #include <unordered_set>
+#include <unordered_map>
 
 #include "../config.hpp"
 #include "../debug/debug_handler.hpp"
@@ -647,6 +648,12 @@ private:
 
     // Heap bump allocator pointer (64-bit; starts after code+stack at 0x10000)
     uint64_t heap_ptr_ = 0x10000;
+    // Reserved slack per grown array (data addr -> capacity in elements),
+    // R3: geometric growth so interleaved grow-on-null appends stop
+    // re-copying on every write. Only arrays that outgrew their initial
+    // allocation get an entry; the header at [arr-4] stays the logical
+    // length, so all other readers are untouched.
+    std::unordered_map<uint32_t, uint32_t> array_capacity_;
 
     // WIDE prefix latch (cleared by the next memory instruction)
     bool wide_pending_ = false;

@@ -1,8 +1,11 @@
 // alg_sort_bubble.dem — bubble sort of 64 elements, 64 reps with a
 // rep-dependent shuffle (inversion count accumulates; every rep sorts
-// cleanly). Arrays stay at 64 entries: the VM's grow-on-null path
-// degrades past ~450 interleaved entries (documented in TODO section 1),
-// so scaling uses repetitions, not array size.
+// cleanly). Arrays stay at 64 entries: sizes were fixed when the VM's
+// grow-on-null path degraded past ~450 interleaved entries (TODO
+// section 1). R3 (2026-12-19, geometric capacity) lifted that on the
+// VM, but sizes stay for native parity (native growth is still
+// exact-size) and comparability with stamped results, so scaling uses
+// repetitions, not array size.
 // category: Demi Sort
 // expect: done
 

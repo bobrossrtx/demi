@@ -273,6 +273,7 @@ void CPU::reset() {
 
     // Reset heap pointer
     heap_ptr_ = 0x10000;
+    array_capacity_.clear();
 }
 
 void CPU::print_state(const std::string& info) const {
@@ -1918,14 +1919,22 @@ void CPU::handle_syscall(bool& running) {
         }
         case Syscall::SYS_ARRAY_SET: {
             // Set element i to val (R3=arr, R1=i, R2=val)
-            // Dynamic growth: writing at or past the end allocates (i+1)
-            // slots, copies the old elements, and returns the new data
-            // address in R0 (codegen writes it back to the variable). This
-            // makes `let a = []; a[0] = v; a[1] = v; ...` behave like appends.
-            // If the array is the last heap allocation it grows IN PLACE and
-            // returns 0 — no address change, no adoption needed (keeps the
-            // native backend, which lacks address writeback, correct too).
-            // In-bounds writes return 0; failures return -1.
+            // Grow-on-null: writing at or past the end behaves like an
+            // append -- `let a = []; a[0] = v; a[1] = v; ...`. In-bounds
+            // writes return 0. Growth extends in place when the array is
+            // the last heap allocation (result 0, no adoption); otherwise
+            // a fresh array is bumped, old elements copied, and the new
+            // data address returned in R0 for the caller to adopt.
+            // R3: growth reserves geometric slack, tracked host-side in
+            // array_capacity_ (data addr -> capacity; [arr-4] stays the
+            // logical length so GET/LEN/for-in readers are untouched).
+            // Interleaved appends to several arrays used to copy on every
+            // write and leak the old block, ~4N^2 heap bytes, OOM near
+            // ~490 interleaved entries in the 1MB heap. With doubling,
+            // each array copies O(log n) times. When the geometric size
+            // would not fit, the code falls back to exact-size growth, so
+            // the old reach is never lost. Native keeps exact-size growth
+            // (native-codegen gap); the 4-byte header layout is shared.
             uint32_t arr = arg1, i = arg2, val = arg3;
             if (arr >= 4 && arr <= memory.size() && i < MAX_GROW_SIZE &&
                 (i + 1) * 4 <= memory.size() - arr) {
@@ -1934,38 +1943,70 @@ void CPU::handle_syscall(bool& running) {
                     uint32_t* data = reinterpret_cast<uint32_t*>(&memory[arr]);
                     data[i] = val;
                     result = 0;
-                } else if (arr + hdr[0] * 4 == heap_ptr_) {
-                    // Last allocation → extend in place
+                } else {
+                    // Grow (append). cap = reserved slots (host-side map;
+                    // fresh arrays have none, so cap == len exactly like
+                    // the old exact-size behavior). The block always
+                    // contains cap slots, so writes inside the slack are
+                    // pure in-place stores regardless of heap position --
+                    // only growth BEYOND cap allocates, doubling then, so
+                    // an array copies O(log n) times total.
                     uint32_t old_len = hdr[0];
-                    uint64_t bytes = static_cast<uint64_t>(i + 1 - old_len) * 4;
-                    if (heap_ptr_ + bytes <= memory.size()) {
+                    uint32_t cap = old_len;
+                    auto cap_it = array_capacity_.find(arr);
+                    if (cap_it != array_capacity_.end()) cap = cap_it->second;
+                    uint32_t* data = reinterpret_cast<uint32_t*>(&memory[arr]);
+                    if (i < cap) {
+                        // Reserved slack absorbs the append in place.
                         hdr[0] = i + 1;
-                        std::memset(&memory[heap_ptr_], 0, bytes);
-                        heap_ptr_ += bytes;
-                        uint32_t* data = reinterpret_cast<uint32_t*>(&memory[arr]);
                         data[i] = val;
                         result = 0;
-                    } else {
-                        result = -1; // OOM
-                    }
-                } else {
-                    // Grow: allocate (i+1) slots, copy old data, append val
-                    uint32_t old_len = hdr[0];
-                    uint64_t bytes = static_cast<uint64_t>(i + 1) * 4 + 4;
-                    uint64_t addr = heap_ptr_;
-                    if (addr + bytes <= memory.size() && addr + bytes > addr) {
-                        heap_ptr_ = addr + bytes;
-                        uint32_t* nh = reinterpret_cast<uint32_t*>(&memory[addr]);
-                        nh[0] = i + 1;
-                        if (old_len > 0) {
-                            std::memmove(&memory[addr + 4], &memory[arr], old_len * 4);
+                    } else if (arr + static_cast<uint64_t>(cap) * 4 == heap_ptr_) {
+                        // Last allocation -> extend in place, keep the
+                        // address (no adoption needed)
+                        uint32_t new_cap = (i + 1 > cap * 2) ? (i + 1) : cap * 2;
+                        uint64_t bytes = static_cast<uint64_t>(new_cap - cap) * 4;
+                        if (heap_ptr_ + bytes > memory.size()) {
+                            new_cap = i + 1;  // geometric slack would not fit
+                            bytes = static_cast<uint64_t>(new_cap - cap) * 4;
                         }
-                        std::memset(&memory[addr + 4 + old_len * 4], 0, (i + 1 - old_len) * 4);
-                        uint32_t* nd = reinterpret_cast<uint32_t*>(&memory[addr + 4]);
-                        nd[i] = val;
-                        result = addr + 4; // caller must adopt the new address
+                        if (heap_ptr_ + bytes <= memory.size()) {
+                            std::memset(&memory[heap_ptr_], 0, bytes);
+                            heap_ptr_ += bytes;
+                            hdr[0] = i + 1;
+                            array_capacity_[arr] = new_cap;
+                            data[i] = val;
+                            result = 0;
+                        } else {
+                            result = -1; // OOM
+                        }
                     } else {
-                        result = -1; // OOM
+                        // Displaced: bump a bigger array, copy, hand the
+                        // new address to the caller
+                        uint32_t new_cap = (i + 1 > cap * 2) ? (i + 1) : cap * 2;
+                        uint64_t bytes = static_cast<uint64_t>(new_cap + 1) * 4;
+                        uint64_t addr = heap_ptr_;
+                        if (addr + bytes > memory.size() || addr + bytes <= addr) {
+                            new_cap = i + 1;  // geometric slack would not fit
+                            bytes = static_cast<uint64_t>(new_cap + 1) * 4;
+                        }
+                        if (addr + bytes <= memory.size() && addr + bytes > addr) {
+                            heap_ptr_ = addr + bytes;
+                            uint32_t* nh = reinterpret_cast<uint32_t*>(&memory[addr]);
+                            nh[0] = i + 1;
+                            if (old_len > 0) {
+                                std::memmove(&memory[addr + 4], &memory[arr], old_len * 4);
+                            }
+                            std::memset(&memory[addr + 4 + old_len * 4], 0,
+                                        static_cast<size_t>(new_cap - old_len) * 4);
+                            data = reinterpret_cast<uint32_t*>(&memory[addr + 4]);
+                            data[i] = val;
+                            result = addr + 4; // caller must adopt the new address
+                            array_capacity_.erase(arr);
+                            array_capacity_[static_cast<uint32_t>(addr + 4)] = new_cap;
+                        } else {
+                            result = -1; // OOM
+                        }
                     }
                 }
             } else {
