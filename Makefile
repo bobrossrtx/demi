@@ -965,6 +965,15 @@ endif
 	@echo "  headers  : $(INCLUDEDIR)/"
 	@echo ""
 	@echo "  Run 'demi -h' for help."
+ifeq ($(PLATFORM),windows)
+	@echo ""
+	@echo "  NOTE: $(BINDIR) is not on your PATH yet. Add it one-time with:"
+	@echo "    [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path','User') + ';$(BINDIR)', 'User')"
+	@echo "  then open a new terminal. (install.ps1 does this automatically.)"
+else
+	@echo ""
+	@echo "  NOTE: if 'demi' is not found, add $(BINDIR) to your PATH."
+endif
 	@echo "  Uninstall with: make uninstall"
 	@echo "═══════════════════════════════════════════"
 
