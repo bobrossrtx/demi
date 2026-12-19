@@ -19,9 +19,18 @@ enum class X86BackendMode {
     X86_64
 };
 
+// Relocatable object container. ELF and COFF share the x86 codegen and the
+// section payloads; only the container bytes differ (IR target stays
+// X86Elf64 — the ISA/ABI, not the container).
+enum class X86ObjectFormat {
+    ELF,
+    COFF,
+};
+
 class X86Backend : public AssemblerBackend {
 public:
-    explicit X86Backend(X86BackendMode mode);
+    explicit X86Backend(X86BackendMode mode,
+                        X86ObjectFormat object_format = X86ObjectFormat::ELF);
 
     IRTarget target() const override;
     BackendArtifact emit(const IRProgram& program) override;
@@ -43,6 +52,7 @@ private:
     bool is_64bit_mode() const;
 
     X86BackendMode mode_;
+    X86ObjectFormat object_format_;
 };
 
 } // namespace Assembler

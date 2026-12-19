@@ -13,6 +13,10 @@
 #include "../language/parser/parser.hpp"
 #include "../language/semantic/semantic.hpp"
 #include "../language/codegen/ir_generator.hpp"
+#include "../assembler/lexer.hpp"
+#include "../assembler/parser.hpp"
+#include "../assembler/lowering.hpp"
+#include "../assembler/x86_backend.hpp"
 #include <demi/engine_c_api.h>
 
 // Example unit tests using the new framework
@@ -5900,6 +5904,235 @@ TEST_CASE(c_api_engine_is_valid, "c_api") {
     demi_engine_destroy(engine);
     ctx.assert_eq(true, demi_engine_is_valid(engine) == false,
                   "destroyed handle is invalid");
+}
+
+// ---- DASM x86 object writers -------------------------------------------
+// The DASM dialect has its own lexer/parser (namespace Assembler, distinct
+// from the Demi language frontend); these helpers drive it for
+// object-writer structural tests.
+
+static std::unique_ptr<Assembler::Program> parse_dasm_source(const std::string& source) {
+    Assembler::Lexer lexer(source);
+    auto tokens = lexer.tokenize();
+    if (lexer.has_errors()) {
+        throw std::runtime_error("DASM lexer errors for test source");
+    }
+    Assembler::Parser parser(tokens);
+    auto program = parser.parse();
+    if (!program || parser.has_errors()) {
+        throw std::runtime_error("DASM parser errors for test source");
+    }
+    return program;
+}
+
+static uint16_t coff_read_u16(const std::vector<uint8_t>& bytes, size_t offset) {
+    if (offset + 2 > bytes.size()) throw std::runtime_error("COFF read out of range");
+    return static_cast<uint16_t>(bytes[offset] | (static_cast<uint16_t>(bytes[offset + 1]) << 8));
+}
+
+static uint32_t coff_read_u32(const std::vector<uint8_t>& bytes, size_t offset) {
+    if (offset + 4 > bytes.size()) throw std::runtime_error("COFF read out of range");
+    return static_cast<uint32_t>(bytes[offset]) |
+           (static_cast<uint32_t>(bytes[offset + 1]) << 8) |
+           (static_cast<uint32_t>(bytes[offset + 2]) << 16) |
+           (static_cast<uint32_t>(bytes[offset + 3]) << 24);
+}
+
+struct CoffSymbolInfo {
+    std::string name;
+    uint32_t value = 0;
+    uint16_t section_number = 0;
+    uint16_t type = 0;
+    uint8_t storage_class = 0;
+    bool has_aux = false;
+    uint32_t record_index = 0;  // position in the symbol table, aux-inclusive
+};
+
+static std::vector<CoffSymbolInfo> read_coff_symbols(const std::vector<uint8_t>& obj) {
+    if (obj.size() < 20) throw std::runtime_error("COFF object too small for header");
+    const uint32_t symbol_table_offset = coff_read_u32(obj, 8);
+    const uint32_t symbol_count = coff_read_u32(obj, 12);
+    const size_t string_table_offset = static_cast<size_t>(symbol_table_offset) + symbol_count * 18;
+    if (string_table_offset + 4 > obj.size()) throw std::runtime_error("COFF string table out of range");
+
+    std::vector<CoffSymbolInfo> symbols;
+    for (uint32_t index = 0; index < symbol_count;) {
+        const size_t at = static_cast<size_t>(symbol_table_offset) + index * 18;
+        if (at + 18 > obj.size()) throw std::runtime_error("COFF symbol record out of range");
+
+        // Name field: short names are NUL-padded inline; long names are 4
+        // zero bytes followed by a binary uint32 string-table offset.
+        std::string name;
+        if (obj[at] == 0 && obj[at + 1] == 0 && obj[at + 2] == 0 && obj[at + 3] == 0) {
+            const uint32_t offset = coff_read_u32(obj, at + 4);
+            size_t p = string_table_offset + offset;
+            while (p < obj.size() && obj[p] != 0) {
+                name.push_back(static_cast<char>(obj[p]));
+                ++p;
+            }
+        } else {
+            for (int k = 0; k < 8 && obj[at + k] != 0; ++k) {
+                name.push_back(static_cast<char>(obj[at + k]));
+            }
+        }
+
+        CoffSymbolInfo info;
+        info.name = name;
+        info.value = coff_read_u32(obj, at + 8);
+        info.section_number = coff_read_u16(obj, at + 12);
+        info.type = coff_read_u16(obj, at + 14);
+        info.storage_class = obj[at + 16];
+        info.has_aux = obj[at + 17] != 0;
+        info.record_index = index;
+        symbols.push_back(info);
+        index += 1 + (info.has_aux ? 1u : 0u);
+    }
+    return symbols;
+}
+
+static const CoffSymbolInfo* find_coff_symbol(const std::vector<CoffSymbolInfo>& symbols,
+                                              const std::string& name) {
+    for (const auto& symbol : symbols) {
+        if (symbol.name == name) return &symbol;
+    }
+    throw std::runtime_error("Missing COFF symbol: " + name);
+}
+
+static size_t find_coff_section_header(const std::vector<uint8_t>& obj, const char* section_name) {
+    const uint16_t section_count = coff_read_u16(obj, 2);
+    const size_t name_len = std::strlen(section_name);
+    for (uint16_t i = 0; i < section_count; ++i) {
+        const size_t at = 20 + static_cast<size_t>(i) * 40;
+        if (at + 40 > obj.size()) throw std::runtime_error("COFF section header out of range");
+        if (std::memcmp(obj.data() + at, section_name, name_len) != 0) continue;
+        if (name_len < 8 && obj[at + name_len] != 0) continue;
+        return at;
+    }
+    throw std::runtime_error("Missing COFF section: " + std::string(section_name));
+}
+
+// COFF64 object writer: structural parity with the ELF64 writer over the
+// same IR. Key COFF-vs-ELF difference under test: COFF carries the
+// relocation addend IN the section bytes (no RELA side table), and GNU ld
+// applies -4 implicitly for REL32 — so the backend's -4 CALL placeholder is
+// re-stamped to addend+4 = 0.
+TEST_CASE(assembler_coff64_object_structure, "assembler") {
+    auto program = parse_dasm_source(
+        ".text\n"
+        "extern external_helper\n"
+        "global _start\n"
+        "_start:\n"
+        "MOV RAX, 1\n"
+        "CALL external_helper\n"
+        "MOV RAX, [data_value_long+8]\n"
+        "RET\n"
+        ".data\n"
+        "global data_value_long\n"
+        "data_value_long: .dq 0x1122334455667788\n");
+    auto lowered = Assembler::lower_program(*program);
+    lowered.target = Assembler::IRTarget::X86Elf64;
+
+    Assembler::X86Backend backend(Assembler::X86BackendMode::X86_64,
+                                  Assembler::X86ObjectFormat::COFF);
+    auto artifact = backend.emit(lowered);
+    if (!artifact.ok()) {
+        std::string msg = "x86-64 backend errors:";
+        for (const auto& error : artifact.errors) msg += "\n  " + error;
+        throw std::runtime_error(msg);
+    }
+
+    const auto& obj = artifact.bytes;
+    ctx.assert_eq(true, coff_read_u16(obj, 0) == 0x8664, "COFF machine 0x8664");
+    ctx.assert_eq(true, coff_read_u16(obj, 2) == 4, "4 COFF sections");
+    ctx.assert_eq(true, coff_read_u16(obj, 16) == 0, "SizeOfOptionalHeader == 0");
+
+    const size_t text_header = find_coff_section_header(obj, ".text");
+    ctx.assert_eq(true, coff_read_u32(obj, text_header + 36) == 0x60500020u,
+                  ".text characteristics 0x60500020");
+    ctx.assert_eq(true, coff_read_u16(obj, text_header + 32) == 2,
+                  "2 .text relocations (CALL + RIP-relative MOV)");
+    const uint32_t text_data_offset = coff_read_u32(obj, text_header + 20);
+    const uint32_t text_reloc_offset = coff_read_u32(obj, text_header + 24);
+
+    const size_t data_header = find_coff_section_header(obj, ".data");
+    ctx.assert_eq(true, coff_read_u32(obj, data_header + 36) == 0xC0400040u,
+                  ".data characteristics 0xC0400040");
+    ctx.assert_eq(true, coff_read_u16(obj, data_header + 32) == 0,
+                  "no .data relocations");
+    const uint32_t data_data_offset = coff_read_u32(obj, data_header + 20);
+    ctx.assert_eq(true, coff_read_u32(obj, data_data_offset) == 0x55667788u &&
+                        coff_read_u32(obj, data_data_offset + 4) == 0x11223344u,
+                  ".dq 0x1122334455667788 payload in .data");
+
+    // Layout: MOV RAX,1 (7B) CALL E8+disp32 (5B) MOV 48 8B 05+disp32 (7B) RET
+    if (obj[text_data_offset + 7] != 0xE8) throw std::runtime_error("Expected CALL (E8) at .text+7");
+    ctx.assert_eq(true, obj[text_data_offset + 8] == 0 && obj[text_data_offset + 9] == 0 &&
+                        obj[text_data_offset + 10] == 0 && obj[text_data_offset + 11] == 0,
+                  "CALL REL32 field stamped with addend+4 = 0");
+    if (obj[text_data_offset + 12] != 0x48 || obj[text_data_offset + 13] != 0x8B ||
+        obj[text_data_offset + 14] != 0x05)
+        throw std::runtime_error("Expected MOV RAX,[mem] (48 8B 05) at .text+12");
+    // [sym+8] RIP-relative: IR addend = 8-4 = 4, field = addend+4 = 8
+    ctx.assert_eq(true, obj[text_data_offset + 15] == 8 && obj[text_data_offset + 16] == 0 &&
+                        obj[text_data_offset + 17] == 0 && obj[text_data_offset + 18] == 0,
+                  "RIP-relative REL32 field stamped with addend+4 = 8");
+    if (obj[text_data_offset + 19] != 0xC3) throw std::runtime_error("Expected RET (C3) at .text+19");
+
+    const auto symbols = read_coff_symbols(obj);
+    const auto* start_sym = find_coff_symbol(symbols, "_start");
+    ctx.assert_eq(true, start_sym->section_number == 1 && start_sym->storage_class == 2,
+                  "global _start: section 1, EXTERNAL");
+    const auto* data_sym = find_coff_symbol(symbols, "data_value_long");
+    ctx.assert_eq(true, data_sym->section_number == 2 && data_sym->storage_class == 2,
+                  "global data_value_long: section 2, EXTERNAL");
+    const auto* ext_sym = find_coff_symbol(symbols, "external_helper");
+    ctx.assert_eq(true, ext_sym->section_number == 0 && ext_sym->storage_class == 2 &&
+                        ext_sym->value == 0,
+                  "undefined external_helper: UNDEF, EXTERNAL, value 0");
+
+    // data_value_long resolved only because the writer used the
+    // 4-zero-bytes + binary-offset long form (a "/NNN" ASCII encoding would
+    // have made find_coff_symbol fail).
+    size_t aux_records = 0;
+    for (const auto& symbol : symbols) {
+        if (symbol.has_aux) ++aux_records;
+    }
+    ctx.assert_eq(true, aux_records == 4, "4 section symbols with aux records");
+
+    ctx.assert_eq(true, coff_read_u32(obj, text_reloc_offset) == 8 &&
+                        coff_read_u32(obj, text_reloc_offset + 4) == ext_sym->record_index &&
+                        coff_read_u16(obj, text_reloc_offset + 8) == 4,
+                  ".text reloc[0]: VA=8 external_helper REL32");
+    ctx.assert_eq(true, coff_read_u32(obj, text_reloc_offset + 10) == 15 &&
+                        coff_read_u32(obj, text_reloc_offset + 14) == data_sym->record_index &&
+                        coff_read_u16(obj, text_reloc_offset + 18) == 4,
+                  ".text reloc[1]: VA=15 data_value_long REL32");
+}
+
+// PcRelative8 (external LOOP target) has no COFF x64 equivalent — the
+// REL32_N variants only adjust addends — so the writer must reject it with
+// an error instead of silently emitting a broken object.
+TEST_CASE(assembler_coff64_rejects_unsupported_relocation, "assembler") {
+    auto program = parse_dasm_source(
+        ".text\n"
+        "extern external_loop_target\n"
+        "_start:\n"
+        "LOOP external_loop_target\n");
+    auto lowered = Assembler::lower_program(*program);
+    lowered.target = Assembler::IRTarget::X86Elf64;
+
+    Assembler::X86Backend backend(Assembler::X86BackendMode::X86_64,
+                                  Assembler::X86ObjectFormat::COFF);
+    auto artifact = backend.emit(lowered);
+    ctx.assert_eq(true, !artifact.ok(), "COFF64 writer must reject PcRelative8");
+    bool reported = false;
+    for (const auto& error : artifact.errors) {
+        if (error.find("Unsupported COFF x64 relocation kind") != std::string::npos) {
+            reported = true;
+            break;
+        }
+    }
+    ctx.assert_eq(true, reported, "expected COFF unsupported-relocation error");
 }
 
 

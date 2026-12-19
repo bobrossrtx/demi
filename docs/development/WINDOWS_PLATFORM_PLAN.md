@@ -91,18 +91,37 @@ but the COFF encoding differs:
 | `IRRelocationKind` | ELF64 | COFF x64 |
 |---|---|---|
 | Absolute64 | R_X86_64_64 | `ADDR64` (type 1) |
-| Absolute32 | R_X86_64_32 | `ADDR32` (type 6) |
-| Absolute32S | R_X86_64_32S | **no direct equivalent** — see below |
-| PcRelative32 | R_X86_64_PC32 | `REL32` (type 20) |
-| PcRelative8/64 | R_X86_64_PC8/… | not expressible (REL32_1.._5 only adjust addends) |
-| SectionRelative | R_X86_64_DTPOFF32-class | `SECREL` (type 11) |
+| Absolute32 | R_X86_64_32 | `ADDR32` (type 2) |
+| Absolute32S | R_X86_64_32S | `ADDR32` (type 2) — see audit below |
+| PcRelative32 | R_X86_64_PC32/PLT32 | `REL32` (type 4) |
+| PcRelative8/64 | R_X86_64_PC8/… | not expressible — writer errors (REL32_1.._5 only adjust addends) |
+| SectionRelative | — | `SECREL` (type 11) |
 
-The Absolute32S gap: COFF x64 has no signed-absolute-32 relocation type. The
-emit sites using `Absolute32S` ("preferred for x86-64", `ir.hpp:34`) must be
-audited during implementation and either switched to `ADDR64` (correct, larger)
-or converted to RIP-relative `REL32` where the encoding allows. This is the
-main correctness risk of the writer and should be covered by byte-level
-structural tests before anything is linked.
+Implementation audits (done, T2):
+
+- **Absolute32S is unreachable.** `adopt_memory_operand`
+  (`x86_backend.cpp:89-90`) computes
+  `(is64 \|\| is_pc_relative) ? PcRelative32 : (is64 ? Absolute32S : Absolute32)`
+  — every `is64` case takes the outer arm, so the inner `Absolute32S` branch is
+  dead. 64-bit `[sym]` is deliberately lowered as RIP-relative with
+  `addend = displacement − 4` (x86_backend.cpp:241/259). The COFF writer maps
+  Absolute32S → ADDR32 defensively; no code change to the lowering (changing
+  it would alter ELF output and is out of T2 scope).
+- **Addend placement.** COFF has no RELA side table — the addend lives in the
+  section bytes at the relocation site. Empirically verified against MinGW
+  `as` (pe-x86-64) and a linked image: GAS writes field 0 for `call foo` and
+  the linked displacement is `target − (site + 4)`, i.e. **GNU ld applies −4
+  implicitly for REL32**. Therefore the writer stamps
+  `field = addend + 4` for REL32 (the IR addend already carries the −4 that
+  ELF RELA stores explicitly: x86_backend.cpp:1444/1450) and
+  `field = addend` for ADDR64/ADDR32/SECREL. Long symbol names use the
+  4-zero-bytes + binary-uint32 string-table-offset form (verified against GAS
+  — not the `/NNN` ASCII form). Section symbols are emitted with format-5 aux
+  records (GAS does the same).
+- The golden `stdlib.asm → COFF` structural test is deferred to T3: the
+  `gcc -shared` link is the strongest structural check, and T2's synthetic
+  unit tests already cover header/sections/symbols/relocs/addend stamping
+  byte-structurally.
 
 Emission checklist for `src/assembler/coff64_writer.{cpp,hpp}`: COFF header
 (machine 0x8664, ≤32k sections), section table with correct characteristics
@@ -169,8 +188,10 @@ entries (Windows platform support) with status markers — append, never rewrite
 
 ## 5. Risks
 
-1. `Absolute32S` → COFF gap (§2): audit before the writer lands; wrong
-   sign-extension semantics silently corrupt addresses.
+1. ~~`Absolute32S` → COFF gap~~ **Resolved (2026-12-18 audit):** Absolute32S is
+   unreachable from the current x64 lowering (see §2); the writer maps it to
+   ADDR32 defensively. The real convention risk was the REL32 implicit −4 in
+   GNU ld — verified empirically and encoded in the writer's field stamping.
 2. Stack alignment across the shim → blob → thunk chain (SSE `movdqa`
    requirements on both sides).
 3. MinGW `-shared` export policy (auto-export vs `.def`).

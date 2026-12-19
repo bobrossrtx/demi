@@ -1,5 +1,6 @@
 #include "x86_backend.hpp"
 
+#include "coff64_writer.hpp"
 #include "elf32_executable.hpp"
 #include "elf64_executable.hpp"
 #include "elf32_writer.hpp"
@@ -360,7 +361,8 @@ EncodedMemoryOperand encode_memory_operand32(
 
 } // namespace
 
-X86Backend::X86Backend(X86BackendMode mode) : mode_(mode) {}
+X86Backend::X86Backend(X86BackendMode mode, X86ObjectFormat object_format)
+    : mode_(mode), object_format_(object_format) {}
 
 IRTarget X86Backend::target() const {
     return mode_ == X86BackendMode::X86_32 ? IRTarget::X86Elf32 : IRTarget::X86Elf64;
@@ -686,6 +688,10 @@ BackendArtifact X86Backend::emit(const IRProgram& program_in) {
                 sym.offset = it->second;
         }
         ELF32ObjectWriter writer;
+        if (object_format_ == X86ObjectFormat::COFF) {
+            artifact.errors.push_back("COFF output requires the x86-64 backend mode");
+            return artifact;
+        }
         artifact.bytes = writer.write_object(adjusted_program, artifact.errors, &text_bytes, &text_relocations);
         return artifact;
     }
@@ -700,6 +706,11 @@ BackendArtifact X86Backend::emit(const IRProgram& program_in) {
         auto it = artifact.symbol_offsets.find(sym.name);
         if (it != artifact.symbol_offsets.end())
             sym.offset = it->second;
+    }
+    if (object_format_ == X86ObjectFormat::COFF) {
+        COFF64ObjectWriter writer;
+        artifact.bytes = writer.write_object(adjusted_program, artifact.errors, &text_bytes, &text_relocations);
+        return artifact;
     }
     ELF64ObjectWriter writer;
     artifact.bytes = writer.write_object(adjusted_program, artifact.errors, &text_bytes, &text_relocations);
