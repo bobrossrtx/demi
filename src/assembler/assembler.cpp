@@ -198,6 +198,12 @@ void AssemblerEngine::init_opcode_table(std::unordered_map<std::string, uint8_t>
     // FPU Operations
     mnemonic_to_opcode["FINIT"] = static_cast<uint8_t>(Opcode::FINIT);
     mnemonic_to_opcode["FLD"] = static_cast<uint8_t>(Opcode::FLD);
+    // Constant loads share FLD's opcode: they lower to the FLD-imm64
+    // encoding (0xA0 0x02 <double bits>). The ISA table has no spare
+    // byte for them (256 entries, no duplicates).
+    mnemonic_to_opcode["FLDZ"] = static_cast<uint8_t>(Opcode::FLD);
+    mnemonic_to_opcode["FLD1"] = static_cast<uint8_t>(Opcode::FLD);
+    mnemonic_to_opcode["FLDPI"] = static_cast<uint8_t>(Opcode::FLD);
     mnemonic_to_opcode["FST"] = static_cast<uint8_t>(Opcode::FST);
     mnemonic_to_opcode["FSTP"] = static_cast<uint8_t>(Opcode::FSTP);
     mnemonic_to_opcode["FADD"] = static_cast<uint8_t>(Opcode::FADD);
@@ -657,9 +663,9 @@ void AssemblerEngine::init_encoder_map(std::unordered_map<std::string, EncoderFu
     encoder_map_["FEXP"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FLN"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FLG2"] = &AssemblerEngine::enc_no_operands;
-    encoder_map_["FLDPI"] = &AssemblerEngine::enc_no_operands;
-    encoder_map_["FLDZ"] = &AssemblerEngine::enc_no_operands;
-    encoder_map_["FLD1"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["FLDPI"] = &AssemblerEngine::enc_fpu_const;
+    encoder_map_["FLDZ"] = &AssemblerEngine::enc_fpu_const;
+    encoder_map_["FLD1"] = &AssemblerEngine::enc_fpu_const;
     encoder_map_["CLI"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["STI"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["IRET"] = &AssemblerEngine::enc_no_operands;
@@ -1644,11 +1650,36 @@ void Assembler::AssemblerEngine::enc_shift(const Instruction& instr, uint8_t opc
     else emit_byte(static_cast<uint8_t>(value));
 }
 
+// FLDZ/FLD1/FLDPI: constant loads lower to the FLD immediate form
+// (0xA0 0x02 <imm64 double bits>), which the VM and the native
+// translator both implement -- the ISA table is full, so these get no
+// dedicated byte.
+void Assembler::AssemblerEngine::enc_fpu_const(const Instruction& instr, uint8_t opcode) {
+    (void)opcode;
+    if (!instr.operands.empty()) {
+        add_error(instr.mnemonic + " takes no operands", instr.line, instr.column);
+        return;
+    }
+    double value = 0.0;
+    if (instr.mnemonic == "FLD1") value = 1.0;
+    else if (instr.mnemonic == "FLDPI") value = 3.14159265358979323846;
+    emit_byte(static_cast<uint8_t>(Opcode::FLD));
+    emit_byte(0x02);
+    uint64_t raw_double = safe_bitcast<uint64_t>(value);
+    for (int i = 0; i < 8; ++i) emit_byte(static_cast<uint8_t>((raw_double >> (8 * i)) & 0xFF));
+}
+
 void Assembler::AssemblerEngine::enc_fpu_ldst(const Instruction& instr, uint8_t opcode) {
     emit_byte(opcode);
     if (instr.operands.size() != 1) { add_error(instr.mnemonic + " requires 1 operand", instr.line, instr.column); return; }
     bool is_symbol; std::string symbol_name;
     if (instr.mnemonic == "FLD") {
+        if (auto f_expr = dynamic_cast<const FloatExpression*>(instr.operands[0].get())) {
+            emit_byte(0x02);
+            uint64_t raw_double = safe_bitcast<uint64_t>(f_expr->value);
+            for (int i = 0; i < 8; ++i) emit_byte(static_cast<uint8_t>((raw_double >> (8 * i)) & 0xFF));
+            return;
+        }
         if (auto imm_expr = dynamic_cast<const ImmediateExpression*>(instr.operands[0].get())) {
             emit_byte(0x02);
             double double_val = static_cast<double>(imm_expr->value);
@@ -1667,6 +1698,12 @@ void Assembler::AssemblerEngine::enc_fpu_arith(const Instruction& instr, uint8_t
     emit_byte(opcode);
     if (instr.operands.size() != 1) { add_error(instr.mnemonic + " requires 1 operand", instr.line, instr.column); return; }
     bool is_symbol; std::string symbol_name;
+    if (auto f_expr = dynamic_cast<const FloatExpression*>(instr.operands[0].get())) {
+        emit_byte(0x02);
+        uint64_t raw_double = safe_bitcast<uint64_t>(f_expr->value);
+        for (int i = 0; i < 8; ++i) emit_byte(static_cast<uint8_t>((raw_double >> (8 * i)) & 0xFF));
+        return;
+    }
     if (auto imm_expr = dynamic_cast<const ImmediateExpression*>(instr.operands[0].get())) {
         emit_byte(0x02);
         double double_val = static_cast<double>(imm_expr->value);
@@ -2200,10 +2237,14 @@ size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemo
     } else if (effective_mnemonic == "LOADR" || effective_mnemonic == "STORER") {
         DEBUG_DETAIL(Logging::DebugCategory::ASM_ENCODING, "[PASS1_SIZE] {} -> 3 bytes (explicit LOADR/STORER)", effective_mnemonic);
         return 3; // opcode + register + register
+    } else if (effective_mnemonic == "FLDZ" || effective_mnemonic == "FLD1" ||
+               effective_mnemonic == "FLDPI") {
+        return 10; // FLD-imm64 lowering: opcode + operand kind + 8-byte double
     } else if (effective_mnemonic == "FLD" || effective_mnemonic == "FADD" ||
                effective_mnemonic == "FSUB" || effective_mnemonic == "FMUL" ||
                effective_mnemonic == "FDIV") {
-        if (!operands.empty() && dynamic_cast<const ImmediateExpression*>(operands[0].get()) != nullptr) {
+        if (!operands.empty() && (dynamic_cast<const ImmediateExpression*>(operands[0].get()) != nullptr ||
+                                  dynamic_cast<const FloatExpression*>(operands[0].get()) != nullptr)) {
             return 10; // opcode + operand kind + 8-byte immediate double
         }
         return 6; // opcode + operand kind + 4-byte VM address

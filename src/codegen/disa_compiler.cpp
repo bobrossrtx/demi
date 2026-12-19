@@ -350,10 +350,16 @@ void DISAToX86Compiler::translate_instruction(Opcode opcode, const uint8_t* oper
 
         // Load/Store extended
         case Opcode::LOADEX:
-            translate_load(operands[0], 0, 0);
+            // LOADEX reg, imm64-addr: the VM handler loads 8 bytes
+            // (loadex.cpp), so force the wide form. The VM image the
+            // prologue mmaps is 1 MiB, keeping every valid address in
+            // disp32 range.
+            translate_load(operands[0], 0,
+                           operands ? static_cast<int32_t>(read_imm64_ptr(operands + 1)) : 0, true);
             break;
         case Opcode::STOREX:
-            translate_store(0, 0, operands[0]);
+            // STOREX reg, imm64-addr: 8-byte store (storex.cpp).
+            translate_store_imm(operands[0], operands + 1, true);
             break;
 
         // I/O operations
@@ -1022,6 +1028,31 @@ void DISAToX86Compiler::emit_x87_mem_op(uint8_t opcode, uint8_t reg_opcode) {
     encoder.emit_raw_byte(static_cast<uint8_t>((reg_opcode & 0x7) << 3));
 }
 
+// Truncation bracket for FIST/FISTP: FSTCW the guest's control word to
+// [rsp], park a copy with RC=10b (truncate) at [rsp+2], activate it,
+// and (exit) restore the original. [rsp]+8 slot; SIB addressing keeps
+// the bytes REX-free, so 32- and 64-bit modes share the encoding.
+void DISAToX86Compiler::emit_x87_truncation_enter() {
+    encoder.emit_sub_reg_imm32(X86Register::RSP, 8);
+    encoder.emit_raw_byte(0xD9); encoder.emit_raw_byte(0x3C);
+    encoder.emit_raw_byte(0x24);                          // FSTCW [rsp] (D9 /7)
+    encoder.emit_raw_byte(0x66); encoder.emit_raw_byte(0x8B);
+    encoder.emit_raw_byte(0x04); encoder.emit_raw_byte(0x24);  // mov ax, [rsp]
+    encoder.emit_raw_byte(0x66); encoder.emit_raw_byte(0x0D);
+    encoder.emit_raw_byte(0x00); encoder.emit_raw_byte(0x0C);  // or ax, 0x0C00
+    encoder.emit_raw_byte(0x66); encoder.emit_raw_byte(0x89);
+    encoder.emit_raw_byte(0x44); encoder.emit_raw_byte(0x24);
+    encoder.emit_raw_byte(0x02);                          // mov [rsp+2], ax
+    encoder.emit_raw_byte(0xD9); encoder.emit_raw_byte(0x6C);
+    encoder.emit_raw_byte(0x24); encoder.emit_raw_byte(0x02);  // FLDCW [rsp+2]
+}
+
+void DISAToX86Compiler::emit_x87_truncation_exit() {
+    encoder.emit_raw_byte(0xD9); encoder.emit_raw_byte(0x2C);
+    encoder.emit_raw_byte(0x24);                          // FLDCW [rsp]
+    encoder.emit_add_reg_imm32(X86Register::RSP, 8);
+}
+
 void DISAToX86Compiler::emit_vmaddr_in_rax(uint32_t vm_addr) {
     encoder.emit_mov_reg_imm32(X86Register::RAX, static_cast<int32_t>(vm_addr));
     encoder.emit_add_reg_reg(X86Register::RAX, X86Register::RSI);
@@ -1120,8 +1151,17 @@ void DISAToX86Compiler::translate_fist(const uint8_t* operands, bool pop_after_s
 
     uint8_t operand_type = operands ? operands[0] : 0xFF;
     if (operand_type == 0x01) {
+        // The VM converts with static_cast (C truncation semantics); the
+        // x87 control word defaults to round-to-nearest, so a bare FISTP
+        // diverges on every .5 fraction. Switch RC to truncate around the
+        // store, then restore whatever the guest had programmed (FLDCW
+        // may have set a custom word). The assembler only emits the
+        // int32 form (0x01); the VM's int16/int64 forms (0x02/0x03) are
+        // bytecode-only and stay unsupported here.
+        emit_x87_truncation_enter();
         emit_vmaddr_in_rax(read_imm32(operands + 1));
         emit_x87_mem_op(0xDB, pop_after_store ? 3 : 2);  // FIST/FISTP m32int
+        emit_x87_truncation_exit();
     } else {
         emit_runtime_fallback("unsupported_fist_operand");
         return;
@@ -1757,8 +1797,8 @@ void DISAToX86Compiler::translate_shr(uint8_t dst_reg, uint8_t amount) {
 // compiles to plain 32-bit mov loads/stores — the whole point of the prefix.
 // The latch self-clears after one memory instruction, matching the VM.
 
-void DISAToX86Compiler::translate_load(uint8_t dst_reg, uint8_t addr_reg, int32_t offset) {
-    bool wide = wide_pending_;
+void DISAToX86Compiler::translate_load(uint8_t dst_reg, uint8_t addr_reg, int32_t offset, bool force_wide) {
+    bool wide = force_wide || wide_pending_;
     wide_pending_ = false;
     X86Register dst = get_writable_physical(dst_reg);
     if (addr_reg == 0) {
@@ -1778,17 +1818,17 @@ void DISAToX86Compiler::translate_load(uint8_t dst_reg, uint8_t addr_reg, int32_
     }
 }
 
-void DISAToX86Compiler::translate_store_imm(uint8_t src_reg, const uint8_t* operands) {
+void DISAToX86Compiler::translate_store_imm(uint8_t src_reg, const uint8_t* operands, bool force_wide) {
     // STORE src, imm_addr — store to VM address (direct)
-    bool wide = wide_pending_;
+    bool wide = force_wide || wide_pending_;
     wide_pending_ = false;
     X86Register src = get_loaded_physical(src_reg);
     uint32_t vm_addr = read_imm32(operands);
     // RSI + vm_addr = real address
     if (wide) {
-        encoder.emit_mov_mem32_reg(X86Register::RSI, static_cast<int32_t>(vm_addr), src);
+        encoder.emit_mov_mem_reg(X86Register::RSI, static_cast<int32_t>(vm_addr), src);
     } else {
-        encoder.emit_mov_mem8_reg8(X86Register::RSI, static_cast<int32_t>(vm_addr), src);
+        encoder.emit_mov_mem32_reg(X86Register::RSI, static_cast<int32_t>(vm_addr), src);
     }
 }
 

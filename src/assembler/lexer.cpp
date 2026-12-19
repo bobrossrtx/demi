@@ -693,6 +693,22 @@ Token Lexer::parse_number() {
         advance();
     }
     
+    // Decimal fraction: base-10 digits followed by '.' + digit (e.g. 3.5).
+    // A leading-dot form (.5) stays a directive token -- '.' belongs to
+    // directives unambiguously -- and "3." (dot, no digit) keeps lexing
+    // as the integer 3 plus a directive, as before.
+    if (base == 10 && current_char() == '.' && pos + 1 < source.length() && is_digit(peek_char())) {
+        text += current_char();
+        advance(); // '.'
+        while (pos < source.length() && is_digit(current_char())) {
+            text += current_char();
+            advance();
+        }
+        Token token(TokenType::NUMBER, text, start_line, start_column);
+        token.value = std::stod(text);
+        return token;
+    }
+
     Token token(TokenType::NUMBER, text, start_line, start_column);
     token.value = value;
     return token;

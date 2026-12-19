@@ -132,8 +132,8 @@ public:
     void translate_exception_family();
 
     // Memory operations
-    void translate_load(uint8_t dst_reg, uint8_t addr_reg, int32_t offset);
-    void translate_store_imm(uint8_t src_reg, const uint8_t* operands);
+    void translate_load(uint8_t dst_reg, uint8_t addr_reg, int32_t offset, bool force_wide = false);
+    void translate_store_imm(uint8_t src_reg, const uint8_t* operands, bool force_wide = false);
     void translate_store(uint8_t addr_reg, int32_t offset, uint8_t src_reg);
     void translate_loadr(uint8_t dst_reg, uint8_t addr_reg);
     void translate_storer(uint8_t addr_reg, uint8_t src_reg);
@@ -340,6 +340,8 @@ public:
     void begin_fpu_sequence();
     void finish_fpu_sequence();
     void emit_x87_mem_op(uint8_t opcode, uint8_t reg_opcode);
+    void emit_x87_truncation_enter();
+    void emit_x87_truncation_exit();
     void emit_vmaddr_in_rax(uint32_t vm_addr);
     void emit_fpu_immediate_double(uint64_t raw_double, uint8_t opcode, uint8_t reg_opcode);
     void emit_fpu_immediate_int32(int32_t value, uint8_t opcode, uint8_t reg_opcode);

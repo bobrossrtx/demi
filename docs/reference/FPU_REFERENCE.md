@@ -24,10 +24,12 @@ The FPU uses a stack-based register architecture:
 ## Instruction Set
 
 The assembler exposes each FPU mnemonic with a single operand that is either
-an integer immediate (assembled as a double immediate load) or a
-label/address (assembled as a memory operand). No-operand stack forms such as
-`FSQRT` are also accepted. The examples below use the assembler-level syntax;
-the underlying opcode format bytes are documented after each section.
+an integer immediate, a decimal float literal (e.g. `3.5`, assembled as a
+double immediate load), or a label/address (assembled as a memory operand).
+No-operand stack forms such as `FSQRT` are also accepted. A leading-dot form
+(`.5`) is not a literal — a `.` starts a directive. The examples below use the
+assembler-level syntax; the underlying opcode format bytes are documented
+after each section.
 
 ### Arithmetic Operations
 
@@ -185,16 +187,25 @@ FLD <source>        ; Push source onto FPU stack
 **Operand Types** (format byte chosen by the assembler):
 
 - **Immediate**: `FLD 21` — assembles format `0x02` (64-bit double immediate)
+- **Float literal**: `FLD 3.5` — assembles format `0x02` with the literal's
+  IEEE-754 double bits (no truncation to integer)
 - **Memory**: `FLD addr` — assembles format `0x01` (64-bit double from memory)
 
 The VM also implements format `0x00` (32-bit float from memory) and `0x03`
 (copy ST(i)); these are reachable from hand-encoded bytecode and the native
 compiler but the assembler does not emit them.
 
+**Constant mnemonics**: `FLDZ`, `FLD1`, and `FLDPI` push 0.0, 1.0, and π.
+The ISA table has no spare opcode byte (256 entries, no duplicates), so they
+lower to the FLD immediate form — `0xA0 0x02` followed by the constant's
+double bits — and execute through the same VM and native paths as `FLD <imm>`.
+
 **Examples**:
 
 ```assembly
 FLD 21              ; Load immediate 21.0
+FLD 3.5             ; Load immediate 3.5 (float literal)
+FLDPI               ; Load pi (lowers to FLD imm)
 FLD stored_double   ; Load 64-bit double from memory
 ```
 
@@ -252,6 +263,11 @@ FIST <dest>         ; Convert ST(0) to integer and store
 ```assembly
 FIST int_out        ; Round to integer and store to memory
 ```
+
+Conversion truncates toward zero (C-cast semantics): `2.5` stores as `2`,
+`-2.5` as `-2`. The native compiler matches this by switching the x87
+rounding control to truncate around the `FIST/FISTP` and restoring the
+guest's control word afterwards (x87 would otherwise round to nearest).
 
 #### FISTP - Integer Store and Pop
 

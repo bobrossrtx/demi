@@ -204,6 +204,7 @@ private:
     void enc_shift(const Instruction& instr, uint8_t opcode);
     void enc_fpu_ldst(const Instruction& instr, uint8_t opcode);
     void enc_fpu_arith(const Instruction& instr, uint8_t opcode);
+    void enc_fpu_const(const Instruction& instr, uint8_t opcode);
     void enc_fild(const Instruction& instr, uint8_t opcode);
     void enc_fist(const Instruction& instr, uint8_t opcode);
     void enc_fpu_ctrl(const Instruction& instr, uint8_t opcode);

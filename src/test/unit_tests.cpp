@@ -6493,6 +6493,58 @@ TEST_CASE(assembler_demi_assembler_object_format_switch, "assembler") {
                   "ELF default format yields ELF magic");
 }
 
+// FPU constant loads: float literals lex into FloatExpression and lower
+// to the FLD-imm64 form; FLDZ/FLD1/FLDPI lower to the same encoding with
+// the constant's double bits (the ISA table is full at 256 entries, so
+// they get no dedicated byte).
+TEST_CASE(assembler_fpu_constant_loads, "assembler") {
+    auto find_bytes = [](const std::vector<uint8_t>& hay, const std::vector<uint8_t>& needle) {
+        for (size_t i = 0; i + needle.size() <= hay.size(); i++) {
+            if (std::memcmp(hay.data() + i, needle.data(), needle.size()) == 0) return true;
+        }
+        return false;
+    };
+    auto assemble_or_throw = [](const std::string& source) {
+        Assembler::DemiAssembler a;
+        auto bytes = a.assemble_string(source);
+        if (a.has_errors()) {
+            std::string msg = "assemble failed:";
+            for (const auto& error : a.get_errors()) msg += "\n  " + error;
+            throw std::runtime_error(msg);
+        }
+        return bytes;
+    };
+
+    auto bytes = assemble_or_throw(
+        ".text\n"
+        "_start:\n"
+        "FLD 3.5\n"
+        "FLDZ\n"
+        "FLD1\n"
+        "FLDPI\n"
+        "FADD 2.5\n"
+        "HALT\n");
+
+    // 3.5 = 0x400C000000000000, 2.5 = 0x4004000000000000,
+    // 1.0 = 0x3FF0000000000000, pi = 0x400921FB54442D18 (LE bytes below).
+    ctx.assert_eq(true, find_bytes(bytes, {0xA0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x40}),
+                  "FLD 3.5 encodes the FLD-imm64 double form");
+    ctx.assert_eq(true, find_bytes(bytes, {0xA0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}),
+                  "FLDZ lowers to FLD-imm 0.0");
+    ctx.assert_eq(true, find_bytes(bytes, {0xA0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF0, 0x3F}),
+                  "FLD1 lowers to FLD-imm 1.0");
+    ctx.assert_eq(true, find_bytes(bytes, {0xA0, 0x02, 0x18, 0x2D, 0x44, 0x54, 0xFB, 0x21, 0x09, 0x40}),
+                  "FLDPI lowers to FLD-imm pi");
+    ctx.assert_eq(true, find_bytes(bytes, {0xA6, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x40}),
+                  "FADD 2.5 encodes the FADD-imm64 double form");
+
+    // Float literals outside FPU immediate operands are rejected, not
+    // silently evaluated as an integer address.
+    Assembler::DemiAssembler bad;
+    bad.assemble_string(".text\n_start:\nMOV RAX, 3.5\nHALT\n");
+    ctx.assert_eq(true, bad.has_errors(), "float literal outside FPU operand is an error");
+}
+
 // T5: end-to-end stdlib regression. A stdlib-using .dem source goes through
 // the full frontend, then runs on the VM with EXTCALL into the real loaded
 // stdlib artifact (.dll on Windows, .so on Linux) and the ABI-block stdout

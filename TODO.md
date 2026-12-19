@@ -562,7 +562,8 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
    dynamic-array defect (R3 -- DONE 2026-12-19, record below),
    CWD-dependent library resolution (DONE 2026-12-19 -- T4, TODO 18),
    native codegen gaps (DONE 2026-12-19 -- records below), DEBUG 0x42
-   migration, SYS_CREAT (DONE 2026-12-19, §5) + FPU constant loads, DASM
+   migration, SYS_CREAT (DONE 2026-12-19, §5), FPU constant loads
+   (DONE 2026-12-19, record below), DASM
    Stage 2 + directive parity audit (VM vs native), section-7 P1
    coverage push.
    Detailed plan: ~/Documents/demi/v0.1.1-alpha-roadmap.md (not in
@@ -627,6 +628,45 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
      455/455, -at 571+17skip/588, zero warnings; regression_demi 38/38,
      regression_dynamics 8/8, regression_x64 51+3skip.
    Still out: stdlib Phase 3 (v0.1.2), demi.toml (v0.1.3+), SIMD, REPL.
+   FPU constant loads DONE (2026-12-19, probe-first): FLDZ/FLD1/FLDPI
+   failed with "Unknown instruction" (lexer + encoder plumbing existed
+   since the scaffold, but mnemonic_to_opcode had no entries) and
+   FLD 3.5 failed with "Unknown directive: .5" (the lexer stopped
+   numbers at '.'). The ISA table is full (256 entries, no duplicate
+   bytes), so the constants lower to the FLD-imm64 encoding (0xA0 0x02
+   + IEEE-754 double) that the VM and native translator already
+   implement -- no new opcodes, census unchanged. Fixes: (a) lexer
+   parse_number consumes a base-10 fraction (digit+'.'+digit; a
+   leading-dot .5 stays a directive token; "3." unchanged); (b)
+   FLDZ/FLD1/FLDPI registered in mnemonic_to_opcode (FLD's opcode) +
+   a new enc_fpu_const encoder + pass-1 size 10 (labels desync
+   otherwise); (c) enc_fpu_ldst/enc_fpu_arith accept FloatExpression
+   operands (ImmediateExpression would truncate the fraction).
+   Found while probing (fixed in the same change):
+   - FISTP truncation parity: the VM converts with static_cast
+     (truncate toward zero), the native x87 path kept the default
+     round-to-nearest control word (probe: pi*1e6 stored 3141593
+     natively vs 3141592 on the VM). Fixed: the native FIST/FISTP
+     bracket now saves the guest control word, sets RC=truncate
+     (or 0x0C00), stores, and restores; a first draft had the FSTCW
+     ModRM wrong (D9 /3 = FSTP m32 instead of /7) and SIGFPE'd --
+     unmasked exceptions from loading half a float as a control word.
+   - LOADEX/STOREX native: translate_load/store_imm ignored the
+     imm64 address operand entirely (LOADEX loaded one byte from
+     [rsi+0], probe ldprobe) -- LOAD <r64>,label is rewritten to
+     LOADEX by the assembler, so every label load/store through a
+     64-bit register was broken natively (fpu_showcase's LOAD-based
+     checks silently failed; its regression grep only covered a
+     pre-LOAD step). Fixed: both cases now read the address and use
+     the REX.W (64-bit) load/store forms.
+   Tests: assembler_fpu_constant_loads (unit, 457 total; byte-exact
+   FLDZ/FLD1/FLDPI/FLD 3.5/FADD 2.5 encodings + float-literal
+   rejection outside FPU operands), examples/x64/fpu/constants.asm
+   (float literals, truncation at .5, FLDPI roundtrip, FLDZ/FLD1;
+   regression_x64.sh entry, VM + native identical output). Gates:
+   Windows + WSL2 -t 457/457, -at 571+17skip/588, zero warnings;
+   regression_demi 38/38, regression_dynamics 8/8, regression_x64
+   53+3skip.
 
 ---
 

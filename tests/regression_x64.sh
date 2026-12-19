@@ -76,6 +76,9 @@ TESTS=(
 
   # io/ — native/VM I/O parity
   "io/unattached_ports||IO-PARITY 0|AO"
+
+  # fpu/ — constant loads + FISTP truncation parity
+  "fpu/constants||FPU constants: all verified ops passed|AO"
 )
 
 run_test() {
