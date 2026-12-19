@@ -6135,4 +6135,29 @@ TEST_CASE(assembler_coff64_rejects_unsupported_relocation, "assembler") {
     ctx.assert_eq(true, reported, "expected COFF unsupported-relocation error");
 }
 
+// The ELF32 writer implements text relocations only; a .dq with a symbol
+// operand used to crash on an unguarded variant access instead of
+// reporting the limitation.
+TEST_CASE(assembler_elf32_rejects_dq_symbol_operand, "assembler") {
+    auto program = parse_dasm_source(
+        ".data\n"
+        "extern other_symbol\n"
+        "other_ref: .dq other_symbol\n");
+    auto lowered = Assembler::lower_program(*program);
+    lowered.target = Assembler::IRTarget::X86Elf32;
+
+    Assembler::X86Backend backend(Assembler::X86BackendMode::X86_32);
+    auto artifact = backend.emit(lowered);
+    ctx.assert_eq(true, !artifact.ok(),
+                  "ELF32 writer must reject .dq with a symbol operand");
+    bool reported = false;
+    for (const auto& error : artifact.errors) {
+        if (error.find(".dq with symbol operands") != std::string::npos) {
+            reported = true;
+            break;
+        }
+    }
+    ctx.assert_eq(true, reported, "expected ELF32 .dq-symbol rejection error");
+}
+
 

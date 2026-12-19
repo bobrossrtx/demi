@@ -192,6 +192,22 @@ std::vector<uint8_t> ELF32ObjectWriter::write_object(
         return {};
     }
 
+    // .dq with a symbol operand needs a data-section relocation; this
+    // writer implements text relocations only, so reject it outright
+    // rather than emitting a silently-unresolved zero (or crashing on
+    // the variant access, as the unguarded get used to).
+    for (const auto& record : program.data_records) {
+        if (record.directive != ".dq") {
+            continue;
+        }
+        for (const auto& value : record.values) {
+            if (value.kind == IROperandKind::Symbol) {
+                errors.push_back("ELF32 object writer does not support .dq with symbol operands (data relocations are not implemented)");
+                return {};
+            }
+        }
+    }
+
     struct SectionDef {
         std::string name;
         uint32_t name_offset = 0;

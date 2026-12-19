@@ -101,7 +101,7 @@ Run it in the VM with `-A` or compile it natively with `-o`. `sys.*` and `array.
 - **Native codegen**: bytecode to standalone x86-64 ELF with the stdlib linked in directly
 - **Standard library**: 8 namespaces (io, fs, math, memory, text, net, crypto, gfx), written in Demi's own assembly
 - **Embedding C API**: versioned, opaque-handle API over the engine ([docs](docs/usage/EMBEDDING_API.md), 7 examples in `examples/embedding/`)
-- **Test + benchmark harness**: 450 unit tests, 588 assembly tests, 132 asm benchmarks, 24 Demi kernel benchmarks
+- **Test + benchmark harness**: 451 unit tests, 588 assembly tests, 132 asm benchmarks, 24 Demi kernel benchmarks
 
 ## Documentation
 
@@ -122,7 +122,7 @@ Run it in the VM with `-A` or compile it natively with `-o`. `sys.*` and `array.
 | | |
 |---|---|
 | **Opcodes** | 222/256 dispatchable - the 34 remaining are the AVX-packed and MMX families plus ENTER/REP/MODEFLAG ([details](docs/reference/OPCODE_STATUS.md)) |
-| **Tests** | 450 unit + 588 assembly, 0 failing (17 skip without `--sandbox`) |
+| **Tests** | 451 unit + 588 assembly, 0 failing (17 skip without `--sandbox`) |
 | **Platform** | Linux/x86-64 primary, CI-verified; Windows x86-64 supported via MSYS2/MinGW-w64 (VM, assembler, language frontend, unit/assembly tests, native ELF cross-compilation) |
 | **Linux-only surfaces** | VM-mode stdlib loading (`libdemi_stdlib.so`), the shared stdlib build (`make stdlib`), the gfx/X11 device, `tests/regression_*.sh`, `install.sh` |
 | **Known gaps** | try/catch is VM-only (native compiles it to a graceful trap); debug directives misfire in VM mode pending an opcode migration; no JIT or custom linker yet ([roadmap](roadmap.md)) |
