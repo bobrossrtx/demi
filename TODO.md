@@ -648,6 +648,10 @@ Version scoping (v0.1.x vs later) is a maintainer call.
       name (CON), uncreatable by stock Win32 git, so every fresh Windows
       clone/runner was broken. Renamed to console.asm (9480774); all other
       suites (C/C++ CI, Test Suite, flawfinder) green on 4b08fd6.
+      UPDATE 2026-12-19: re-run green -- all four workflows pass on eb1f06e,
+      including the first successful Windows Tests run (MSYS2 UCRT64 build
+      + 451 unit + 571+17skip/588 assembly on the GitHub runner). Slice 1
+      CI loop closed.
 - [ ] 🟠 **Slice 2: VM-mode stdlib on Windows** -- ABI fixes (B1/B2: the
       call_extern_shim MS-callee-saved hazard, SysV-entry thunks for the
       ABI block) MUST land before any .dll; then COFF64 object writer,
