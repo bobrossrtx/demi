@@ -13,6 +13,8 @@
 #include "../language/parser/parser.hpp"
 #include "../language/semantic/semantic.hpp"
 #include "../language/codegen/ir_generator.hpp"
+#include "../language/codegen/library_manager.hpp"
+#include "../language/codegen/stdlib_loader.hpp"
 #include "../assembler/lexer.hpp"
 #include "../assembler/parser.hpp"
 #include "../assembler/lowering.hpp"
@@ -6207,6 +6209,93 @@ TEST_CASE(assembler_demi_assembler_object_format_switch, "assembler") {
                         elf_bytes[0] == 0x7F && elf_bytes[1] == 'E' &&
                         elf_bytes[2] == 'L' && elf_bytes[3] == 'F',
                   "ELF default format yields ELF magic");
+}
+
+// T5: end-to-end stdlib regression. A stdlib-using .dem source goes through
+// the full frontend, then runs on the VM with EXTCALL into the real loaded
+// stdlib artifact (.dll on Windows, .so on Linux) and the ABI-block stdout
+// emitter. Skips when the artifact is not built (`make stdlib`) — CI builds
+// it on both runners, so the skip never masks a regression there.
+TEST_CASE(language_stdlib_vm_end_to_end, "language") {
+    using namespace DemiLanguage;
+    // examples/demi/fib.dem inline (hermetic: no file or CWD dependency).
+    // Exercises recursion, the console namespace, and both print paths.
+    const std::string source =
+        "#include Console = <stdlib.io>;\n"
+        "fn fib(n: i32) -> i32 {\n"
+        "    if n <= 1 { return n; }\n"
+        "    return fib(n - 1) + fib(n - 2);\n"
+        "}\n"
+        "pub fn main() -> i32 {\n"
+        "    let mut n = 0;\n"
+        "    while n <= 10 {\n"
+        "        Console.print_int(fib(n));\n"
+        "        Console.print_i32(32);\n"   // space
+        "        n = n + 1;\n"
+        "    }\n"
+        "    Console.print_i32(10);\n"       // newline
+        "    return 0;\n"
+        "}\n";
+
+    // A fixed, valid source must compile: frontend errors are regressions,
+    // not skips. Only the artifact load below is skippable.
+    Lexer lexer(source);
+    auto tokens = lexer.tokenize();
+    if (lexer.has_errors()) {
+        throw AssertionFailure("lex: " + lexer.get_errors().front());
+    }
+    Parser parser(std::move(tokens));
+    parser.set_library_resolver([](const std::string& library,
+                                   const std::string& module_path,
+                                   std::string* version) -> std::string {
+        return resolve_library_module(library, module_path, version);
+    });
+    auto mod = parser.parse();
+    if (parser.has_errors()) {
+        throw AssertionFailure("parse: " + parser.get_errors().front());
+    }
+    SemanticAnalyzer sema;
+    sema.analyze(*mod);
+    if (sema.has_errors()) {
+        throw AssertionFailure("semantic: " + sema.get_errors().front().message);
+    }
+    IRGenerator codegen;
+    codegen.set_native_target(false);
+    auto result = codegen.generate(*mod);
+    if (!codegen.get_errors().empty()) {
+        throw AssertionFailure("codegen: " + codegen.get_errors().front());
+    }
+
+    // The gate: without the built artifact the EXTCALL surface does not
+    // exist, and everything after this point would test nothing.
+    std::string load_error;
+    auto fns = load_library_symbols(result.extern_symbols,
+                                    result.extern_libraries, &load_error);
+    if (!fns) {
+        ctx.skip(load_error.empty() ? "stdlib artifact not built (make stdlib)"
+                                    : load_error);
+    }
+
+    // Same setup as the Demi benchmark executor: fresh CPU + devices, then
+    // the extern table and the ABI block whose [0] routes stdio to std::cout.
+    CPU cpu(Config::memory_size);
+    cpu.reset();
+    cpu.set_allow_ioctl(Config::allow_ioctl);
+    cpu.set_allow_exec(Config::allow_exec);
+    initialize_devices(&cpu);
+    cpu.set_extern_symbols(std::move(*fns));
+    cpu.set_abi_block(stdlib_abi_block());
+
+    // Capture the program's output (the harness has its own cout redirect
+    // installed; save/restore around ours).
+    std::ostringstream captured;
+    std::streambuf* saved_buf = std::cout.rdbuf();
+    std::cout.rdbuf(captured.rdbuf());
+    cpu.execute(result.bytecode, 0, static_cast<size_t>(Config::max_steps));
+    std::cout.rdbuf(saved_buf);
+
+    ctx.assert_eq(std::string("0 1 1 2 3 5 8 13 21 34 55 \n"), captured.str(),
+                  "fib output through the stdlib EXTCALL surface");
 }
 
 

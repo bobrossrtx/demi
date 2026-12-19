@@ -548,7 +548,8 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
    fully cleared: G1-G9 done.
 8. Post-alpha: §1a DEBUG migration -> §4 stdlib Phase 3 -> §11 demi.toml
 9. v0.1.1-alpha (first patch; work on develop, merge to main + tag):
-   dynamic-array defect (R3), CWD-dependent library resolution, native
+   dynamic-array defect (R3), CWD-dependent library resolution (DONE
+   2026-12-19 -- T4, TODO 18), native
    codegen gaps (HALT exit, .data loading, I/O opcodes), DEBUG 0x42
    migration, SYS_CREAT + FPU constant loads, DASM Stage 2 + directive
    parity audit (VM vs native), section-7 P1 coverage push.
@@ -652,7 +653,7 @@ Version scoping (v0.1.x vs later) is a maintainer call.
       including the first successful Windows Tests run (MSYS2 UCRT64 build
       + 451 unit + 571+17skip/588 assembly on the GitHub runner). Slice 1
       CI loop closed.
-- [ ] 🟠 **Slice 2: VM-mode stdlib on Windows** -- ABI fixes (B1/B2: the
+- [x] ✅ **Slice 2: VM-mode stdlib on Windows** -- DONE 2026-12-19 -- ABI fixes (B1/B2: the
       call_extern_shim MS-callee-saved hazard, SysV-entry thunks for the
       ABI block) MUST land before any .dll; then COFF64 object writer,
       make stdlib -> .dll, library resolution portability (.dll/.so,
@@ -686,8 +687,16 @@ Version scoping (v0.1.x vs later) is a maintainer call.
       so E501 failures exited 0 — had_failure_ now set (exit 1).
       Gates: Windows + WSL2 -t 452/452, -at 571+17skip/588, zero
       warnings (WSL forced rebuild), Linux .so and install paths
-      unchanged. Remaining in slice 2: T5 formalized (fib.dem runs
-      both VM and native from the installed tree — informally done).
+      unchanged. T5 DONE (this update): gated end-to-end regression
+      language_stdlib_vm_end_to_end — inline fib.dem through the full
+      frontend, VM run with EXTCALL into the loaded artifact, exact
+      output asserted (0 1 1 2 3 5 8 13 21 34 55). New unit-side skip
+      facility (TestContext::skip / TestSkip; "⊘ N test(s) skipped:"
+      summary line mirroring the assembly suite, skips never failures);
+      both workflows' unit parsing subtracts skips; windows.yml now
+      builds the stdlib so the test runs for real on the Windows runner.
+      Verified: 453/453 on Windows (DLL) + WSL (.so), 571+17skip/588
+      unchanged, skip path exit 0. Slice 2 complete.
 - [ ] 🔵 **Slice 3: native Windows executable output (PE)** -- route A
       (COFF .obj + MinGW link + MS stub C file) recommended first;
       self-contained PE emitter (route B) only if standalone-ness is

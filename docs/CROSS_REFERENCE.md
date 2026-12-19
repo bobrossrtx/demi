@@ -28,6 +28,7 @@ This document tracks the relationship between documentation and the codebase, en
 | `docs/usage/FEATURES.md`                            | Memory limits      | `src/config.hpp`                         | ✅ Verified | 2026-12-01: max is 4 GB (`DEMI_MAX_MEMORY_SIZE`), not 64 MB.                     |
 | `docs/codebase/modules/debug.md`                    | GUI debugger       | `src/debug/`                             | ✅ Verified | 2026-12-01: GUI removed; step debugger documented instead.                       |
 | `stdlib/README.md`                                  | Module table       | `stdlib/**/*.demh`                       | ✅ Verified | 2026-12-01: table matched to shipped headers (io.file, slice, math, crypto).     |
+| `docs/development/WINDOWS_PLATFORM_PLAN.md`         | Stdlib loader / EXTCALL | `src/language/codegen/library_manager.cpp` + `stdlib_loader.cpp` | ✅ Verified | 2026-12-19: manifest roots (`;`/`:` split, `./stdlib`, `~/.local`, `%LOCALAPPDATA%\Demi`), `.dll` preferred over stale `.so` on Windows, ABI-block stdout emitter; gated by `language_stdlib_vm_end_to_end`. |
 
 ## Verification Process
 

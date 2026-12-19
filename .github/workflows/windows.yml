@@ -42,6 +42,13 @@ jobs:
       - name: Build (debug)
         run: make debug -j$(nproc)
 
+      # Builds the COFF object and links libdemi_stdlib.dll so the gated
+      # end-to-end stdlib unit test (language_stdlib_vm_end_to_end) runs for
+      # real instead of skipping; a failure here fails the workflow rather
+      # than silently skipping the test.
+      - name: Build stdlib (.dll)
+        run: make stdlib
+
       - name: Run unit tests
         id: unit
         run: |
@@ -49,6 +56,7 @@ jobs:
           echo "$OUTPUT"
           PASSED=$(echo "$OUTPUT" | grep -oP 'Unit Tests:\s+\K\d+(?= passed)' || echo 0)
           TOTAL=$(echo "$OUTPUT" | grep -oP 'Unit Tests:\s+\d+ passed / \K\d+' || echo 0)
+          SKIPPED=$(echo "$OUTPUT" | grep -oP '\K\d+(?= test\(s\) skipped)' || echo 0)
           # If the summary line is not matched (e.g. a future msys2 image ships
           # grep without PCRE support), the parses fall back to 0 and a failing
           # suite would pass vacuously — refuse to report success on TOTAL == 0.
@@ -56,7 +64,7 @@ jobs:
             echo "unit suite summary not parsed — failing instead of passing vacuously" >&2
             exit 1
           fi
-          FAILED=$((TOTAL - PASSED))
+          FAILED=$((TOTAL - PASSED - SKIPPED))
           echo "unit_passed=$PASSED" >> $GITHUB_OUTPUT
           echo "unit_total=$TOTAL" >> $GITHUB_OUTPUT
           echo "unit_failed=$FAILED" >> $GITHUB_OUTPUT

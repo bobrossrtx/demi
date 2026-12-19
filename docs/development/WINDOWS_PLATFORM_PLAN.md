@@ -193,6 +193,18 @@ Ordered; each step keeps `-t` + `-at` at 0 failures.
   real console output; add a gated regression (deterministic skip when
   `stdlib/build/libdemi_stdlib.dll` is absent) so CI on both runners exercises
   it whenever the stdlib is built.
+  DONE 2026-12-19: `language_stdlib_vm_end_to_end` (unit suite) compiles an
+  inline fib.dem through the full frontend, then runs it on the VM with
+  EXTCALL into the loaded artifact, asserting the exact console output
+  (`0 1 1 2 3 5 8 13 21 34 55`). Skip gate = `load_library_symbols`
+  failure (artifact absent), via the new `TestContext::skip` /
+  `TestSkip` facility: skips count separately (`⊘ N test(s) skipped:`
+  line mirroring the assembly suite), never as failures. CI: both
+  workflows' unit parsing now subtracts skips, and windows.yml builds
+  the stdlib (`make stdlib`) so the test runs for real on the Windows
+  runner — a stdlib build failure fails the workflow instead of
+  silently skipping. Verified: 453/453 on Windows (DLL) and WSL (.so);
+  skip path proven by hiding the artifact (exit 0, skip listed).
 
 Docs after slice 2: README "Linux-only surfaces" row loses the VM-stdlib entry
 (gfx, regression scripts, install.sh remain); AGENTS.md platform matrix;

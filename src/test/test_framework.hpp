@@ -43,10 +43,12 @@ struct TestResult {
     bool passed;
     std::string message;
     double duration_ms;
+    bool skipped;
 
     TestResult(const std::string& n, const std::string& cat, bool p,
-               const std::string& msg = "", double dur = 0.0)
-        : name(n), category(cat), passed(p), message(msg), duration_ms(dur) {}
+               const std::string& msg = "", double dur = 0.0, bool sk = false)
+        : name(n), category(cat), passed(p), message(msg), duration_ms(dur),
+          skipped(sk) {}
 };
 
 class TestSuite {
@@ -74,6 +76,18 @@ private:
     std::string message_;
 };
 
+// Thrown by TestContext::skip: aborts the test as a counted skip, not a
+// pass/failure. For tests gated on optional artifacts (the built stdlib)
+// that CI constructs on every runner but a dev tree may lack.
+class TestSkip : public std::exception {
+public:
+    explicit TestSkip(const std::string& message) : message_(message) {}
+    const char* what() const noexcept override { return message_.c_str(); }
+
+private:
+    std::string message_;
+};
+
 class TestContext {
 public:
     TestContext() : cpu(CPU::create_test_cpu()), program() {
@@ -90,6 +104,11 @@ public:
     // under the 64-bit default (G2). Each test gets a fresh context, so
     // the pin cannot leak between tests.
     void pin_cpu_mode(CPUMode mode) { pinned_mode_ = mode; }
+
+    // Abort the test as a counted skip (reported separately, never a
+    // failure): for tests gated on optional artifacts. The reason is
+    // printed under the summary's skip list.
+    void skip(const std::string& reason) { throw TestSkip(reason); }
 
     void load_program(const std::vector<uint8_t>& prog) {
         program = prog;
@@ -761,7 +780,7 @@ public:
     }
 
     void print_results(const std::vector<TestResult>& results) {
-        int passed = 0, failed = 0;
+        int passed = 0, failed = 0, skipped = 0;
 
         auto matches_show_mode = [](const TestResult& result) {
             switch (Config::test_show_mode) {
@@ -802,7 +821,9 @@ public:
 
         // Always compute overall stats from all results (even if filtering display)
         for (const auto& result : results) {
-            if (result.passed) {
+            if (result.skipped) {
+                ++skipped;
+            } else if (result.passed) {
                 ++passed;
             } else {
                 ++failed;
@@ -968,9 +989,20 @@ public:
             std::cout << fmt::format("\n{}Unit Tests: {} passed / {}{} \033[90m[{:.1f}ms total, {:.2f}ms avg]\033[0m\n",
                                     summary_color, passed, results.size(), "\033[0m",
                                     total_time, total_time / results.size());
-            
+
             if (failed > 0) {
                 std::cout << fmt::format("\033[31m{} test(s) failed\033[0m\n", failed);
+            }
+            // Skip line mirrors the assembly suite's format: CI parses
+            // "N test(s) skipped" and subtracts it from the failure math.
+            if (skipped > 0) {
+                std::cout << fmt::format("\n\033[33m\u2298 {} test(s) skipped:\033[0m\n", skipped);
+                for (const auto& result : results) {
+                    if (result.skipped) {
+                        std::cout << fmt::format("    {}{}{}\n", "\033[90m", result.name, "\033[0m");
+                        std::cout << fmt::format("      {}{}{}\n", "\033[90m", result.message, "\033[0m");
+                    }
+                }
             }
         }
 
@@ -1144,6 +1176,20 @@ private:
             auto end = std::chrono::high_resolution_clock::now();
             auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
             return TestResult(test.name, test.category, false, e.what(), duration.count() / 1000.0);
+
+        } catch (const TestSkip& e) {
+            // Restore buffers
+            std::cout.rdbuf(cout_buf);
+            std::cerr.rdbuf(cerr_buf);
+
+            auto end = std::chrono::high_resolution_clock::now();
+            auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
+            // passed=true mirrors the assembly executor: skips never count
+            // as failures, so exit-code math stays failure-driven; the
+            // summary lists skips separately.
+            return TestResult(test.name, test.category, true,
+                              std::string("skipped: ") + e.what(),
+                              duration.count() / 1000.0, /*skipped=*/true);
 
         } catch (const std::exception& e) {
             // Restore buffers
