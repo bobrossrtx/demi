@@ -5,7 +5,7 @@
 **Total Opcodes Dispatchable:** 222 - measured two ways with identical results: static analysis of the dispatch table in `opcode_dispatcher_inlined.cpp`, and a live census executing every byte value via `--hex` under the sandbox. Anything that raises "Invalid opcode" does not dispatch.
 **Re-measure:** `python3 scripts/opcode_census.py` prints the count and the ready-to-paste constant.
 **Not Dispatchable:** 34 (see "Non-Dispatching Opcodes" below)
-**Test Coverage:** 458 unit tests passing; 588 assembly tests (17 skip without `--sandbox`). Run the runners for live counts.
+**Test Coverage:** 459 unit tests passing; 588 assembly tests (17 skip without `--sandbox`). Run the runners for live counts.
 
 ## Dispatch Summary
 

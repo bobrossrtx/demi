@@ -593,7 +593,7 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
    native codegen gaps (DONE 2026-12-19 -- records below), DEBUG 0x42
    migration, SYS_CREAT (DONE 2026-12-19, §5), FPU constant loads
    (DONE 2026-12-19, record below), DASM Stage 2 (DONE 2026-12-19, §3e),
-   directive parity audit (VM vs native), section-7 P1
+   directive parity audit (DONE 2026-12-19, record below), section-7 P1
    coverage push.
    Detailed plan: ~/Documents/demi/v0.1.1-alpha-roadmap.md (not in
    repo; not present on this machine as of 2026-12-19 -- R3 was done
@@ -696,6 +696,23 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
    Windows + WSL2 -t 457/457, -at 571+17skip/588, zero warnings;
    regression_demi 38/38, regression_dynamics 8/8, regression_x64
    53+3skip.
+   Directive parity audit DONE (2026-12-19, probe-first -- full record in
+    notes/directive-parity-audit.md): every lexer-registered directive
+    classified by actual behavior, then a VM-vs-native probe matrix (data
+    before/after code, .word/.dd/.quad byte layout, .fill LE-per-unit,
+    .org/.align label arithmetic) ran with identical verdicts on both
+    targets. Two real gaps: .asciz and .zero were lexer-registered AND
+    documented (docs/usage/DASM.md Data Directives, QUICK_REFERENCE.md)
+    but had no assembler handler -- "Unknown directive" despite the docs.
+    Fixed by aliasing: .asciz -> handle_string_directive, .zero ->
+    handle_skip_directive (zero fill), pass-1 size accounting added for
+    both so following labels stay correct. Pinned by
+    assembler_zero_asciz_directives (unit, byte-exact incl. pass-1/2
+    agreement). Remaining lexer-registered-but-unimplemented (error
+    loudly, correct behavior): .function .end .type .size .comm --
+    backlog. Test-block-only directives (.timeout .benchmark .warmup
+    .iterations .measure ...) error standalone by design; verified in
+    context via tests/directives.test.asm.
 
 ---
 

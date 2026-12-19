@@ -845,7 +845,7 @@ void AssemblerEngine::first_pass(const Program& program) {
                         return dynamic_cast<const StringLiteralExpression*>(arg.get()) == nullptr;
                     }));
                 if (current_address > highest_address) highest_address = current_address;
-            } else if (directive.name == ".string") {
+            } else if (directive.name == ".string" || directive.name == ".asciz") {
                 current_address += static_cast<uint32_t>(std::accumulate(
                     directive.arguments.begin(), directive.arguments.end(), size_t{0},
                     [](size_t sum, const auto& arg) {
@@ -876,7 +876,8 @@ void AssemblerEngine::first_pass(const Program& program) {
                         if (current_address > highest_address) highest_address = current_address;
                     }
                 }
-            } else if (directive.name == ".skip" || directive.name == ".space") {
+            } else if (directive.name == ".skip" || directive.name == ".space" ||
+                       directive.name == ".zero") {
                 // First pass: account the reserved bytes so labels after a
                 // .skip resolve past the fill region. (The second pass emits
                 // the fill bytes via handle_skip_directive.)
@@ -1047,7 +1048,7 @@ void Assembler::AssemblerEngine::process_directive(const Assembler::Directive& d
         handle_dq_directive(directive.arguments);
     } else if (directive.name == ".byte") {
         handle_db_directive(directive.arguments);
-    } else if (directive.name == ".string") {
+    } else if (directive.name == ".string" || directive.name == ".asciz") {
         handle_string_directive(directive.arguments);
     } else if (directive.name == ".align") {
         handle_align_directive(directive.arguments);
@@ -1069,7 +1070,8 @@ void Assembler::AssemblerEngine::process_directive(const Assembler::Directive& d
     Logging::DebugHandler::instance().report(Logging::DebugCategory::ASM_DIRECTIVE, "Processing .org directive", Logging::DebugLevel::DETAIL);
         handle_org_directive(directive.arguments);
     DEBUG_INFO(Logging::DebugCategory::ASM_DIRECTIVE, "After .org directive, current_address: 0x{:04X}", current_address);
-    } else if (directive.name == ".skip" || directive.name == ".space") {
+    } else if (directive.name == ".skip" || directive.name == ".space" ||
+               directive.name == ".zero") {
         handle_skip_directive(directive.arguments);
     } else if (directive.name == ".fill") {
         handle_fill_directive(directive.arguments);

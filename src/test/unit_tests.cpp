@@ -6618,6 +6618,48 @@ TEST_CASE(assembler_stage2_mnemonics, "assembler") {
     }
 }
 
+// Directive audit follow-up: .asciz and .zero were lexer-registered but had
+// no assembler handler ("Unknown directive"). .asciz lowers to the .string
+// path (string + NUL); .zero lowers to the zero-fill .skip path. Both must
+// advance pass-1 accounting identically so following labels stay correct.
+TEST_CASE(assembler_zero_asciz_directives, "assembler") {
+    Assembler::DemiAssembler a;
+    auto bytes = a.assemble_string(
+        ".text\n"
+        "_start:\n"
+        "HALT\n"
+        ".data\n"
+        "az: .asciz \"hi\"\n"
+        "zr: .zero 4\n"
+        "tail:\n"
+        "DB 0xFF\n");
+
+    if (a.has_errors()) {
+        std::string msg = "assemble failed:";
+        for (const auto& error : a.get_errors()) msg += "\n  " + error;
+        throw std::runtime_error(msg);
+    }
+
+    // .asciz "hi" = 'h','i','\0'; .zero 4 = four NULs; the next DB's 0xFF
+    // must sit 7 bytes after the string start (pass-1/pass-2 agreement).
+    auto find_bytes = [](const std::vector<uint8_t>& hay, const std::vector<uint8_t>& needle) {
+        for (size_t i = 0; i + needle.size() <= hay.size(); i++) {
+            if (std::memcmp(hay.data() + i, needle.data(), needle.size()) == 0) return static_cast<int>(i);
+        }
+        return -1;
+    };
+    int az = find_bytes(bytes, {'h', 'i', '\0'});
+    ctx.assert_eq(true, az >= 0, ".asciz emits the string plus NUL terminator");
+    if (az >= 0) {
+        size_t zr = static_cast<size_t>(az) + 3;
+        ctx.assert_eq(true, zr + 5 <= bytes.size() &&
+                      bytes[zr] == 0 && bytes[zr + 1] == 0 && bytes[zr + 2] == 0 && bytes[zr + 3] == 0,
+                      ".zero 4 emits four NUL bytes");
+        ctx.assert_eq(static_cast<uint8_t>(0xFF), bytes[zr + 4],
+                      "label after .asciz/.zero resolves past 7 reserved bytes");
+    }
+}
+
 // T5: end-to-end stdlib regression. A stdlib-using .dem source goes through
 // the full frontend, then runs on the VM with EXTCALL into the real loaded
 // stdlib artifact (.dll on Windows, .so on Linux) and the ABI-block stdout
