@@ -550,11 +550,12 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
 9. v0.1.1-alpha (first patch; work on develop, merge to main + tag):
    dynamic-array defect (R3 -- DONE 2026-12-19, record below),
    CWD-dependent library resolution (DONE 2026-12-19 -- T4, TODO 18),
-   native codegen gaps (HALT exit, .data loading, I/O opcodes, array
-   growth parity -- native keeps exact-size grow copies, no geometric
-   slack), DEBUG 0x42 migration, SYS_CREAT + FPU constant loads, DASM
-   Stage 2 + directive parity audit (VM vs native), section-7 P1
-   coverage push.
+   native codegen gaps (HALT exit, .data loading, I/O opcodes, PUSH/POP
+   VM-stack parity, array growth parity -- native keeps exact-size grow
+   copies, no geometric slack; HALT exit and .data loading verified
+   already working 2026-12-19, records below), DEBUG 0x42 migration,
+   SYS_CREAT + FPU constant loads, DASM Stage 2 + directive parity audit
+   (VM vs native), section-7 P1 coverage push.
    Detailed plan: ~/Documents/demi/v0.1.1-alpha-roadmap.md (not in
    repo; not present on this machine as of 2026-12-19 -- R3 was done
    repro-first).
@@ -578,6 +579,44 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
    regression_dynamics 8/8. Benchmark kernel comments (alg_matrix,
    alg_sort_bubble) updated; kernel sizes unchanged (native parity +
    stamped-results comparability).
+   Native gaps DONE (2026-12-19, probe-first -- the out-of-repo plan
+   doc is unavailable, so each sub-item was verified with a compiled
+   and executed probe before being touched):
+   - HALT exit + .data loading: verified already working (exit codes
+     propagate through SYS_EXIT R3 natively; .data labels load from the
+     bytecode image; fall-off-end exits 0). No code change needed.
+   - I/O opcodes: two defects. (a) VM: IN/INB/INW/INL/INSTR stored
+     results into the legacy 32-bit shadow (get_registers()), which
+     nothing reads back during execution, so every port read vanished
+     (probe: IN RAX,0x02 from the counter device returned stale register
+     contents); OUTW/OUTL read their source registers from the same
+     shadow. Fixed: all I/O handlers use set_register_mode_aware /
+     get_register_mode_aware (live register file). Regression
+     io_port_register_semantics (red: expected 42, got 0). (b) Native:
+     every I/O opcode on a non-console port emitted int3 and crashed
+     (SIGTRAP). Fixed: unattached ports follow the VM DeviceManager
+     contract -- reads yield 0, writes ignored; INSTR implemented for
+     console ports (read-length, content discarded like the VM).
+     Known divergences: attached VM devices (counter 0x02, timer,
+     file, ramdisk, gfx) have no native counterpart; port 0x00 is a
+     native-only stdin/stdout alias; PUSH_ARG/POP_ARG/PUSH_FLAG/
+     POP_FLAG still emit int3 natively (unused by the language and
+     corpus).
+   - PUSH/POP VM-stack parity: native PUSH/POP used the native machine
+     stack, which the VM RSP never observed -- programs reading pushed
+     values through VM stack addresses (MOV RCX, RSP + write) got zeros
+     (probe pz1). Fixed for x64: PUSH/POP move 32-bit values through VM
+     memory with the SP kept in the R4 slot (matches VM width and
+     addressing; the language's balanced PUSH R5/POP R5 frame pairs are
+     unaffected). 32-bit native target keeps native-stack pairs. Known
+     divergence: VM CALL/RET move the VM stack across calls, native
+     CALL/RET keep return addresses on the native stack.
+   - Tests: io_port_register_semantics (unit, 455 total),
+     disa_compiler_out_nonzero_port re-pinned to no-int3,
+     examples/x64/io/unattached_ports.asm (VM + native identical
+     output, regression_x64.sh 51+3skip). Gates: Windows + WSL2 -t
+     455/455, -at 571+17skip/588, zero warnings; regression_demi 38/38,
+     regression_dynamics 8/8, regression_x64 51+3skip.
    Still out: stdlib Phase 3 (v0.1.2), demi.toml (v0.1.3+), SIMD, REPL.
 
 ---

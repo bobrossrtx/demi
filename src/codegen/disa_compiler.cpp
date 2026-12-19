@@ -863,12 +863,15 @@ void DISAToX86Compiler::emit_data_initialization(const std::vector<uint8_t>& byt
 }
 
 // --- I/O instruction translators ---
-// Uses Linux syscall-based I/O for port 0 (console stdin/stdout).
-// After each I/O operation, register cache is invalidated so the
-// next instruction re-loads from frame-relative spill slots.
+// Console ports (0x00 stdin/stdout alias, 0x01 console) use Linux syscall
+// I/O. Other ports have no native device: writes are ignored and reads
+// yield 0, matching the VM DeviceManager's unregistered-port behavior
+// (the VM's attached devices — counter, timer, gfx — have no native
+// counterpart). After each I/O operation, register cache is invalidated
+// so the next instruction re-loads from frame-relative spill slots.
 
 void DISAToX86Compiler::translate_out(uint8_t reg, uint8_t port) {
-    if (port != 0x01 && port != 0x00) { emit_runtime_fallback("unimplemented_io_port"); return; }
+    if (port != 0x01 && port != 0x00) return;
     flush_all_registers();
     clear_cached_registers();
     
@@ -900,7 +903,7 @@ void DISAToX86Compiler::translate_outb(uint8_t reg, uint8_t port) {
 }
 
 void DISAToX86Compiler::translate_outw(uint8_t reg, uint8_t port) {
-    if (port != 0x01 && port != 0x00) { emit_runtime_fallback("unimplemented_io_port"); return; }
+    if (port != 0x01 && port != 0x00) return;
     flush_all_registers();
     clear_cached_registers();
 
@@ -921,7 +924,7 @@ void DISAToX86Compiler::translate_outw(uint8_t reg, uint8_t port) {
 }
 
 void DISAToX86Compiler::translate_outl(uint8_t reg, uint8_t port) {
-    if (port != 0x01 && port != 0x00) { emit_runtime_fallback("unimplemented_io_port"); return; }
+    if (port != 0x01 && port != 0x00) return;
     flush_all_registers();
     clear_cached_registers();
 
@@ -942,7 +945,7 @@ void DISAToX86Compiler::translate_outl(uint8_t reg, uint8_t port) {
 }
 
 void DISAToX86Compiler::translate_outstr(uint8_t reg, uint8_t port) {
-    if (port != 0x01 && port != 0x00) { emit_runtime_fallback("unimplemented_io_port"); return; }
+    if (port != 0x01 && port != 0x00) return;
     flush_all_registers();
     
     // Save scratch registers around the strlen/write sequence.
@@ -1258,7 +1261,14 @@ void DISAToX86Compiler::translate_fcompp(bool unordered_compare) {
 }
 
 void DISAToX86Compiler::translate_in(uint8_t reg, uint8_t port) {
-    if (port != 0x01 && port != 0x00) { emit_runtime_fallback("unimplemented_io_port"); return; }
+    if (port != 0x01 && port != 0x00) {
+        // Unattached port: the VM DeviceManager returns 0 for reads.
+        flush_all_registers();
+        clear_cached_registers();
+        encoder.emit_xor_reg_reg(X86Register::RAX, X86Register::RAX);
+        spill_virtual_value(reg, X86Register::RAX);
+        return;
+    }
     flush_all_registers();
     clear_cached_registers();
 
@@ -1297,7 +1307,17 @@ void DISAToX86Compiler::translate_inb(uint8_t reg, uint8_t port) {
 }
 
 void DISAToX86Compiler::translate_inw(uint8_t reg, uint8_t port) {
-    if (port != 0x01 && port != 0x00) { emit_runtime_fallback("unimplemented_io_port"); return; }
+    if (port != 0x01 && port != 0x00) {
+        // Unattached port: zeros into the byte-split register pair.
+        flush_all_registers();
+        clear_cached_registers();
+        encoder.emit_xor_reg_reg(X86Register::RAX, X86Register::RAX);
+        spill_virtual_value(reg, X86Register::RAX);
+        if (static_cast<size_t>(reg + 1) < 134) {
+            spill_virtual_value(static_cast<uint8_t>(reg + 1), X86Register::RAX);
+        }
+        return;
+    }
     flush_all_registers();
     clear_cached_registers();
 
@@ -1339,7 +1359,16 @@ void DISAToX86Compiler::translate_inw(uint8_t reg, uint8_t port) {
 }
 
 void DISAToX86Compiler::translate_inl(uint8_t reg, uint8_t port) {
-    if (port != 0x01 && port != 0x00) { emit_runtime_fallback("unimplemented_io_port"); return; }
+    if (port != 0x01 && port != 0x00) {
+        // Unattached port: zeros into the byte-split register quad.
+        flush_all_registers();
+        clear_cached_registers();
+        encoder.emit_xor_reg_reg(X86Register::RAX, X86Register::RAX);
+        for (size_t i = 0; i < 4 && (reg + i) < 134; i++) {
+            spill_virtual_value(static_cast<uint8_t>(reg + i), X86Register::RAX);
+        }
+        return;
+    }
     flush_all_registers();
     clear_cached_registers();
 
@@ -1378,9 +1407,44 @@ void DISAToX86Compiler::translate_inl(uint8_t reg, uint8_t port) {
     encoder.emit_pop_reg(X86Register::RDI);
 }
 
-void DISAToX86Compiler::translate_instr([[maybe_unused]] uint8_t reg, [[maybe_unused]] uint8_t port) {
-    // Complex string input - delegate to runtime
-    emit_runtime_fallback("unimplemented_instr");
+void DISAToX86Compiler::translate_instr(uint8_t reg, uint8_t port) {
+    // The VM's INSTR reads up to maxLength (the register operand's byte
+    // value) chars from the port device and stores only the string LENGTH
+    // in the register — the content is discarded, so the read(2) return
+    // value is the result. Unattached ports read an empty string: 0.
+    flush_all_registers();
+    clear_cached_registers();
+
+    encoder.emit_push_reg(X86Register::RDI);
+    encoder.emit_push_reg(X86Register::RSI);
+    encoder.emit_sub_reg_imm32(X86Register::RSP, 256);  // maxLength <= 255 buffer
+
+    if (port == 0x01 || port == 0x00) {
+        restore_virtual_value(reg, X86Register::RAX);
+        // maxLength is a byte in the VM (read_port_string takes uint8_t)
+        encoder.emit_raw_byte(0x0F); encoder.emit_raw_byte(0xB6);
+        encoder.emit_raw_byte(0xD0);                        // movzx edx, al
+        encoder.emit_mov_reg_imm32(X86Register::RDI, 0);    // fd = stdin
+        encoder.emit_mov_reg_reg(X86Register::RSI, X86Register::RSP);
+        encoder.emit_mov_reg_imm32(X86Register::RAX, encoder.is_64bit() ? 0 : 3);  // sys_read
+        if (!encoder.is_64bit()) {
+            encoder.emit_mov_reg_reg(X86Register::RBX, X86Register::RDI);  // fd
+            encoder.emit_mov_reg_reg(X86Register::RCX, X86Register::RSI);  // buf
+        }
+        encoder.emit_syscall();
+    } else {
+        encoder.emit_xor_reg_reg(X86Register::RAX, X86Register::RAX);
+    }
+
+    // Length lands in the register as a byte, like the VM's
+    // static_cast<uint8_t>(value.length()).
+    encoder.emit_raw_byte(0x0F); encoder.emit_raw_byte(0xB6);
+    encoder.emit_raw_byte(0xC0);                            // movzx eax, al
+    spill_virtual_value(reg, X86Register::RAX);
+
+    encoder.emit_add_reg_imm32(X86Register::RSP, 256);
+    encoder.emit_pop_reg(X86Register::RSI);
+    encoder.emit_pop_reg(X86Register::RDI);
 }
 
 // --- Individual instruction translators ---
@@ -1816,13 +1880,50 @@ void DISAToX86Compiler::translate_swap(uint8_t reg, uint32_t vm_addr) {
 // --- Stack operations ---
 
 void DISAToX86Compiler::translate_push(uint8_t reg) {
-    X86Register phys = get_loaded_physical(reg);
-    encoder.emit_push_reg(phys);
+    if (!encoder.is_64bit()) {
+        // Legacy 32-bit target keeps native-stack push/pop: pairs
+        // round-trip there, and the VM SP slot is not tracked in that
+        // mode (the entry prologue does not import it).
+        X86Register phys = get_loaded_physical(reg);
+        encoder.emit_push_reg(phys);
+        return;
+    }
+    // VM parity: the VM stack lives in VM memory — 32-bit values, SP in
+    // the R4 slot, mem32[SP-4] = value. Programs read pushed values back
+    // through VM addresses (MOV RCX, RSP + INT 0x80), which the old
+    // native-machine-stack PUSH never satisfied (the byte read back was
+    // always 0). CALL/RET still use the native stack for return
+    // addresses, so the VM SP is authoritative only within a function —
+    // the VM moves its stack across calls, native does not.
+    flush_all_registers();
+    clear_cached_registers();
+
+    restore_virtual_value(reg, X86Register::RAX);
+    restore_virtual_value(4, X86Register::RDX);
+    encoder.emit_sub_reg_imm32(X86Register::RDX, 4);
+    emit_resolve_vm_addr(X86Register::RDI, X86Register::RDX);
+    encoder.emit_raw_byte(0x89);            // mov dword [rdi], eax
+    encoder.emit_raw_byte(0x07);
+    spill_virtual_value(4, X86Register::RDX);
 }
 
 void DISAToX86Compiler::translate_pop(uint8_t reg) {
-    X86Register phys = get_writable_physical(reg);
-    encoder.emit_pop_reg(phys);
+    if (!encoder.is_64bit()) {
+        X86Register phys = get_writable_physical(reg);
+        encoder.emit_pop_reg(phys);
+        return;
+    }
+    // VM parity: value = mem32[SP] zero-extended, SP += 4 (see PUSH).
+    flush_all_registers();
+    clear_cached_registers();
+
+    restore_virtual_value(4, X86Register::RDX);
+    emit_resolve_vm_addr(X86Register::RDI, X86Register::RDX);
+    encoder.emit_raw_byte(0x8B);            // mov eax, dword [rdi]
+    encoder.emit_raw_byte(0x07);
+    encoder.emit_add_reg_imm32(X86Register::RDX, 4);
+    spill_virtual_value(4, X86Register::RDX);
+    spill_virtual_value(reg, X86Register::RAX);
 }
 
 void DISAToX86Compiler::translate_push_arg() {

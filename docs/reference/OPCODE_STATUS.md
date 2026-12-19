@@ -84,6 +84,16 @@ that consumed it.
 | POP_ARG | 0x1D | Pop Argument | Pop argument from stack |
 | PUSH_FLAG | 0x1E | Push Flags | Push flags register onto stack |
 | POP_FLAG | 0x1F | Pop Flags | Pop flags from stack |
+
+Stack notes (updated 2026-12-19): VM PUSH/POP move 32-bit values through
+the VM stack in VM memory (RSP in register 4, SP -=/+= 4). The native
+x64 translator matches this — pushed values live in VM memory and are
+readable through VM stack addresses (the pre-fix translation used the
+native machine stack, which the VM RSP never observed, so reads through
+VM addresses returned zeros). Native CALL/RET keep return addresses on
+the native stack, so the VM SP is authoritative within a function; the
+VM moves its own stack across calls, native does not. The 32-bit native
+target (x86-elf32) keeps native-stack push/pop pairs.
 | LEA | 0x20 | Load Effective Address | Load address into register |
 | SWAP | 0x21 | Swap | Swap register with memory |
 | JNC | 0x22 | Jump if Not Carry | Conditional jump (CF=0) |
@@ -109,6 +119,19 @@ that consumed it.
 | OUTL | 0x37 | Output Long | Write 32-bit to I/O port |
 | INSTR | 0x38 | Input String | Read string from I/O port |
 | OUTSTR | 0x39 | Output String | Write string to I/O port |
+
+Semantics (corrected 2026-12-19): the IN* handlers write results through
+`set_register_mode_aware` (the live register file). The pre-fix handlers
+stored into the legacy 32-bit shadow (`get_registers()`), which nothing
+reads back during execution, so port values silently vanished; OUTW/OUTL
+had the mirrored defect reading their source registers. INW/INL split
+the value into bytes across reg..reg+N-1 (native translators match).
+Unattached ports (no device registered): reads yield 0, writes are
+ignored. Native codegen: console ports 0x00/0x01 map to stdin/stdout
+syscalls; all other ports follow the VM's unattached-port behavior
+(reads 0, writes ignored) — the pre-fix translation emitted `int3` and
+crashed the process. Attached VM devices (counter 0x02, timer 0x08,
+file 0x04, ramdisk 0x05/06, gfx 0x10) have no native counterpart.
 
 ### Data Definition & Special (3/3) - 100% Complete ✅
 

@@ -29,6 +29,7 @@ This document tracks the relationship between documentation and the codebase, en
 | `docs/codebase/modules/debug.md`                    | GUI debugger       | `src/debug/`                             | ✅ Verified | 2026-12-01: GUI removed; step debugger documented instead.                       |
 | `stdlib/README.md`                                  | Module table       | `stdlib/**/*.demh`                       | ✅ Verified | 2026-12-01: table matched to shipped headers (io.file, slice, math, crypto).     |
 | `docs/development/WINDOWS_PLATFORM_PLAN.md`         | Stdlib loader / EXTCALL | `src/language/codegen/library_manager.cpp` + `stdlib_loader.cpp` | ✅ Verified | 2026-12-19: manifest roots (`;`/`:` split, `./stdlib`, `~/.local`, `%LOCALAPPDATA%\Demi`), `.dll` preferred over stale `.so` on Windows, ABI-block stdout emitter; gated by `language_stdlib_vm_end_to_end`. |
+| `docs/reference/OPCODE_STATUS.md`                   | I/O + PUSH/POP semantics | `src/engine/opcodes/opcodes_consolidated.cpp` + `src/codegen/disa_compiler.cpp` | ✅ Verified | 2026-12-19: IN* handlers write the live register file (was: legacy shadow, values vanished); OUTW/OUTL read live regs. Native: non-console I/O ports follow the VM unattached-port contract (read 0 / write ignored; was int3 SIGTRAP); x64 PUSH/POP move 32-bit values through VM memory with SP in R4's slot. Pinned by `io_port_register_semantics` and `examples/x64/io/unattached_ports.asm`. |
 
 ## Verification Process
 

@@ -4,6 +4,8 @@
 #include <unistd.h>
 #include "../engine/cpu_flags.hpp"
 #include "../engine/system_info.hpp"
+#include "../engine/device_manager.hpp"
+#include "../engine/devices/counter_device.hpp"
 #include "../codegen/x86_encoder.hpp"
 #include "../codegen/register_allocator.hpp"
 #include "../codegen/disa_compiler.hpp"
@@ -383,6 +385,94 @@ TEST_CASE(syscall_heap_64bit, "syscalls") {
     ctx.assert_eq(static_cast<uint64_t>(0xFFFFFFF2U),
                   static_cast<uint64_t>(ctx.cpu.get_register_64(Register::RAX) & 0xFFFFFFFFULL),
                   "SYS_MEMSET OOM returns -EFAULT (low dword)");
+}
+
+TEST_CASE(io_port_register_semantics, "syscalls") {
+    // IN/INB/INW/INL/INSTR must write the destination through the live
+    // register file (set_register): the pre-fix handlers stored into the
+    // legacy 32-bit shadow (get_registers()), which nothing reads back
+    // during execution, so the port value silently vanished. OUTW/OUTL
+    // had the mirrored defect on the read side. The counter device at
+    // 0x02 mirrors engine/init.cpp seeding.
+    CPU cpu;
+    cpu.resize_memory(64 * 1024);
+    ctx.cpu = std::move(cpu);
+    ctx.cpu.reset();
+
+    auto& dm = vhw::DeviceManager::instance();
+    dm.unregisterDevice(0x02);
+    auto counter = std::make_shared<vhw::CounterDevice>();
+    counter->setCounter(42);
+    dm.registerDevice(0x02, counter);
+
+    auto emit_load_imm64 = [&](uint8_t reg, uint64_t v) {
+        std::vector<uint8_t> bytes = {0x53, reg};
+        for (int i = 0; i < 8; i++) bytes.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFF));
+        return bytes;
+    };
+    // reg operand is the raw register index (RAX=0, RCX=1, RDX=2, RBX=3,
+    // R8=8), matching the handler's static_cast<Register>(reg) indexing.
+    auto run_io = [&](std::vector<std::vector<uint8_t>> chunks) {
+        std::vector<uint8_t> prog;
+        for (auto& c : chunks) prog.insert(prog.end(), c.begin(), c.end());
+        prog.push_back(0xFF); // HALT
+        ctx.cpu.set_pc(0);
+        for (int steps = 0; steps < 32; steps++) {
+            if (!ctx.cpu.step(prog)) break;
+        }
+    };
+    auto io_op = [](uint8_t op, uint8_t reg, uint8_t port) {
+        return std::vector<uint8_t>{op, reg, port};
+    };
+
+    // IN: byte from the counter device lands in the register
+    run_io({emit_load_imm64(0, 0), io_op(0x30, 0, 0x02)});
+    ctx.assert_eq(static_cast<uint64_t>(42), ctx.cpu.get_register_64(Register::RAX),
+                  "IN receives device byte in live register");
+
+    // OUT advances the counter; IN reads the updated value back
+    run_io({emit_load_imm64(3, 5), io_op(0x31, 3, 0x02),
+            emit_load_imm64(0, 0), io_op(0x30, 0, 0x02)});
+    ctx.assert_eq(static_cast<uint64_t>(47), ctx.cpu.get_register_64(Register::RAX),
+                  "OUT then IN round-trips through the counter");
+
+    // OUTW reads the word from live regs (RAX low byte, RCX high byte):
+    // 0x1234 -> counter += 0x34 (port+1 is unregistered, ignored)
+    run_io({emit_load_imm64(0, 0x34), emit_load_imm64(1, 0x12), io_op(0x35, 0, 0x02),
+            emit_load_imm64(0, 0), io_op(0x30, 0, 0x02)});
+    ctx.assert_eq(static_cast<uint64_t>(47 + 0x34), ctx.cpu.get_register_64(Register::RAX),
+                  "OUTW sources its word from the live register file");
+
+    // INB reads the same device
+    run_io({emit_load_imm64(0, 0), io_op(0x32, 0, 0x02)});
+    ctx.assert_eq(static_cast<uint64_t>(47 + 0x34), ctx.cpu.get_register_64(Register::RAX),
+                  "INB receives device byte");
+
+    // Unattached port: OUT ignored, IN yields 0 (stale register pre-fix)
+    run_io({emit_load_imm64(2, 0xDE), io_op(0x31, 2, 0x7F),
+            emit_load_imm64(2, 0xC0), io_op(0x30, 2, 0x7F)});
+    ctx.assert_eq(static_cast<uint64_t>(0), ctx.cpu.get_register_64(Register::RDX),
+                  "IN from unattached port yields 0");
+
+    // INW/INL byte-split contract: unattached port zeroes reg..reg+N-1
+    run_io({emit_load_imm64(0, 0xAA), emit_load_imm64(1, 0xBB), io_op(0x34, 0, 0x7F)});
+    ctx.assert_eq(static_cast<uint64_t>(0), ctx.cpu.get_register_64(Register::RAX),
+                  "INW zeroes base register on unattached port");
+    ctx.assert_eq(static_cast<uint64_t>(0), ctx.cpu.get_register_64(Register::RCX),
+                  "INW zeroes reg+1 on unattached port");
+    run_io({emit_load_imm64(8, 0x11), emit_load_imm64(9, 0x22),
+            emit_load_imm64(10, 0x33), emit_load_imm64(11, 0x44), io_op(0x36, 8, 0x7F)});
+    ctx.assert_eq(static_cast<uint64_t>(0), ctx.cpu.get_register_64(static_cast<Register>(8)),
+                  "INL zeroes reg+0 on unattached port");
+    ctx.assert_eq(static_cast<uint64_t>(0), ctx.cpu.get_register_64(static_cast<Register>(11)),
+                  "INL zeroes reg+3 on unattached port");
+
+    // INSTR: unattached port reads an empty string -> length 0
+    run_io({emit_load_imm64(0, 32), io_op(0x38, 0, 0x7F)});
+    ctx.assert_eq(static_cast<uint64_t>(0), ctx.cpu.get_register_64(Register::RAX),
+                  "INSTR from unattached port yields length 0");
+
+    dm.unregisterDevice(0x02);
 }
 
 TEST_CASE(syscall_array_growth_interleaved, "syscalls") {
@@ -3701,14 +3791,16 @@ TEST_CASE(disa_compiler_out_byte, "disa_compiler") {
 
 TEST_CASE(disa_compiler_out_nonzero_port, "disa_compiler") {
     CodeGen::DISAToX86Compiler compiler;
-    // OUT R0, 3  (unimplemented port - should emit INT3 fallback)
+    // OUT R0, 3  (non-console port: no native device)
     std::vector<uint8_t> program = {
         0x31, 0x00, 0x03,  // OUT R0, 3
         0xFF                // HALT
     };
     auto code = compiler.compile_program(program);
     ctx.assert_eq(true, code.size() > 0);
-    // Should contain INT3 (0xCC) since port 3 is not console
+    // Non-console ports must NOT trap: writes are ignored (matching the
+    // VM DeviceManager's unregistered-port behavior), reads yield 0.
+    // The old translation emitted int3 and crashed the process.
     bool has_int3 = false;
     for (size_t i = 0; i < code.size(); i++) {
         if (code[i] == 0xCC) {
@@ -3716,7 +3808,23 @@ TEST_CASE(disa_compiler_out_nonzero_port, "disa_compiler") {
             break;
         }
     }
-    ctx.assert_eq(true, has_int3);
+    ctx.assert_eq(false, has_int3);
+
+    // IN from a non-console port: also no trap; yields 0 via a zero spill.
+    std::vector<uint8_t> in_program = {
+        0x30, 0x01, 0x03,  // IN R1, 3
+        0xFF                // HALT
+    };
+    auto in_code = compiler.compile_program(in_program);
+    ctx.assert_eq(true, in_code.size() > 0);
+    bool in_has_int3 = false;
+    for (size_t i = 0; i < in_code.size(); i++) {
+        if (in_code[i] == 0xCC) {
+            in_has_int3 = true;
+            break;
+        }
+    }
+    ctx.assert_eq(false, in_has_int3);
 }
 
 TEST_CASE(disa_compiler_in_byte, "disa_compiler") {

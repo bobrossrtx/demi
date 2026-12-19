@@ -653,7 +653,11 @@ void handle_inb(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 
         if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
             uint8_t value = cpu.read_port(port);
-            cpu.get_registers()[reg] = value;
+            // set_register writes the live register file; a direct store
+            // through get_registers() lands in the legacy 32-bit shadow,
+            // which nothing reads back during execution, so the value
+            // would silently vanish.
+            cpu.set_register_mode_aware(static_cast<Register>(reg), value);
 
             DebugHandler::instance().report(DebugCategory::IO_DEVICE, fmt::format(
                 "[PC=0x{:04X}] [INB] R{} = {}",
@@ -730,7 +734,8 @@ void handle_in(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 
         if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
             uint8_t value = cpu.read_port(port);
-            cpu.get_registers()[reg] = value;
+            // Live register file, not the legacy shadow (see handle_inb).
+            cpu.set_register_mode_aware(static_cast<Register>(reg), value);
 
             DebugHandler::instance().report(DebugCategory::IO_DEVICE, fmt::format(
                 "[PC=0x{:04X}] [IN] R{} = {}",
@@ -763,7 +768,8 @@ void handle_inl(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
             uint32_t value = cpu.read_port_dword(port);
             // Store bytes in reg, reg+1, reg+2, reg+3 if available
             for (size_t i = 0; i < 4 && (reg + i) < DemiEngine_Registers::TOTAL_REGISTERS; ++i) {
-                cpu.get_registers()[reg + i] = static_cast<uint8_t>((value >> (8 * i)) & 0xFF);
+                cpu.set_register_mode_aware(static_cast<Register>(reg + i),
+                                            static_cast<uint8_t>((value >> (8 * i)) & 0xFF));
             }
         }
 
@@ -789,7 +795,8 @@ void handle_instr(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
         ), DebugLevel::DETAIL);
 
         if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
-            uint8_t maxLength = cpu.get_registers()[reg]; // Use register value as max length
+            uint8_t maxLength = static_cast<uint8_t>(
+                cpu.get_register_mode_aware(static_cast<Register>(reg))); // Use register value as max length
             std::string value = cpu.read_port_string(port, maxLength);
 
             DebugHandler::instance().report(DebugCategory::IO_DEVICE, fmt::format(
@@ -798,7 +805,8 @@ void handle_instr(CPU& cpu, const std::vector<uint8_t>& program, bool& running) 
             ), DebugLevel::DETAIL);
 
             // Store string length in register
-            cpu.get_registers()[reg] = static_cast<uint8_t>(value.length());
+            cpu.set_register_mode_aware(static_cast<Register>(reg),
+                                        static_cast<uint8_t>(value.length()));
         }
 
         cpu.set_pc(pc + 3);
@@ -825,15 +833,18 @@ void handle_inw(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
         if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
             uint16_t value = cpu.read_port_word(port);
             // Store lower 8 bits in reg, upper 8 bits in next reg (if exists)
-            cpu.get_registers()[reg] = static_cast<uint8_t>(value & 0xFF);
+            cpu.set_register_mode_aware(static_cast<Register>(reg),
+                                        static_cast<uint8_t>(value & 0xFF));
             if (static_cast<size_t>(reg + 1) < DemiEngine_Registers::TOTAL_REGISTERS) {
-                cpu.get_registers()[reg + 1] = static_cast<uint8_t>((value >> 8) & 0xFF);
+                cpu.set_register_mode_aware(static_cast<Register>(reg + 1),
+                                            static_cast<uint8_t>((value >> 8) & 0xFF));
             }
 
             DebugHandler::instance().report(DebugCategory::IO_DEVICE, fmt::format(
                 "[PC=0x{:04X}] [INW] R{} = {}, R{} = {}",
-                pc, reg, cpu.get_registers()[reg], reg + 1,
-                (static_cast<size_t>(reg + 1) < DemiEngine_Registers::TOTAL_REGISTERS ? cpu.get_registers()[reg + 1] : 0)
+                pc, reg, cpu.get_register_mode_aware(static_cast<Register>(reg)), reg + 1,
+                (static_cast<size_t>(reg + 1) < DemiEngine_Registers::TOTAL_REGISTERS
+                     ? cpu.get_register_mode_aware(static_cast<Register>(reg + 1)) : 0)
             ), DebugLevel::DETAIL);
         }
 
@@ -1569,7 +1580,8 @@ void handle_outb(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
         DebugHandler::instance().report(DebugCategory::IO_DEVICE, fmt::format(
             "[PC=0x{:04X}] [OUTB] PC={} port {} <- R{}={}",
             pc, pc, port, reg,
-            (reg < DemiEngine_Registers::TOTAL_REGISTERS ? cpu.get_registers()[reg] : 0)
+            (reg < DemiEngine_Registers::TOTAL_REGISTERS
+                 ? cpu.get_register_mode_aware(static_cast<Register>(reg)) : 0)
         ), DebugLevel::DETAIL);
 
         if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
@@ -1595,7 +1607,8 @@ void handle_out(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
         DebugHandler::instance().report(DebugCategory::IO_DEVICE, fmt::format(
             "[PC=0x{:04X}] [OUT] PC={} port {} <- R{}={}",
             pc, pc, port, reg,
-            (reg < DemiEngine_Registers::TOTAL_REGISTERS ? cpu.get_registers()[reg] : 0)
+            (reg < DemiEngine_Registers::TOTAL_REGISTERS
+                 ? cpu.get_register_mode_aware(static_cast<Register>(reg)) : 0)
         ), DebugLevel::DETAIL);
 
         if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
@@ -1626,7 +1639,8 @@ void handle_outl(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
         if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
             uint32_t value = 0;
             for (size_t i = 0; i < 4 && (reg + i) < DemiEngine_Registers::TOTAL_REGISTERS; ++i) {
-                value |= (static_cast<uint32_t>(cpu.get_registers()[reg + i]) << (8 * i));
+                value |= (static_cast<uint32_t>(
+                    cpu.get_register_mode_aware(static_cast<Register>(reg + i))) << (8 * i));
             }
             cpu.write_port_dword(port, value);
         }
@@ -1691,9 +1705,11 @@ void handle_outw(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
         ), DebugLevel::DETAIL);
 
         if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
-            uint16_t value = cpu.get_registers()[reg];
+            uint16_t value = static_cast<uint16_t>(
+                cpu.get_register_mode_aware(static_cast<Register>(reg)));
             if (static_cast<size_t>(reg + 1) < DemiEngine_Registers::TOTAL_REGISTERS) {
-                value |= (static_cast<uint16_t>(cpu.get_registers()[reg + 1]) << 8);
+                value |= (static_cast<uint16_t>(
+                    cpu.get_register_mode_aware(static_cast<Register>(reg + 1))) << 8);
             }
             cpu.write_port_word(port, value);
         }

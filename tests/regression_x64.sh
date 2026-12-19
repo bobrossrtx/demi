@@ -73,6 +73,9 @@ TESTS=(
 
   # games/
   "games/number_guess||Guess the hidden digit|A"
+
+  # io/ — native/VM I/O parity
+  "io/unattached_ports||IO-PARITY 0|AO"
 )
 
 run_test() {
