@@ -665,6 +665,29 @@ Version scoping (v0.1.x vs later) is a maintainer call.
       link; ELF64/ELF32 output byte-identical A/B on WSL (8+2 examples).
       Remaining: T3 (--shared -> .dll, CLI/main.cpp seam), T4 (library
       resolution portability, folds D6), T5 (end-to-end fib.dem).
+      UPDATE 2026-12-19: T3 DONE (d33ac10) — --shared emits COFF on
+      Windows and links libdemi_stdlib.dll (282 auto-exported symbols,
+      no .def); preprocessor predefines __PLATFORM_WINDOWS__/LINUX__,
+      gfx.asm skips the X11 module on Windows (Linux .so byte-identical,
+      cmp-verified); loader prefers the .dll over a stale ELF .so.
+      T3 acceptance: alg_fib_iter.dem prints "done" on the Windows VM
+      through LoadLibraryA + the EXTCALL thunks. T4 DONE (this update):
+      find_library roots complete — ';' separator, USERPROFILE fallback,
+      %LOCALAPPDATA%\Demi\lib\libraries install root; make install
+      per-user PREFIX (forward-slashified: unquoted backslashes are sh
+      escapes — they mangled C:\Users\... into a phantom path);
+      install-stdlib copies src/ recursively (native compile needs the
+      sub-namespace .asm) + $(STDLIB_NATIVE); D6 folded — native
+      compilation resolves the installed stdlib from any CWD (proven
+      from C:\). install.ps1: irm | iex installer for Windows
+      (ASCII-only — PS 5.1 tokenizes BOM-less files in the ANSI
+      codepage); install.sh redirects Windows users to it. Fixed: the
+      .dem native-compile path discarded compile_dem_to_native's return,
+      so E501 failures exited 0 — had_failure_ now set (exit 1).
+      Gates: Windows + WSL2 -t 452/452, -at 571+17skip/588, zero
+      warnings (WSL forced rebuild), Linux .so and install paths
+      unchanged. Remaining in slice 2: T5 formalized (fib.dem runs
+      both VM and native from the installed tree — informally done).
 - [ ] 🔵 **Slice 3: native Windows executable output (PE)** -- route A
       (COFF .obj + MinGW link + MS stub C file) recommended first;
       self-contained PE emitter (route B) only if standalone-ness is
