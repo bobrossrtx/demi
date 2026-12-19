@@ -1723,9 +1723,13 @@ void handle_outw(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
 }
 
 // Implementation from pop_arg.cpp
-void handle_pop_arg(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
+void handle_pop_arg(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     uint32_t pc = cpu.get_pc();
-    uint8_t reg = cpu.fetch_operand();
+    if (pc + 1 >= program.size()) {
+        running = false;
+        return;
+    }
+    uint8_t reg = program[pc + 1];
 
     // Check if we're in a function call context by checking if arg_offset has been set
     // In function context, arg_offset is set to 8 by CALL
@@ -1733,8 +1737,10 @@ void handle_pop_arg(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& progr
     if (cpu.get_arg_offset() > 0) {
         // Function context: use frame pointer + offset
         uint32_t value = cpu.read_mem32(cpu.get_fp() + cpu.get_arg_offset());
+        // Live register file: the legacy-shadow write dropped values for
+        // extended registers (same class as the io_port fix).
         if (reg < DemiEngine_Registers::TOTAL_REGISTERS) {
-            cpu.get_registers()[reg] = value;
+            cpu.set_register_mode_aware(static_cast<Register>(reg), value);
         }
 
         DebugHandler::instance().report(DebugCategory::CPU_STACK, fmt::format(
@@ -1764,7 +1770,9 @@ void handle_pop_arg(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& progr
         ), DebugLevel::DETAIL);
     }
 
-    // Don't set PC - fetch_operand already advanced it
+    // PC advances past operand + reg (mirrors PUSH_ARG; fetch_operand's
+    // half-advance left the next decode at the reg byte).
+    cpu.set_pc(pc + 2);
     cpu.print_state("POP_ARG");
 }
 
@@ -1832,9 +1840,13 @@ void handle_pop_flag(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& prog
 }
 
 // Implementation from push_arg.cpp
-void handle_push_arg(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& program, [[maybe_unused]] bool& running) {
+void handle_push_arg(CPU& cpu, const std::vector<uint8_t>& program, bool& running) {
     uint32_t pc = cpu.get_pc();
-    uint8_t reg = cpu.fetch_operand();
+    if (pc + 1 >= program.size()) {
+        running = false;
+        return;
+    }
+    uint8_t reg = program[pc + 1];
 
     // Check for stack overflow (SP going below reasonable minimum)
     if (cpu.get_sp() < 4) {
@@ -1845,8 +1857,10 @@ void handle_push_arg(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& prog
         throw CPUException(message);
     }
 
+    // Live register file (mirrors PUSH): the legacy shadow is only the
+    // R0-R7 mirror, and indexing past it for extended registers was UB.
     const uint32_t pushed = (reg < DemiEngine_Registers::TOTAL_REGISTERS)
-        ? cpu.get_registers()[reg] : 0;
+        ? static_cast<uint32_t>(cpu.get_register_mode_aware(static_cast<Register>(reg)) & 0xFFFFFFFFU) : 0;
     DebugHandler::instance().report(DebugCategory::CPU_STACK, fmt::format(
         "[PC=0x{:04X}] [PUSH_ARG] SP={} Pushing R{}={}",
         pc, cpu.get_sp(), static_cast<int>(reg), pushed
@@ -1857,7 +1871,9 @@ void handle_push_arg(CPU& cpu, [[maybe_unused]] const std::vector<uint8_t>& prog
     cpu.get_registers()[4] = sp;
     cpu.write_mem32(sp, pushed);
 
-    // Don't set PC - fetch_operand already advanced it
+    // PC advances past operand + reg (fetch_operand's half-advance left
+    // the next decode at the reg byte, mis-executing the whole stream).
+    cpu.set_pc(pc + 2);
     cpu.print_state("PUSH_ARG");
 }
 

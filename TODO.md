@@ -352,7 +352,36 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
 - [ ] FLDZ (0xB4), FLD1 (0xB5), FLDPI (0xB6) [P2]; FLDL2E/FLDL2T/FLDLG2/FLDLN2 [P3]
 
 ### 3e. DASM Stage 2 (roadmap.md:19)
-- [ ] ~32 VM opcodes unimplemented for the bytecode backend (81.7% -> 100%)
+- [x] ✅ DONE (2026-12-19, probe-first): the "~32 unimplemented" opcodes split
+      into 4 routable (PUSH_ARG, POP_ARG, WIDE, LEA_RODATA) and 32
+      deliberately unroutable (MODEFLAG, the AVX 0xC0-0xDD packed families
+      and the MMX 0xE0-0xEA family -- no VM dispatch case exists; the
+      load-time validator rejects reachable bytes (src/isa/encoding.hpp
+      whitelist), so encoders for them would emit unloadable bytecode).
+      The 4 routable now assemble: enc_single_reg for PUSH_ARG/POP_ARG,
+      1-byte WIDE prefix, enc_lea_rodata (opcode + reg + imm32, label
+      operands resolve via forward ref); lexer registers the mnemonics as
+      MNEMONIC tokens (they previously failed the parser, not just the
+      encoder); pass-1 sizes match the encoders (2/2/1/6 -- labels desync
+      otherwise). DB stays special-cased (handle_db_directive). Every
+      dispatchable VM opcode now has an assembler path (254 encoder_map_
+      entries + DB); the reverse direction is unchanged: ENTER still
+      encodes but has no VM handler (validator rejects the image --
+      pre-existing, documented in OPCODE_STATUS.md's stragglers note).
+      The Stage-2 probe also exposed a latent VM defect: PUSH_ARG/POP_ARG
+      advanced PC via fetch_operand's half-advance (the next decode
+      started at the operand byte, mis-executing the whole stream after
+      any PUSH_ARG/POP_ARG) and read/wrote the 8-entry legacy register
+      shadow (UB for extended registers, values vanish). Both handlers now
+      read program[pc+1] directly, set PC = pc+2 explicitly (mirroring
+      PUSH/POP), and use the live register file (same class as the io_port
+      fix, e5651a3). Tests: assembler_stage2_mnemonics (unit: byte-exact
+      0x1C/0x1D/0xDF/0xDE+imm32 encodings plus a JMP-target check proving
+      pass-1/pass-2 agreement), examples/x64/features/stage2_ops.asm +
+      regression_x64.sh entry (VM-mode "A": PUSH_ARG/POP_ARG remain native
+      int3 runtime fallbacks, the documented divergence). Gates: Windows +
+      WSL2 -t 458/458, -at 571+17skip/588, zero warnings; regression_demi
+      38/38, regression_dynamics 8/8, regression_x64 54+3skip.
 
 ---
 
@@ -563,8 +592,8 @@ Items from the 2026-12-09 board assessment, re-verified against the tree:
    CWD-dependent library resolution (DONE 2026-12-19 -- T4, TODO 18),
    native codegen gaps (DONE 2026-12-19 -- records below), DEBUG 0x42
    migration, SYS_CREAT (DONE 2026-12-19, §5), FPU constant loads
-   (DONE 2026-12-19, record below), DASM
-   Stage 2 + directive parity audit (VM vs native), section-7 P1
+   (DONE 2026-12-19, record below), DASM Stage 2 (DONE 2026-12-19, §3e),
+   directive parity audit (VM vs native), section-7 P1
    coverage push.
    Detailed plan: ~/Documents/demi/v0.1.1-alpha-roadmap.md (not in
    repo; not present on this machine as of 2026-12-19 -- R3 was done

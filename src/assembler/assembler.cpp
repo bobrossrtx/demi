@@ -106,6 +106,11 @@ void AssemblerEngine::init_opcode_table(std::unordered_map<std::string, uint8_t>
     mnemonic_to_opcode["RET"] = static_cast<uint8_t>(Opcode::RET);
     mnemonic_to_opcode["PUSH_ARG"] = static_cast<uint8_t>(Opcode::PUSH_ARG);
     mnemonic_to_opcode["POP_ARG"] = static_cast<uint8_t>(Opcode::POP_ARG);
+    // WIDE is a 1-byte prefix opcode (0xDF): the next LOAD/STORE/SWAP
+    // moves a dword instead of a byte. The IR generator emits it for
+    // 32-bit field access; hand-written asm gets the same spelling.
+    mnemonic_to_opcode["WIDE"] = static_cast<uint8_t>(Opcode::WIDE);
+    mnemonic_to_opcode["LEA_RODATA"] = static_cast<uint8_t>(Opcode::LEA_RODATA);
     mnemonic_to_opcode["PUSH_FLAG"] = static_cast<uint8_t>(Opcode::PUSH_FLAG);
     mnemonic_to_opcode["POP_FLAG"] = static_cast<uint8_t>(Opcode::POP_FLAG);
     mnemonic_to_opcode["LEA"] = static_cast<uint8_t>(Opcode::LEA);
@@ -654,6 +659,12 @@ void AssemblerEngine::init_encoder_map(std::unordered_map<std::string, EncoderFu
     encoder_map_["FCLEX"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FABS"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FCHS"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["PUSH_ARG"] = &AssemblerEngine::enc_single_reg;
+    encoder_map_["POP_ARG"] = &AssemblerEngine::enc_single_reg;
+
+    encoder_map_["WIDE"] = &AssemblerEngine::enc_no_operands;
+    encoder_map_["LEA_RODATA"] = &AssemblerEngine::enc_lea_rodata;
+
     encoder_map_["FSQRT"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FSIN"] = &AssemblerEngine::enc_no_operands;
     encoder_map_["FCOS"] = &AssemblerEngine::enc_no_operands;
@@ -1639,6 +1650,21 @@ void Assembler::AssemblerEngine::enc_loadex_storex(const Instruction& instr, uin
     else for (int i = 0; i < 8; i++) emit_byte(static_cast<uint8_t>((addr_value >> (i * 8)) & 0xFF));
 }
 
+// LEA_RODATA reg, expr: opcode + reg + imm32. The VM zeroes the register
+// (no rodata section) and skips; the imm32 field is only meaningful for
+// language-generated native images (rodata blob offset). A label operand
+// resolves to its VM address -- the only sane mapping in hand-written asm.
+void Assembler::AssemblerEngine::enc_lea_rodata(const Instruction& instr, uint8_t opcode) {
+    emit_byte(opcode);
+    if (instr.operands.size() != 2) { add_error(instr.mnemonic + " requires 2 operands", instr.line, instr.column); return; }
+    if (auto reg_expr = dynamic_cast<const RegisterExpression*>(instr.operands[0].get())) emit_byte(get_register_number(reg_expr->name));
+    else { add_error("First operand must be a register", instr.line, instr.column); return; }
+    bool is_symbol; std::string symbol_name;
+    int64_t value = evaluate_expression(*instr.operands[1], is_symbol, symbol_name);
+    if (is_symbol) emit_forward_ref(symbol_name, 4);
+    else emit_dword(static_cast<uint32_t>(value));
+}
+
 void Assembler::AssemblerEngine::enc_shift(const Instruction& instr, uint8_t opcode) {
     emit_byte(opcode);
     if (instr.operands.size() != 2) { add_error(instr.mnemonic + " requires 2 operands", instr.line, instr.column); return; }
@@ -2116,6 +2142,8 @@ size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemo
         effective_mnemonic == "FTAN" || effective_mnemonic == "FSQRT" ||
         effective_mnemonic == "FABS" || effective_mnemonic == "FCHS" ||
         effective_mnemonic == "FCOMPP" || effective_mnemonic == "FUCOMPP" ||
+        // WIDE: standalone 1-byte prefix opcode
+        effective_mnemonic == "WIDE" ||
         // SIMD instructions with no operands
         effective_mnemonic == "VADD" || effective_mnemonic == "VMUL" || effective_mnemonic == "VDOT" ||
         effective_mnemonic == "VMAX" || effective_mnemonic == "VBROADCAST" || effective_mnemonic == "VCMPGT" ||
@@ -2232,11 +2260,14 @@ size_t Assembler::AssemblerEngine::get_instruction_size(const std::string& mnemo
                effective_mnemonic == "DEC" || effective_mnemonic == "NOT" || effective_mnemonic == "INC64" ||
                effective_mnemonic == "DEC64" || effective_mnemonic == "NOT64" ||
                effective_mnemonic == "PUSHEX" || effective_mnemonic == "POPEX" ||
+               effective_mnemonic == "PUSH_ARG" || effective_mnemonic == "POP_ARG" ||
                effective_mnemonic.rfind("SET", 0) == 0) {
         return 2; // opcode + register
     } else if (effective_mnemonic == "LOADR" || effective_mnemonic == "STORER") {
         DEBUG_DETAIL(Logging::DebugCategory::ASM_ENCODING, "[PASS1_SIZE] {} -> 3 bytes (explicit LOADR/STORER)", effective_mnemonic);
         return 3; // opcode + register + register
+    } else if (effective_mnemonic == "LEA_RODATA") {
+        return 6; // opcode + register + imm32 (matches enc_lea_rodata)
     } else if (effective_mnemonic == "FLDZ" || effective_mnemonic == "FLD1" ||
                effective_mnemonic == "FLDPI") {
         return 10; // FLD-imm64 lowering: opcode + operand kind + 8-byte double

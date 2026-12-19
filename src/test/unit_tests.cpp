@@ -6545,6 +6545,79 @@ TEST_CASE(assembler_fpu_constant_loads, "assembler") {
     ctx.assert_eq(true, bad.has_errors(), "float literal outside FPU operand is an error");
 }
 
+// DASM Stage 2: the four routable mnemonics that had no encoder. The
+// remaining assembler gaps (MODEFLAG/ENTER, the AVX 0xC0-0xDD and MMX
+// 0xE0-0xEA families) are deliberately unencoded: those opcodes have no
+// VM dispatch case, the load-time validator rejects them, and an encoder
+// would emit unloadable bytecode (src/isa/encoding.hpp whitelist).
+TEST_CASE(assembler_stage2_mnemonics, "assembler") {
+    auto find_bytes = [](const std::vector<uint8_t>& hay, const std::vector<uint8_t>& needle) {
+        for (size_t i = 0; i + needle.size() <= hay.size(); i++) {
+            if (std::memcmp(hay.data() + i, needle.data(), needle.size()) == 0) return true;
+        }
+        return false;
+    };
+    auto assemble_or_throw = [](const std::string& source) {
+        Assembler::DemiAssembler a;
+        auto bytes = a.assemble_string(source);
+        if (a.has_errors()) {
+            std::string msg = "assemble failed:";
+            for (const auto& error : a.get_errors()) msg += "\n  " + error;
+            throw std::runtime_error(msg);
+        }
+        return bytes;
+    };
+
+    auto bytes = assemble_or_throw(
+        ".text\n"
+        "_start:\n"
+        "PUSH_ARG R5\n"
+        "POP_ARG R5\n"
+        "WIDE\n"
+        "LEA_RODATA R3, 4\n"
+        "HALT\n");
+
+    ctx.assert_eq(true, find_bytes(bytes, {0x1C, 0x05}), "PUSH_ARG R5 encodes 0x1C reg");
+    ctx.assert_eq(true, find_bytes(bytes, {0x1D, 0x05}), "POP_ARG R5 encodes 0x1D reg");
+    ctx.assert_eq(true, find_bytes(bytes, {0xDF}), "WIDE encodes the 1-byte prefix 0xDF");
+    ctx.assert_eq(true, find_bytes(bytes, {0xDE, 0x03, 0x04, 0x00, 0x00, 0x00}),
+                  "LEA_RODATA R3, 4 encodes 0xDE reg imm32");
+
+    // A label after the new forms must land at the second-pass address:
+    // pass-1 sizes (2/2/1/6) must match the encoders exactly.
+    bytes = assemble_or_throw(
+        ".text\n"
+        "_start:\n"
+        "PUSH_ARG R0\n"
+        "POP_ARG R0\n"
+        "WIDE\n"
+        "LEA_RODATA R3, 4\n"
+        "target:\n"
+        "LOAD_IMM R0, 1\n"
+        "JMP target\n");
+    // 2 + 2 + 1 + 6 = 11 bytes precede `target`. Locate the JMP (0x05) and
+    // the LOAD_IMM R0,1 (0x01 00 01 00 00 00) and require the JMP's imm32
+    // target to equal the LOAD_IMM's byte position.
+    size_t jmp_idx = std::string::npos, load_idx = std::string::npos;
+    for (size_t i = 0; i < bytes.size(); i++) {
+        if (bytes[i] == 0x05 && jmp_idx == std::string::npos) jmp_idx = i;
+        if (i + 6 <= bytes.size() && bytes[i] == 0x01 && bytes[i + 1] == 0x00 &&
+            bytes[i + 2] == 0x01 && bytes[i + 3] == 0x00 && bytes[i + 4] == 0x00 &&
+            bytes[i + 5] == 0x00 && load_idx == std::string::npos) load_idx = i;
+    }
+    ctx.assert_eq(true, jmp_idx != std::string::npos && load_idx != std::string::npos &&
+                  jmp_idx + 5 <= bytes.size(),
+                  "Stage 2 forms assembled; JMP and LOAD_IMM present");
+    if (jmp_idx != std::string::npos && load_idx != std::string::npos && jmp_idx + 5 <= bytes.size()) {
+        uint32_t jmp_target = static_cast<uint32_t>(bytes[jmp_idx + 1]) |
+                              (static_cast<uint32_t>(bytes[jmp_idx + 2]) << 8) |
+                              (static_cast<uint32_t>(bytes[jmp_idx + 3]) << 16) |
+                              (static_cast<uint32_t>(bytes[jmp_idx + 4]) << 24);
+        ctx.assert_eq(static_cast<uint32_t>(load_idx), jmp_target,
+                      "label after PUSH_ARG/POP_ARG/WIDE/LEA_RODATA lands after 11 bytes");
+    }
+}
+
 // T5: end-to-end stdlib regression. A stdlib-using .dem source goes through
 // the full frontend, then runs on the VM with EXTCALL into the real loaded
 // stdlib artifact (.dll on Windows, .so on Linux) and the ABI-block stdout

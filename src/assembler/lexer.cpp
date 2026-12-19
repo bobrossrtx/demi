@@ -305,6 +305,12 @@ void Lexer::init_tables() {
     mnemonics["LIDT"] = TokenType::MNEMONIC;
     
     mnemonics["HALT"] = TokenType::MNEMONIC;
+    // WIDE prefix + LEA_RODATA: emitted by the language IR generator, so
+    // hand-written asm that mirrors the IR spells them too.
+    mnemonics["WIDE"] = TokenType::MNEMONIC;
+    mnemonics["LEA_RODATA"] = TokenType::MNEMONIC;
+    mnemonics["PUSH_ARG"] = TokenType::MNEMONIC;
+    mnemonics["POP_ARG"] = TokenType::MNEMONIC;
     
     // Extended 64-bit operations
     mnemonics["ADD64"] = TokenType::MNEMONIC;

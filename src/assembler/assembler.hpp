@@ -201,6 +201,7 @@ private:
     void enc_io(const Instruction& instr, uint8_t opcode);
     void enc_load_store(const Instruction& instr, uint8_t opcode);
     void enc_loadex_storex(const Instruction& instr, uint8_t opcode);
+    void enc_lea_rodata(const Instruction& instr, uint8_t opcode);
     void enc_shift(const Instruction& instr, uint8_t opcode);
     void enc_fpu_ldst(const Instruction& instr, uint8_t opcode);
     void enc_fpu_arith(const Instruction& instr, uint8_t opcode);

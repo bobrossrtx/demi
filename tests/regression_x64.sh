@@ -77,6 +77,10 @@ TESTS=(
   # io/ — native/VM I/O parity
   "io/unattached_ports||IO-PARITY 0|AO"
 
+  # features/ — DASM Stage 2 encoders (PUSH_ARG/POP_ARG are VM-only;
+  # native still falls back to int3 for the arg-move family)
+  "features/stage2_ops||Stage 2 ops: all verified ops passed|A"
+
   # fpu/ — constant loads + FISTP truncation parity
   "fpu/constants||FPU constants: all verified ops passed|AO"
 )

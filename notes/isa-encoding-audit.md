@@ -1,5 +1,18 @@
 # Demi VM Bytecode ISA Encoding Audit (G1 ground truth)
 
+> G3 UPDATE (2026-12-19): the four routable "NOT ENCODABLE" mnemonics now
+> assemble -- PUSH_ARG/POP_ARG (enc_single_reg), WIDE (enc_no_operands,
+> 1 byte), LEA_RODATA (enc_lea_rodata, 6 bytes); pass-1 sizes match. The
+> IR generator still emits WIDE + raw 0x41 (unchanged), and now does emit
+> LEA_RODATA for string constants. C11 is resolved at the assembler level,
+> and fixing it surfaced a real VM defect: handle_push_arg/handle_pop_arg
+> relied on fetch_operand's half-advance (PC ended at the operand byte,
+> so the next decode mis-executed); both now set PC = pc+2 explicitly and
+> use the live register file instead of the 8-entry legacy shadow. The
+> rows below and sections 5/6 keep the pre-G3 numbers as the G1 snapshot;
+> the authoritative tables are src/isa/opcodes.hpp and
+> docs/reference/OPCODE_STATUS.md.
+
 > G2 UPDATE (2026-12-10): conflicts C4 and C5 (LOAD/STORE and FPU memory
 > forms reading `2+addr_size` in 64-bit mode) are RESOLVED by making every
 > encoded address a 4-byte imm32 in both modes -- the 4 GB memory ceiling

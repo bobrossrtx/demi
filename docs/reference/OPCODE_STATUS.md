@@ -1,11 +1,11 @@
 # Demi Opcode Implementation Status
 
-**Last Updated:** December 10, 2026
+**Last Updated:** December 19, 2026
 **Total Opcodes Defined:** 256 (every byte value 0x00-0xFF is assigned; 0xDE = LEA_RODATA, 0xDF = WIDE)
 **Total Opcodes Dispatchable:** 222 - measured two ways with identical results: static analysis of the dispatch table in `opcode_dispatcher_inlined.cpp`, and a live census executing every byte value via `--hex` under the sandbox. Anything that raises "Invalid opcode" does not dispatch.
 **Re-measure:** `python3 scripts/opcode_census.py` prints the count and the ready-to-paste constant.
 **Not Dispatchable:** 34 (see "Non-Dispatching Opcodes" below)
-**Test Coverage:** 415 unit tests passing; 588 assembly tests (585 with `--sandbox`, 3 intentional `.skip`). Run the runners for live counts.
+**Test Coverage:** 458 unit tests passing; 588 assembly tests (17 skip without `--sandbox`). Run the runners for live counts.
 
 ## Dispatch Summary
 
@@ -22,7 +22,7 @@
 | String + bit ops | 0xB7-0xBF | all | LODSB..LODSD, BT family, CMPXCHG, XADD |
 | AVX packed (VADDPS-class) | 0xC0-0xDD (excl. INT/IRET/VADD-class) | 0 of 20 | dead dispatch slots - no handler behind them |
 | Custom SIMD vector ops | 0xD4-0xDB | all | VADD, VMUL, VDOT, VMAX, VBROADCAST, VCMPGT, PACKB, UNPACKB |
-| Native-image support | 0xDE-0xDF | all | LEA_RODATA (native only), WIDE prefix |
+| Native-image support | 0xDE-0xDF | all | LEA_RODATA (VM: zeroes reg + skip; native: rodata blob), WIDE prefix; all four assembler-encoded since 2026-12-19 |
 | MMX | 0xE0-0xEA | 0 of 11 | dead dispatch slots |
 | SETcc + x86 fill-ins | 0xEB-0xFE | all | SETZ..SETLE, XCHG, BSWAP, MOVSX, MOVZX, CMOVA/BE |
 | HALT | 0xFF | yes | |
